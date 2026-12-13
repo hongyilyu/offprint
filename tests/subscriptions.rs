@@ -87,14 +87,19 @@ fn only_public_web_urls_that_fit_the_feeds_index_may_be_subscribed_to() {
 }
 
 #[test]
-fn folder_names_are_never_empty_fit_the_folders_index_and_hold_no_nul() {
+fn folder_names_are_trimmed_never_empty_or_dot_segments_fit_the_index_and_hold_no_nul() {
     let longest = "é".repeat(Folder::MAX_NAME_CHARS);
-    for name in ["News & Politics", " padded ", longest.as_str()] {
-        assert_eq!(FolderName::parse(name).unwrap().as_str(), name);
+    for (raw, stored) in [
+        ("News & Politics", "News & Politics"),
+        (" padded \t\n", "padded"),
+        ("...", "..."),
+        (longest.as_str(), longest.as_str()),
+    ] {
+        assert_eq!(FolderName::parse(raw).unwrap().as_str(), stored, "{raw:?}");
     }
 
     let too_long = format!("{longest}a");
-    for refused in ["", "Bad\0Name", too_long.as_str()] {
+    for refused in ["", " \n", ".", "..", " .. ", "Bad\0Name", too_long.as_str()] {
         assert_eq!(FolderName::parse(refused), None, "{refused:?}");
     }
 }

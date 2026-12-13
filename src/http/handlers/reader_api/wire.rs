@@ -71,7 +71,7 @@ impl StreamId {
 pub struct UnstorableLabel;
 
 /// The folder a label stream names: `Ok(None)` for no value or another kind of stream, and `Err` for a
-/// label whose name is empty, longer than 255 characters or holds a NUL.
+/// label whose name no folder can have (see `FolderName`).
 pub fn label(raw: Option<&str>, user_id: i64) -> Result<Option<FolderName>, UnstorableLabel> {
     let Some(raw) = raw else {
         return Ok(None);

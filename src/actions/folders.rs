@@ -3,14 +3,17 @@ use laravel::db;
 use crate::actions::{DEADLOCK_ATTEMPTS, sql_text};
 use crate::models::Folder;
 
-/// A name a folder can have: not empty, short enough for the unique index on `folders (user_id, name)`,
-/// and without a NUL.
+/// A name a folder can have, without surrounding whitespace: not empty, `.` or `..`, at most
+/// `Folder::MAX_NAME_CHARS` characters, and without a NUL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FolderName(String);
 
 impl FolderName {
+    /// The name `raw` gives a folder, trimmed as the browser's input is, so both APIs name a folder
+    /// alike. A browser drops `.` and `..` from a URL path, where the reader puts a folder's name.
     pub fn parse(raw: &str) -> Option<Self> {
-        let name = sql_text(raw).filter(|name| !name.is_empty() && name.chars().count() <= Folder::MAX_NAME_CHARS)?;
+        let name = sql_text(raw.trim())
+            .filter(|name| !matches!(*name, "" | "." | "..") && name.chars().count() <= Folder::MAX_NAME_CHARS)?;
 
         Some(Self(name.to_owned()))
     }

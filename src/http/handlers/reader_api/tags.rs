@@ -85,7 +85,7 @@ fn unencoded_stream(request: &Request) -> Option<&str> {
     } else {
         body.find("&s=")? + 1
     };
-    let rest = body[start + 2..].trim_end_matches(['\r', '\n']);
+    let rest = &body[start + 2..];
 
     rest.starts_with("user/").then_some(rest)
 }
@@ -94,11 +94,7 @@ fn unencoded_stream(request: &Request) -> Option<&str> {
 fn decoded_labels(form: &Form, user_id: i64) -> Option<Vec<FolderName>> {
     let names: Option<Vec<FolderName>> = form
         .all("s")
-        .map(|stream| {
-            label(Some(stream.trim_end_matches(['\r', '\n'])), user_id)
-                .ok()
-                .flatten()
-        })
+        .map(|stream| label(Some(stream), user_id).ok().flatten())
         .collect();
 
     names.filter(|names| !names.is_empty())
