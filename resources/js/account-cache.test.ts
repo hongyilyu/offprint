@@ -49,7 +49,7 @@ describe('AccountCache', () => {
         accounts.signedIn(alice);
         const alices = accounts.client;
         alices.setQueryData(['entry', 7], article("Alice's view"));
-        const star = new MutationObserver(alices, entryStateMutation()).mutate({ id: 7, change: { starred: true } });
+        const star = new MutationObserver(alices, entryStateMutation(7)).mutate({ starred: true });
 
         accounts.signedOut();
         accounts.signedIn(bob);
@@ -68,7 +68,7 @@ describe('AccountCache', () => {
         accounts.signedIn(alice);
         const alices = accounts.client;
         alices.setQueryData(['entry', 7], article("Alice's view"));
-        const star = new MutationObserver(alices, entryStateMutation()).mutate({ id: 7, change: { starred: true } });
+        const star = new MutationObserver(alices, entryStateMutation(7)).mutate({ starred: true });
 
         accounts.signedOut();
         accounts.signedIn(bob);

@@ -1,8 +1,11 @@
 import { useEffect, useRef } from 'react';
 
-/** Run single-key shortcuts such as `j` and `k`, except while the reader types in a field or holds a
- * modifier, so a browser or screen reader shortcut still works. */
-export function useShortcuts(handlers: Record<string, () => void>) {
+type Handlers = Record<string, () => void>;
+
+/** Run single-key shortcuts such as `j` and `k`, also with Caps Lock on, except while the reader types in a
+ * field or holds a modifier, so a browser or screen reader shortcut still works. With `repeat: false`, holding
+ * the key down runs it once. */
+export function useShortcuts(handlers: Handlers, { repeat = true }: { repeat?: boolean } = {}) {
     const current = useRef(handlers);
     useEffect(() => {
         current.current = handlers;
@@ -10,10 +13,7 @@ export function useShortcuts(handlers: Record<string, () => void>) {
 
     useEffect(() => {
         function onKeyDown(event: KeyboardEvent) {
-            if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
-            if (isEditable(event.target)) return;
-
-            const handler = current.current[event.key];
+            const handler = shortcutFor(event, current.current, { repeat });
             if (!handler) return;
             event.preventDefault();
             handler();
@@ -21,7 +21,18 @@ export function useShortcuts(handlers: Record<string, () => void>) {
 
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, []);
+    }, [repeat]);
+}
+
+export function shortcutFor(
+    event: KeyboardEvent,
+    handlers: Handlers,
+    { repeat }: { repeat: boolean },
+): (() => void) | undefined {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if ((event.repeat && !repeat) || isEditable(event.target)) return;
+
+    return handlers[event.key.toLowerCase()];
 }
 
 function isEditable(target: EventTarget | null): boolean {

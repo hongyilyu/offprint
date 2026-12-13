@@ -26,7 +26,7 @@ export function ArticlePage() {
 /** One article: opening it marks it read, `m` toggles read and `s` toggles the star. */
 export function ArticleView({ id, focusOnOpen = false }: { id: number; focusOnOpen?: boolean }) {
     const article = useQuery(articleQuery(id));
-    const state = useEntryState();
+    const state = useEntryState(id);
     const heading = useRef<HTMLHeadingElement>(null);
     const markedOnOpen = useRef<number | null>(null);
     const entry = article.data;
@@ -34,16 +34,16 @@ export function ArticleView({ id, focusOnOpen = false }: { id: number; focusOnOp
     useEffect(() => {
         if (!entry || markedOnOpen.current === entry.id) return;
         markedOnOpen.current = entry.id;
-        if (!entry.is_read) state.mutate({ id: entry.id, change: { read: true } });
+        if (!entry.is_read) state.mutate({ read: true });
     }, [entry, state.mutate]);
 
     useEffect(() => {
         if (focusOnOpen && entry) heading.current?.focus();
     }, [focusOnOpen, entry?.id]);
 
-    const toggleRead = () => entry && state.mutate({ id: entry.id, change: { read: !entry.is_read } });
-    const toggleStar = () => entry && state.mutate({ id: entry.id, change: { starred: !entry.is_starred } });
-    useShortcuts({ m: toggleRead, s: toggleStar });
+    const toggleRead = () => entry && state.mutate({ read: !entry.is_read });
+    const toggleStar = () => entry && state.mutate({ starred: !entry.is_starred });
+    useShortcuts({ m: toggleRead, s: toggleStar }, { repeat: false });
 
     if (article.isPending) {
         return (

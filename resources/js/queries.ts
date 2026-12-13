@@ -3,6 +3,7 @@
 
 import {
     type InfiniteData,
+    type Query,
     type QueryClient,
     infiniteQueryOptions,
     mutationOptions,
@@ -43,36 +44,49 @@ export function articleQuery(id: number) {
 
 /** Mark an entry read or unread, star or unstar it. Lists keep the entry where it is until they're next
  * loaded, so it doesn't vanish from an unread-only list while it's being read. */
-export function useEntryState() {
-    return useMutation(entryStateMutation());
+export function useEntryState(id: number) {
+    return useMutation(entryStateMutation(id));
 }
 
-// Every write's callbacks use the cache it started in, `client`, which is no longer the page's once another
-// account signs in...
-export function entryStateMutation() {
+// One entry's changes run one at a time, and each writes back only the fields it changed, so an answer
+// that left before a later change can't undo it. Callbacks use the cache the write started in, `client`,
+// which is no longer the page's once another account signs in...
+export function entryStateMutation(id: number) {
     return mutationOptions({
-        mutationFn: ({ id, change }: { id: number; change: StateChange }) => api.changeState(id, change),
-        onMutate: ({ id, change }, { client }) => {
+        scope: { id: `entry-${id}` },
+        mutationFn: (change: StateChange) => api.changeState(id, change),
+        onMutate: async (change, { client }) => {
+            // A first load is left to finish: cancelled, it would go back to having nothing and stay loading...
+            const loaded = (query: Query) => query.state.data !== undefined;
+            await Promise.all([
+                client.cancelQueries({ queryKey: ['entry', id], predicate: loaded }),
+                client.cancelQueries({ queryKey: ['entries'], predicate: loaded }),
+            ]);
             const article = client.getQueryData<Article>(['entry', id]);
-            patchEntry(client, id, {
-                ...(change.read === undefined ? {} : { is_read: change.read }),
-                ...(change.starred === undefined ? {} : { is_starred: change.starred }),
-            });
-            return { article };
+            patchEntry(client, id, stateFields(change, { is_read: change.read, is_starred: change.starred }));
+            return { previous: article && stateFields(change, article) };
         },
-        onSuccess: (entry, _variables, _result, { client }) => patchEntry(client, entry.id, entry),
-        onError: async (_error, { id }, result, { client }) => {
-            if (result?.article) client.setQueryData(['entry', id], result.article);
+        onSuccess: (entry, change, _result, { client }) => patchEntry(client, id, stateFields(change, entry)),
+        onError: async (_error, _change, result, { client }) => {
+            if (result?.previous) patchEntry(client, id, result.previous);
             await Promise.all([
                 client.invalidateQueries({ queryKey: ['entries'] }),
                 client.invalidateQueries({ queryKey: ['entry', id] }),
             ]);
         },
-        onSettled: async (_entry, _error, _variables, _result, { client }) => {
+        onSettled: async (_entry, _error, _change, _result, { client }) => {
             await client.invalidateQueries({ queryKey: ['entries'], refetchType: 'none' });
             await refreshCounts(client);
         },
     });
+}
+
+/** The state fields a change writes, with their values from `state`. */
+function stateFields(change: StateChange, state: { is_read?: boolean; is_starred?: boolean }): Partial<Entry> {
+    return {
+        ...(change.read === undefined ? {} : { is_read: state.is_read }),
+        ...(change.starred === undefined ? {} : { is_starred: state.is_starred }),
+    };
 }
 
 /** Sign out, leaving the reader only once the server ended the session. A 401 says it had already ended, and
