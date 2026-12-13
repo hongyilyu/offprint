@@ -30,7 +30,7 @@ const REQUEST_REFRESH_SECONDS: i64 = 10;
 /// Longer than any refresh runs, a 30 s fetch and a 10 s parse, so a claim older than this belongs to a
 /// process that stopped.
 const LONGEST_REFRESH_SECONDS: i64 = 120;
-/// How long after a refresh of a feed starts or ends a reader may ask for another.
+/// How long after a refresh of a feed starts or ends, or a reader asks for one, a reader may ask for another.
 pub const REFRESH_NOW_AFTER_SECONDS: i64 = 60;
 /// The key of the advisory lock that lets one process at a time poll. Its bytes spell `offprint`.
 pub const POLLER_LOCK: i64 = 0x6f66_6670_7269_6e74;
@@ -259,55 +259,44 @@ pub async fn refresh_in_request(user_id: i64, feed_id: i64) -> laravel::Result<I
 /// What a reader's "Fetch now" did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefreshNow {
-    /// The feed was refreshed while the reader waited, as it went.
-    Refreshed(InRequest),
-    /// No refresh could start now, so the poller's next tick refreshes the feed.
-    Queued,
-    /// A refresh of the feed started or ended less than a minute ago, so the reader waits `seconds` more.
+    /// The press was admitted, and its refresh went as it says. One that couldn't start stays asked for,
+    /// so the poller's next tick runs it.
+    Ran(InRequest),
+    /// A refresh of the feed started or ended, or a reader asked for one, less than a minute ago, so the
+    /// reader waits `seconds` more.
     TooSoon { seconds: i64 },
 }
 
 /// Refresh a feed now, for the account's reader who asked, unless any refresh of it, the poller's or
-/// another account's, started or ended in the last minute.
+/// another account's, started or ended, or a reader asked for one, in the last minute.
 ///
-/// Admitting the request writes its time before anything runs, in one statement, so of two requests at
-/// once, from any process, the second waits on the feed's row and then finds the first's time.
+/// Admitting the request records it as asked for before anything runs, in one statement, so of two
+/// requests at once, from any process, the second waits on the feed's row and then finds the first's
+/// time. A refresh clears the request as it starts, so one that runs answers it.
 pub async fn refresh_now(user_id: i64, feed_id: i64) -> laravel::Result<RefreshNow> {
     let now = laravel::now().timestamp();
     let opens = now - REFRESH_NOW_AFTER_SECONDS.seconds();
     let admitted = db::query!(
-        "UPDATE feeds SET last_refresh_at = {now}
+        "UPDATE feeds SET refresh_requested_at = {now}
          WHERE id = {feed_id} AND (last_refresh_at IS NULL OR last_refresh_at <= {opens})
-         RETURNING last_refresh_at"
-    )
-    .update_returning_as::<Timestamp>()
-    .await?;
-    let Some(admitted) = admitted else {
-        return too_soon(feed_id, now).await;
-    };
-
-    let ran = refresh_in_request(user_id, feed_id).await?;
-    if !matches!(ran, InRequest::LockHeld | InRequest::OverBudget) {
-        return Ok(RefreshNow::Refreshed(ran));
-    }
-    // Only when no refresh has written the feed since its admission: one that did answered the request...
-    db::query!(
-        "UPDATE feeds SET refresh_requested_at = COALESCE(refresh_requested_at, {now})
-         WHERE id = {feed_id} AND last_refresh_at = {admitted}"
+           AND (refresh_requested_at IS NULL OR refresh_requested_at <= {opens})"
     )
     .update()
     .await?;
+    if admitted == 0 {
+        return too_soon(feed_id, now).await;
+    }
 
-    Ok(RefreshNow::Queued)
+    Ok(RefreshNow::Ran(refresh_in_request(user_id, feed_id).await?))
 }
 
 async fn too_soon(feed_id: i64, now: Timestamp) -> laravel::Result<RefreshNow> {
-    let last_refresh = db::query!("SELECT last_refresh_at FROM feeds WHERE id = {feed_id}")
+    let latest = db::query!("SELECT GREATEST(last_refresh_at, refresh_requested_at) FROM feeds WHERE id = {feed_id}")
         .scalar::<Option<Timestamp>>()
         .await?
         .flatten()
         .unwrap_or(now);
-    let opens_at = last_refresh + REFRESH_NOW_AFTER_SECONDS.seconds();
+    let opens_at = latest + REFRESH_NOW_AFTER_SECONDS.seconds();
     let seconds = (opens_at.as_microsecond() - now.as_microsecond() + 999_999) / 1_000_000;
 
     Ok(RefreshNow::TooSoon {

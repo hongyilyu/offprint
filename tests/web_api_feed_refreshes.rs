@@ -11,6 +11,7 @@ use laravel::http::client::{self, Request};
 use laravel::model::create;
 use laravel::task;
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use support::{assert_json_error, library, parser, rss};
 
 /// The poller's claim on a feed reads as a failure in the database, so the browser API says what each
@@ -290,7 +291,7 @@ async fn fetch_now_within_a_minute_of_a_refresh_is_refused_with_when_to_try_agai
             .assert_too_many_requests()
             .assert_header("retry-after", &left.to_string())
             .assert_json(json!({
-                "message": format!("This feed was checked in the last 60 seconds. Try again in {left} {unit}.")
+                "message": format!("This feed was checked or asked for in the last 60 seconds. Try again in {left} {unit}.")
             }));
     }
     assert_eq!(blog_fetches(), 1);
@@ -571,6 +572,112 @@ async fn fetch_now_queues_a_failing_feed_for_a_try_now(app: Application) -> lara
     let status = &queued.json()["status"];
     assert_eq!(status["state"], "failing");
     assert_eq!(status["retry_at"], json!(laravel::now().timestamp()));
+
+    Ok(())
+}
+
+/// A feed whose refresh claimed it at `claimed_at`, after it was fetched once, and hasn't said how it went.
+async fn claim(feed_id: i64, claimed_at: Timestamp) -> laravel::Result<()> {
+    let (kind, fetched_at, next) = (
+        FailureKind::Unfinished,
+        claimed_at - 1.hour(),
+        claimed_at + 10.minutes(),
+    );
+    db::query!(
+        "UPDATE feeds SET failure_count = 1, failure_kind = {kind}, failing_since = {claimed_at},
+             last_refresh_at = {claimed_at}, last_fetched_at = {fetched_at}, next_fetch_at = {next}
+         WHERE id = {feed_id}"
+    )
+    .update()
+    .await?;
+
+    Ok(())
+}
+
+/// A press that can't start a refresh, at a feed whose last refresh stopped with its process, is queued and
+/// says the last refresh didn't finish, never that one is running: whether another refresh holds the
+/// poller's lock or the account fetched during a request in the last minute.
+#[laravel::test]
+async fn fetch_now_queued_at_an_interrupted_refresh_says_it_didnt_finish(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    let fresh = Feed::factory().create().await?;
+    create!(Subscription {
+        user: &library.alice,
+        feed: &fresh
+    })
+    .await?;
+    let claimed_at = laravel::now().timestamp() - 3.minutes();
+    claim(library.blog.id, claimed_at).await?;
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+    let press = async |feed_id: i64| {
+        app.post(format!("/web-api/subscriptions/{feed_id}/refresh"))
+            .acting_as(&library.alice)
+            .await
+    };
+    let interrupted = json!({
+        "state": "failing",
+        "error": "the last refresh didn't finish",
+        "retry_at": laravel::now().timestamp(),
+        "since": claimed_at,
+        "fetched_at": claimed_at - 1.hour(),
+    });
+
+    press(fresh.id).await.assert_ok();
+    let over_budget = press(library.blog.id).await;
+
+    over_budget.assert_status(202);
+    assert_eq!(over_budget.json()["status"], interrupted);
+    http.assert_sent_count(1);
+
+    claim(library.blog.id, claimed_at).await?;
+    db::query!("UPDATE feeds SET refresh_requested_at = NULL WHERE id = {library.blog.id}")
+        .update()
+        .await?;
+    app.travel(1.minutes());
+    let acquired = db::query!("SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
+        .scalar::<bool>()
+        .await?;
+    assert_eq!(acquired, Some(true), "the test session takes the lock first");
+    let lock_held = press(library.blog.id).await;
+
+    lock_held.assert_status(202);
+    let status = lock_held.json()["status"].clone();
+    assert_eq!(status["state"], "failing");
+    assert_eq!(status["error"], "the last refresh didn't finish");
+    assert_eq!(status["since"], json!(claimed_at));
+    assert_eq!(status["retry_at"], json!(laravel::now().timestamp()));
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
+/// A press while a refresh of the feed runs, started more than a minute ago, leaves the running refresh's
+/// start as the time it says the refresh runs since.
+#[laravel::test]
+async fn fetch_now_during_a_running_refresh_keeps_its_start(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    let claimed_at = laravel::now().timestamp() - 70.seconds();
+    claim(library.blog.id, claimed_at).await?;
+    let acquired = db::query!("SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
+        .scalar::<bool>()
+        .await?;
+    assert_eq!(acquired, Some(true), "the running refresh's process holds the lock");
+
+    let pressed = app
+        .post(format!("/web-api/subscriptions/{}/refresh", library.blog.id))
+        .acting_as(&library.alice)
+        .await;
+
+    pressed.assert_status(202);
+    assert_eq!(
+        pressed.json()["status"],
+        json!({ "state": "refreshing", "since": claimed_at })
+    );
+    let feed = Feed::find(library.blog.id).await?.unwrap();
+    assert_eq!(feed.last_refresh_at, Some(claimed_at));
 
     Ok(())
 }

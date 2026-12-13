@@ -8,7 +8,7 @@ use crate::models::{Subscription, User};
 /// answer with its row of the subscription list: `200` once refreshed, whether it fetched or failed, or
 /// `202` when the refresh outlived the wait or couldn't start, because another refresh holds the poller's
 /// lock or the account fetched during a request in the last minute, and the next tick runs it. A refresh
-/// of the feed in the last minute, by anyone, answers `429` with when to try again.
+/// of the feed, or a press, in the last minute, by anyone, answers `429` with when to try again.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Params(feed_id): Params<i64>,
@@ -20,12 +20,12 @@ pub async fn store(
     laravel::abort_unless(subscribed, 404)?;
 
     let status = match feeds::refresh_now(user.id, feed_id).await? {
-        RefreshNow::Refreshed(InRequest::TimedOut) | RefreshNow::Queued => StatusCode::ACCEPTED,
-        RefreshNow::Refreshed(_) => StatusCode::OK,
+        RefreshNow::Ran(InRequest::Fetched | InRequest::Failed) => StatusCode::OK,
+        RefreshNow::Ran(InRequest::TimedOut | InRequest::LockHeld | InRequest::OverBudget) => StatusCode::ACCEPTED,
         RefreshNow::TooSoon { seconds } => {
             let unit = if seconds == 1 { "second" } else { "seconds" };
             let message = format!(
-                "This feed was checked in the last {REFRESH_NOW_AFTER_SECONDS} seconds. Try again in {seconds} {unit}."
+                "This feed was checked or asked for in the last {REFRESH_NOW_AFTER_SECONDS} seconds. Try again in {seconds} {unit}."
             );
             return Err(laravel::abort_with(429, message).with_header("retry-after", seconds.to_string()));
         }
