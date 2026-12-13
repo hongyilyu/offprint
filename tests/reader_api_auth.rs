@@ -222,31 +222,13 @@ async fn a_revoked_app_password_stops_its_token_working(app: Application) -> lar
 }
 
 #[laravel::test]
-async fn unknown_reader_api_paths_are_api_errors(app: Application) -> laravel::Result<()> {
-    let user = User::factory().create().await?;
-    let auth = sign_in(&app, &user).await;
-
-    let response = app.get("/reader/api/0/no-such-endpoint").reader(&auth).await;
-    response
-        .assert_bad_request()
-        .assert_header("content-type", "text/plain; charset=UTF-8");
-    assert_eq!(response.text(), "Bad Request!");
-    app.post("/reader/api/0/no/such/endpoint")
-        .reader(&auth)
-        .await
-        .assert_bad_request();
-
-    assert_unauthorized(&app.get("/reader/api/0/no-such-endpoint").await);
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn the_bare_api_prefix_and_wrong_methods_get_api_errors_not_html(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let auth = sign_in(&app, &user).await;
 
     for (method, path) in [
+        (Method::GET, "/reader/api/0/no-such-endpoint"),
+        (Method::POST, "/reader/api/0/no/such/endpoint"),
         (Method::GET, "/reader/api/0"),
         (Method::POST, "/reader/api/0/"),
         (Method::POST, "/reader/api/0/nope"),
