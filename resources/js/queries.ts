@@ -75,6 +75,12 @@ export function entryStateMutation() {
     });
 }
 
+/** Sign out, leaving the reader only once the server ended the session. A 401 says it had already ended, and
+ * the account cache takes that to sign-in like any other. */
+export function signOutMutation(leave: () => Promise<void>) {
+    return mutationOptions({ mutationFn: api.signOut, onSuccess: leave });
+}
+
 export function useMarkStreamRead() {
     return useMutation({
         mutationFn: ({ stream, cutoff }: { stream: Stream; cutoff: string }) => api.markStreamRead(stream, cutoff),

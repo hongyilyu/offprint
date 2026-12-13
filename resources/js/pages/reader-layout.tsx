@@ -2,9 +2,9 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, Outlet, useNavigate, useRouteContext, useRouterState } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
-import { type Folder, type Subscription, api } from '../api';
+import { ApiError, type Folder, type Subscription, errorMessage } from '../api';
 import { describeFeedStatus } from '../feed-status';
-import { foldersQuery, sessionQuery, subscriptionsQuery } from '../queries';
+import { foldersQuery, sessionQuery, signOutMutation, subscriptionsQuery } from '../queries';
 
 const activeNavItem = { 'aria-current': 'page', className: 'nav-item-active' } as const;
 
@@ -176,13 +176,14 @@ function Account() {
     const session = useQuery(sessionQuery);
     const { accounts } = useRouteContext({ from: '/reader' });
     const navigate = useNavigate();
-    const signOut = useMutation({
-        mutationFn: api.signOut,
-        onSettled: async () => {
+    const signOut = useMutation(
+        signOutMutation(async () => {
             await navigate({ to: '/login' });
             accounts.signedOut();
-        },
-    });
+        }),
+    );
+    // A 401 is the account cache's to answer: the session had already ended...
+    const failure = signOut.error instanceof ApiError && signOut.error.status === 401 ? null : signOut.error;
 
     return (
         <div className="space-y-2 border-t border-rule px-5 py-4 text-sm">
@@ -191,8 +192,13 @@ function Account() {
             </Link>
             <p className="truncate text-muted">{session.data?.user.email}</p>
             <button type="button" className="link" onClick={() => signOut.mutate()} disabled={signOut.isPending}>
-                Sign out
+                {failure ? 'Try signing out again' : 'Sign out'}
             </button>
+            {failure && (
+                <p role="alert" className="text-danger">
+                    You're still signed in. {errorMessage(failure)}
+                </p>
+            )}
         </div>
     );
 }
