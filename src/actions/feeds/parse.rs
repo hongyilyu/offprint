@@ -165,15 +165,20 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
         authors,
     } = source;
 
-    let page = page_link(&entry.links, fetched_from).or_else(|| permalink(&entry.id).filter(|_| *rss));
+    let page = page_link(&entry.links, fetched_from);
+    let guid = rss.then(|| permalink(&entry.id)).flatten();
     let enclosures = enclosures(&entry, fetched_from, feed_type);
-    // An episode with no page of its own opens its file, as other readers do...
-    let url = page.clone().or_else(|| {
-        enclosures
-            .first()
-            .and_then(|enclosure| Url::parse(&enclosure.href).ok())
-    });
-    let content_base = page.unwrap_or_else(|| site.clone());
+    // An episode with no page of its own opens its file, as other readers do, before its guid, which
+    // may not be a page: feed-rs drops `isPermaLink="false"`...
+    let url = page
+        .clone()
+        .or_else(|| {
+            enclosures
+                .first()
+                .and_then(|enclosure| Url::parse(&enclosure.href).ok())
+        })
+        .or_else(|| guid.clone());
+    let content_base = page.or(guid).unwrap_or_else(|| site.clone());
     let content_html = body(&entry, *rss)
         .map(|(body, is_html)| {
             if is_html {
