@@ -10,6 +10,8 @@ can't show what concurrent requests do. This script sends them for real:
      leave one feed row with two subscriptions each round.
   D. With OFFPRINT_REFRESH and OFFPRINT_PSQL, every subscribed feed made due and two `feeds:refresh`
      processes started at once, of which exactly one must skip because the other holds the poller lock.
+     The server's own tick also takes that lock, so start the script just after a tick: a tick that
+     fires during run D makes both processes skip, which reads as FAIL although the lock worked.
   E. 10 rounds of one account quickadding a feed while unsubscribing from it, and re-filing a feed in
      the folder it's already in while deleting that folder, none of which may answer 500.
 
@@ -101,7 +103,8 @@ def two_pollers(command):
     """Run D: make every subscribed feed due, start two refreshes at once, and expect one to skip."""
     if not os.environ.get("OFFPRINT_PSQL"):
         sys.exit("run D needs OFFPRINT_PSQL to make the subscribed feeds due")
-    psql("UPDATE feeds SET next_fetch_at = now() - interval '1 minute' "
+    # next_fetch_at is a UTC timestamp without a zone, whatever the psql session's zone is.
+    psql("UPDATE feeds SET next_fetch_at = (now() AT TIME ZONE 'UTC') - interval '1 minute' "
          "WHERE EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = feeds.id)")
     before = database_stats()
 
@@ -112,13 +115,20 @@ def two_pollers(command):
     elapsed = time.monotonic() - started
 
     after = database_stats()
-    skipped = sum("Another process is polling" in output for output in outputs)
+    skipped = sum(skipped_whole_run(process, output) for process, output in zip(processes, outputs))
     for process, output in zip(processes, outputs):
         lines = output.strip().splitlines()
         print(f"D refresh pid {process.pid}: exit {process.returncode}: {lines[-1] if lines else ''}")
     verdict = "PASS" if skipped == 1 else "FAIL"
     print(f"D two feeds:refresh at once: {skipped} of 2 skipped ({verdict}), {elapsed:.1f} s, "
           f"rollbacks {before[1]} -> {after[1]}")
+
+
+def skipped_whole_run(process, output):
+    """Whether a refresh found the lock taken before polling anything. One that polled a batch and lost
+    the lock between batches prints the same warning after its Refreshed line."""
+    polled = "Refreshed" in output or "No feeds are due" in output
+    return process.returncode == 1 and "Another process is polling" in output and not polled
 
 
 class Client:
