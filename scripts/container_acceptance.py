@@ -18,8 +18,11 @@
 
 Everything runs on a private network. Only the app port is published, on 127.0.0.1, and neither the
 database nor the private feed's server is published. The containers, the network and the volume this run
-created are removed at the end, also on failure, and nothing else is. The database's volume is unnamed,
-so a run never mounts or removes an existing one.
+created are removed at the end, also on failure, SIGTERM or SIGHUP, and nothing else is. The database's
+volume is unnamed, so a run never mounts or removes an existing one. Everything a run creates carries the
+label `offprint.acceptance` with the run's prefix, so what a killed run left behind can be found with
+`docker ps -a --filter label=offprint.acceptance` and the same filter on `docker volume ls` and
+`docker network ls`.
 
   OFFPRINT_IMAGE     image to test (default offprint:latest, from `docker build -t offprint .`)
   OFFPRINT_PREFIX    prefix of every container and network name (default offprint-acceptance- and six
@@ -36,6 +39,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -60,12 +64,16 @@ STARRED = "user/-/state/com.google/starred"
 SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "actions", "feeds", "mod.rs")
 with open(SOURCE) as source:
     POLLER_LOCK = int(re.search(r"pub const POLLER_LOCK: i64 = (0x[0-9a-fA-F_]+);", source.read()).group(1), 0)
+LABEL = f"offprint.acceptance={PREFIX}"
 TEMPORARY = []
 # What this run created, as (kind, id), so teardown removes those and never another run's resources.
 CREATED = []
 
 
 def main():
+    # Python ends on SIGTERM and SIGHUP without unwinding, so `finally` wouldn't tear down.
+    for stop in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(stop, lambda number, _: sys.exit(f"stopped by {signal.Signals(number).name}"))
     try:
         run()
     finally:
@@ -296,7 +304,7 @@ def report_pollers(since, holders):
             feed_writes.append((at, who, pid))
         elif statement.strip() in ("ROLLBACK", "COMMIT") and any(pid == tried for _, _, tried in attempts):
             ends.setdefault(pid, at)
-    lasted = {pid: f"{seconds(at, ends[pid]):.3f}s" if pid in ends else "still open" for at, _, pid in attempts}
+    lasted = {pid: f"{seconds_between(at, ends[pid]):.3f}s" if pid in ends else "still open" for at, _, pid in attempts}
     for at, who, pid in attempts:
         print(f"  {at} {who} tries the poller lock (backend {pid}); its lock transaction ends at {ends.get(pid)}, "
               f"after {lasted[pid]}")
@@ -331,7 +339,7 @@ def report_pollers(since, holders):
     check(list(logged) == [winner], f"only {winner} logs a poll")
 
 
-def seconds(start, end):
+def seconds_between(start, end):
     """Seconds between two of PostgreSQL's log timestamps."""
     return (datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds()
 
@@ -464,14 +472,21 @@ def name(suffix):
 def docker(*args, stderr=False):
     result = subprocess.run(["docker", *args], capture_output=True, text=True)
     if result.returncode != 0:
-        sys.exit(f"docker {args[0]} failed ({result.returncode}): {result.stderr.strip()}")
+        sys.exit(f"{shown(args)} failed ({result.returncode}): {result.stderr.strip()}")
     return result.stdout + (result.stderr if stderr else "")
+
+
+def shown(args):
+    """A docker command as it may be printed: each `-e` value is hidden, as those hold the key and the
+    database password."""
+    hidden = [f"{arg.split('=', 1)[0]}=…" if before == "-e" else arg for before, arg in zip(("",) + args, args)]
+    return " ".join(["docker", *hidden])
 
 
 def create(kind, *args):
     """`docker <kind> create`, remembering what Docker returns for teardown. A container or network name
     that is taken fails the command, so the run never claims what another made."""
-    made = docker(kind, "create", *args).strip()
+    made = docker(kind, "create", "--label", LABEL, *args).strip()
     CREATED.append((kind, made))
     return made
 

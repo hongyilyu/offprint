@@ -1,6 +1,6 @@
 mod support;
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
@@ -206,7 +206,7 @@ fn a_server_starts_with_its_settings_and_a_local_one_without_them() {
         env.extend_from_slice(settings);
         let mut server = offprint(&[], &env);
 
-        let answer = address_of(&mut server).map(|address| up(&address));
+        let answer = address_of(&mut server).and_then(|address| up(&address).map_err(|error| error.to_string()));
         let _ = server.kill();
         server.wait().unwrap();
 
@@ -245,16 +245,14 @@ fn address_of(server: &mut Child) -> Result<String, String> {
     Err(printed.join("\n"))
 }
 
-/// `GET /up` on `address`.
-fn up(address: &str) -> String {
-    let mut connection = TcpStream::connect(address).unwrap();
-    connection
-        .write_all(b"GET /up HTTP/1.1\r\nHost: reader.example.org\r\nConnection: close\r\n\r\n")
-        .unwrap();
+/// `GET /up` on `address`. It returns its errors, so the caller still kills the server after one.
+fn up(address: &str) -> io::Result<String> {
+    let mut connection = TcpStream::connect(address)?;
+    connection.write_all(b"GET /up HTTP/1.1\r\nHost: reader.example.org\r\nConnection: close\r\n\r\n")?;
     let mut answer = String::new();
-    connection.read_to_string(&mut answer).unwrap();
+    connection.read_to_string(&mut answer)?;
 
-    answer
+    Ok(answer)
 }
 
 const FAILED_LOGIN: &str = "Email=alice%40example.org&Passwd=wrong";
