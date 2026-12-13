@@ -1,3 +1,4 @@
+import { focusManager } from '@tanstack/react-query';
 import { cleanup } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 
@@ -6,6 +7,8 @@ window.scrollTo = () => {};
 
 afterEach(() => {
     cleanup();
+    // A test that leaves the window puts it back for the next one.
+    focusManager.setFocused(undefined);
     vi.unstubAllGlobals();
     window.localStorage.clear();
     delete document.documentElement.dataset.theme;

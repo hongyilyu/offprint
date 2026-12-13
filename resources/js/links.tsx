@@ -3,8 +3,14 @@ import type { ReactNode } from 'react';
 
 import type { Stream } from './stream';
 
-/** The id of the region that holds a page's articles, for moving the keyboard to it. */
+/** The id of the region that holds a page's articles. */
 export const ARTICLES_ID = 'articles';
+
+/** Put the keyboard and a screen reader where the page's content is: after moving to another page, or when
+ * the control that was pressed is about to go. */
+export function focusArticles() {
+    document.getElementById(ARTICLES_ID)?.focus();
+}
 
 /** Where a stream's page lives. The router reads the same addresses back into streams. */
 function streamTarget(stream: Stream) {
@@ -49,18 +55,14 @@ export function StreamLink({
     );
 }
 
-/** Go to a stream's page from code, after a change that moved or removed the page the account was on.
- * `replace` swaps the current history entry. Whatever held the keyboard is usually gone with the old page, so
- * the keyboard moves to the articles. */
+/** Go to a stream's page from code, after a change that made or moved it, or removed the page the account
+ * was on. `replace` swaps the current history entry. The keyboard moves to the articles once the page and any
+ * dialog closing behind the change have settled. */
 export function useOpenStream(): (stream: Stream, options?: { replace?: boolean }) => void {
     const navigate = useNavigate();
 
     return (stream, options) =>
         void navigate({ ...streamTarget(stream), search: true, replace: options?.replace }).then(() =>
-            requestAnimationFrame(() => {
-                if (!document.activeElement?.isConnected || document.activeElement === document.body) {
-                    document.getElementById(ARTICLES_ID)?.focus();
-                }
-            }),
+            requestAnimationFrame(focusArticles),
         );
 }

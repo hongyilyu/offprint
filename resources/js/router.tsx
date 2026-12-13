@@ -10,14 +10,15 @@ import {
     type RouterHistory,
     useRouter,
 } from '@tanstack/react-router';
+import { useState } from 'react';
 
-import { ApiError, errorMessage } from './api';
+import { errorMessage, isSignedOut } from './api';
 import { LoginPage } from './pages/login';
 import { ReaderLayout } from './pages/reader-layout';
 import { StreamPage } from './pages/stream';
 import { sessionQuery } from './queries';
 import { ALL, parseFeedId, STARRED } from './stream';
-import { BUTTON, PageMessage } from './ui';
+import { Button, BUTTON, PageMessage } from './ui';
 
 /** Whether an account is signed in. Any failure other than "signed out" is left to the error page. */
 async function signedIn(client: QueryClient): Promise<boolean> {
@@ -25,7 +26,7 @@ async function signedIn(client: QueryClient): Promise<boolean> {
         await client.ensureQueryData(sessionQuery);
         return true;
     } catch (error) {
-        if (error instanceof ApiError && error.status === 401) return false;
+        if (isSignedOut(error)) return false;
         throw error;
     }
 }
@@ -111,15 +112,24 @@ function NotFound() {
 
 function Failed({ error }: ErrorComponentProps) {
     const router = useRouter();
+    const [trying, setTrying] = useState(false);
 
     return (
         <PageMessage
             title="offprint couldn't load"
             action={
-                // The check that failed ran before the page, so the page has to be loaded again, not redrawn.
-                <button type="button" className={BUTTON} onClick={() => void router.invalidate()}>
-                    Try again
-                </button>
+                <Button
+                    className={BUTTON}
+                    unavailable={trying}
+                    onClick={() => {
+                        setTrying(true);
+                        // The check that failed ran before the page, so the page has to be loaded again, not
+                        // redrawn.
+                        void router.invalidate().finally(() => setTrying(false));
+                    }}
+                >
+                    {trying ? 'Trying again' : 'Try again'}
+                </Button>
             }
         >
             <p role="alert">{errorMessage(error)}</p>

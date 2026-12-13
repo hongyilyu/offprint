@@ -59,6 +59,11 @@ export class ApiError extends Error {
     }
 }
 
+/** Whether a request failed because nobody is signed in. */
+export function isSignedOut(error: unknown): boolean {
+    return error instanceof ApiError && error.status === 401;
+}
+
 /** The article's address when it is a web page. A feed can carry any scheme, and only these are safe to
  * offer as a link. */
 export function entryLink(entry: Entry): string | null {

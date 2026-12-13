@@ -1,17 +1,34 @@
 import { Autocomplete } from '@base-ui/react/autocomplete';
 import { Dialog } from '@base-ui/react/dialog';
-import { type ReactNode, type RefObject, useState } from 'react';
+import { type ComponentProps, type ReactNode, type RefObject, useId, useState } from 'react';
 
 const CONTROL =
     'inline-flex h-8 shrink-0 items-center justify-center rounded-md px-3 text-[13px] font-medium whitespace-nowrap disabled:opacity-45 aria-disabled:cursor-default aria-disabled:opacity-45';
 export const BUTTON = `${CONTROL} border border-rule bg-surface hover:bg-wash`;
 export const PRIMARY = `${CONTROL} border border-accent bg-accent text-accent-ink hover:opacity-90`;
 export const QUIET = `${CONTROL} text-muted hover:bg-wash hover:text-ink`;
-export const DANGER = `${BUTTON} text-alert`;
+const DANGER = `${BUTTON} text-alert`;
 const DESTROY = `${CONTROL} border border-alert bg-alert text-surface hover:opacity-90`;
 export const FIELD =
     'h-8 w-full rounded-md border border-field bg-surface px-2.5 text-[14px] font-normal text-ink placeholder:text-muted hover:border-muted focus:border-accent aria-[invalid=true]:border-alert';
 export const LABEL = 'grid gap-1 text-[12px] font-medium text-muted';
+
+/** A button that keeps the keyboard's focus while it can't be used. `disabled` would drop the focus to the
+ * page the moment the button's own press made it busy. */
+export function Button({
+    unavailable = false,
+    onClick,
+    ...props
+}: ComponentProps<'button'> & { unavailable?: boolean }) {
+    return (
+        <button
+            type="button"
+            {...props}
+            aria-disabled={unavailable || undefined}
+            onClick={(event) => (unavailable ? event.preventDefault() : onClick?.(event))}
+        />
+    );
+}
 
 export function Segmented<Value extends string>({
     label,
@@ -72,7 +89,7 @@ export function Modal({
                         <Dialog.Title className="text-[17px] leading-tight font-semibold wrap-anywhere">
                             {title}
                         </Dialog.Title>
-                        <Dialog.Close className={QUIET} disabled={busy}>
+                        <Dialog.Close className={QUIET} aria-disabled={busy || undefined}>
                             Close
                         </Dialog.Close>
                     </div>
@@ -98,9 +115,9 @@ export function FolderInput({
 }) {
     const [open, setOpen] = useState(false);
     const typed = value.trim().toLowerCase();
-    // With nothing to suggest there is no list to show, and an open list hides the rest of the form from
-    // assistive technology.
-    const suggests = folders.some((folder) => folder.toLowerCase().includes(typed));
+    // With nothing but the typed name to suggest there is no list to show, and an open list covers the form's
+    // buttons and hides the rest of the form from assistive technology.
+    const suggests = folders.some((folder) => folder.toLowerCase().includes(typed) && folder.toLowerCase() !== typed);
 
     return (
         <Autocomplete.Root
@@ -141,31 +158,61 @@ export function FormError({ children }: { children: ReactNode }) {
     );
 }
 
-/** The question a destructive button asks before it acts. Focus starts on Cancel, which reads the question. */
-export function Confirm({
+/** A destructive button that asks before it acts. The question takes the place of `children`, the other
+ * controls in the row. Focus starts on Cancel, which reads the question, and Cancel hands it back. */
+export function Destructive({
+    label,
     question,
     action,
     busy,
     onConfirm,
-    onCancel,
+    className = '',
+    children,
 }: {
+    label: string;
     question: string;
     action: string;
     busy: boolean;
     onConfirm: () => void;
-    onCancel: () => void;
+    className?: string;
+    children: ReactNode;
 }) {
+    const [asking, setAsking] = useState<'no' | 'yes' | 'cancelled'>('no');
+    const questionId = useId();
+
+    if (asking !== 'yes') {
+        return (
+            <>
+                <button
+                    type="button"
+                    autoFocus={asking === 'cancelled'}
+                    className={`${DANGER} ${className}`}
+                    onClick={() => setAsking('yes')}
+                >
+                    {label}
+                </button>
+                {children}
+            </>
+        );
+    }
+
     return (
         <>
-            <span id="confirm-question" className="mr-auto">
+            <span id={questionId} className="mr-auto">
                 {question}
             </span>
-            <button type="button" autoFocus aria-describedby="confirm-question" className={BUTTON} onClick={onCancel}>
+            <button
+                type="button"
+                autoFocus
+                aria-describedby={questionId}
+                className={BUTTON}
+                onClick={() => setAsking('cancelled')}
+            >
                 Cancel
             </button>
-            <button type="button" className={DESTROY} disabled={busy} onClick={onConfirm}>
+            <Button className={DESTROY} unavailable={busy} onClick={onConfirm}>
                 {action}
-            </button>
+            </Button>
         </>
     );
 }

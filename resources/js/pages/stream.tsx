@@ -6,36 +6,37 @@ import { type Entry, entryLink, errorMessage, type Subscription } from '../api';
 import { FeedSettingsDialog, FolderSettingsDialog } from '../dialogs';
 import { ago, byDay, describeStatus } from '../format';
 import { type Library, streamView, type StreamView } from '../library';
-import { StreamLink, useOpenStream } from '../links';
+import { focusArticles, StreamLink, useOpenStream } from '../links';
 import { Star } from '../marks';
 import {
     entriesQuery,
+    useArticleChanging,
     useChangeEntryState,
-    useChangeInFlight,
-    useLibrary,
+    useLoadedLibrary,
     useMarkStreamRead,
     useRefreshFeed,
-    useShownEntry,
+    useShownEntries,
+    useStreamChanging,
 } from '../queries';
 import { ALL, type Stream, streamKey } from '../stream';
-import { BUTTON, PageMessage, Segmented } from '../ui';
+import { Button, BUTTON, PageMessage, Segmented } from '../ui';
 
 const reader = getRouteApi('/reader');
+const MISSING = "This isn't in your library";
 
 export function StreamPage({ stream }: { stream: Stream }) {
-    const { library } = useLibrary();
-    const view = library && streamView(library, stream);
-    const title = view === null ? "This isn't in your library" : view?.title;
+    const library = useLoadedLibrary();
+    const view = streamView(library, stream);
+    const title = view?.title ?? MISSING;
 
     useEffect(() => {
-        if (title) document.title = `${title} - offprint`;
+        document.title = `${title} - offprint`;
     }, [title]);
 
-    if (!library) return null;
     if (!view) {
         return (
             <PageMessage
-                title="This isn't in your library"
+                title={MISSING}
                 action={
                     <Link to="/" search className={BUTTON}>
                         Go to all articles
@@ -57,11 +58,11 @@ function Articles({ library, stream, view }: { library: Library; stream: Stream;
     const unreadOnly = show === 'unread';
     const entries = useInfiniteQuery(entriesQuery(stream, unreadOnly));
     const markRead = useMarkStreamRead(stream);
-    const articleChanging = useChangeInFlight('article');
+    const articleChanging = useArticleChanging();
     const [settingsOpen, setSettingsOpen] = useState(false);
 
-    const loaded = entries.data?.pages.flatMap((page) => page.entries) ?? [];
-    const unread = view.unread ?? loaded.filter((entry) => !entry.is_read).length;
+    const shown = useShownEntries(entries.data?.pages);
+    const unread = view.unread ?? shown.filter((entry) => !entry.is_read).length;
     const cutoff = entries.data?.pages[0]?.as_of;
     const canMarkRead = cutoff !== undefined && unread > 0 && !markRead.isPending && !articleChanging;
     const folderNames = library.folders.map((folder) => folder.name);
@@ -100,16 +101,9 @@ function Articles({ library, stream, view }: { library: Library; stream: Stream;
                         { value: 'unread', label: unread > 0 ? `Unread ${unread}` : 'Unread' },
                     ]}
                 />
-                {/* Not `disabled`: the button would drop the keyboard's focus the moment its own click cleared
-                    the unread count. */}
-                <button
-                    type="button"
-                    className={BUTTON}
-                    aria-disabled={!canMarkRead}
-                    onClick={() => canMarkRead && markRead.mutate(cutoff)}
-                >
+                <Button className={BUTTON} unavailable={!canMarkRead} onClick={() => cutoff && markRead.mutate(cutoff)}>
                     Mark all read
-                </button>
+                </Button>
             </div>
 
             <div className="-mx-3 mt-2">
@@ -119,18 +113,25 @@ function Articles({ library, stream, view }: { library: Library; stream: Stream;
                             <p role="alert" className="mb-2 text-alert">
                                 The articles couldn't load. {errorMessage(entries.error)}
                             </p>
-                            <button type="button" className={BUTTON} onClick={() => void entries.refetch()}>
+                            <button
+                                type="button"
+                                className={BUTTON}
+                                onClick={() => {
+                                    void entries.refetch();
+                                    focusArticles();
+                                }}
+                            >
                                 Try again
                             </button>
                         </div>
                     ) : (
                         <p className="px-3 py-8 text-muted">Loading articles</p>
                     )
-                ) : loaded.length === 0 ? (
+                ) : shown.length === 0 ? (
                     <p className="px-3 py-8 text-muted">{unreadOnly ? 'Everything here is read.' : view.empty}</p>
                 ) : (
                     <>
-                        {byDay(loaded, (entry) => entry.first_seen_at).map(({ day, items }) => (
+                        {byDay(shown, (entry) => entry.first_seen_at).map(({ day, items }) => (
                             <section key={day}>
                                 <h2 className="px-3 pt-4 pb-1.5 text-[12px] font-medium text-muted">{day}</h2>
                                 <ul className="border-t border-rule">
@@ -140,16 +141,15 @@ function Articles({ library, stream, view }: { library: Library; stream: Stream;
                                 </ul>
                             </section>
                         ))}
-                        {(entries.hasNextPage || entries.isFetchNextPageError) && (
+                        {entries.hasNextPage && (
                             <div className="flex flex-wrap items-center gap-3 px-3 pt-4">
-                                <button
-                                    type="button"
+                                <Button
                                     className={BUTTON}
-                                    disabled={entries.isFetchingNextPage}
+                                    unavailable={entries.isFetchingNextPage}
                                     onClick={() => void entries.fetchNextPage()}
                                 >
                                     {entries.isFetchingNextPage ? 'Loading older articles' : 'Show older articles'}
-                                </button>
+                                </Button>
                                 {entries.isFetchNextPageError && (
                                     <span role="alert" className="text-alert">
                                         The older articles couldn't load. {errorMessage(entries.error)}
@@ -199,7 +199,6 @@ function FailingFeeds({ feeds }: { feeds: Subscription[] }) {
 
 function FailingFeed({ feed }: { feed: Subscription }) {
     const refresh = useRefreshFeed(feed.feed_id);
-    const name = feed.title || feed.url;
 
     return (
         <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1">
@@ -208,29 +207,28 @@ function FailingFeed({ feed }: { feed: Subscription }) {
                     stream={{ kind: 'feed', feedId: feed.feed_id }}
                     className="font-medium wrap-anywhere underline"
                 >
-                    {name}
+                    {feed.title}
                 </StreamLink>{' '}
                 <span role="status" className="text-[13px]">
                     {refresh.error ? errorMessage(refresh.error) : describeStatus(feed.status)}
                 </span>
             </span>
-            <button
-                type="button"
+            <Button
                 className={BUTTON}
-                aria-label={`Try ${name} again`}
-                disabled={refresh.isPending}
+                aria-label={`Try ${feed.title} again`}
+                unavailable={refresh.isPending}
                 onClick={() => refresh.mutate()}
             >
                 {refresh.isPending ? 'Fetching' : 'Try again'}
-            </button>
+            </Button>
         </li>
     );
 }
 
-function ArticleRow({ entry, namesFeed }: { entry: Entry; namesFeed: boolean }) {
-    const shown = useShownEntry(entry);
+/** One article, as `useShownEntries` gives it. */
+function ArticleRow({ entry: shown, namesFeed }: { entry: Entry; namesFeed: boolean }) {
     const change = useChangeEntryState(shown);
-    const streamChanging = useChangeInFlight('stream');
+    const streamChanging = useStreamChanging();
     const title = shown.title || 'Untitled article';
     const link = entryLink(shown);
     const weight = shown.is_read ? 'text-muted' : 'font-semibold';

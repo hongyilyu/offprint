@@ -1,10 +1,10 @@
 import { getRouteApi, useRouter } from '@tanstack/react-router';
 import { type FormEvent, useEffect, useState } from 'react';
 
-import { errorMessage } from '../api';
+import { errorMessage, refusedField } from '../api';
 import { Wordmark } from '../marks';
 import { useSignIn } from '../queries';
-import { FIELD, FormError, LABEL, PRIMARY } from '../ui';
+import { Button, FIELD, FormError, LABEL, PRIMARY } from '../ui';
 
 const route = getRouteApi('/login');
 
@@ -53,6 +53,7 @@ export function LoginPage() {
                         autoFocus
                         required
                         value={email}
+                        aria-invalid={refusedField(signIn.error, 'email')}
                         onChange={(event) => setEmail(event.currentTarget.value)}
                         className={FIELD}
                     />
@@ -65,6 +66,7 @@ export function LoginPage() {
                         autoComplete="current-password"
                         required
                         value={password}
+                        aria-invalid={refusedField(signIn.error, 'password')}
                         onChange={(event) => setPassword(event.currentTarget.value)}
                         className={FIELD}
                     />
@@ -79,9 +81,9 @@ export function LoginPage() {
                     Keep me signed in
                 </label>
                 <FormError>{signIn.error && errorMessage(signIn.error, 'email', 'password')}</FormError>
-                <button type="submit" className={PRIMARY} disabled={signIn.isPending}>
+                <Button type="submit" className={PRIMARY} unavailable={signIn.isPending}>
                     {signIn.isPending ? 'Signing in' : 'Sign in'}
-                </button>
+                </Button>
             </form>
         </main>
     );

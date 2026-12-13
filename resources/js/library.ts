@@ -32,7 +32,20 @@ export function feedGroups(library: Library): { folder: Folder | null; feeds: Su
     return unfiled.length > 0 ? [{ folder: null, feeds: unfiled }, ...filed] : filed;
 }
 
-/** Everything a stream's page and its sidebar link say about it. */
+export function isFailing(feed: Subscription): boolean {
+    return feed.status.state === 'failing';
+}
+
+/** The folder a typed name means: the account's folder of that name, in whatever case it was typed, or a new
+ * one. null for no folder. */
+export function folderNamed(folders: string[], typed: string): string | null {
+    const name = typed.trim();
+    if (folders.includes(name)) return name;
+
+    return folders.find((folder) => folder.toLowerCase() === name.toLowerCase()) ?? (name || null);
+}
+
+/** What a stream's page says about it. The sidebar's All articles and Starred lines say the same. */
 export type StreamView = {
     title: string;
     /** The line under the title. `problem` says it reports a failure. */
@@ -67,7 +80,7 @@ export function streamView(library: Library, stream: Stream): StreamView | null 
                 title: 'All articles',
                 summary: `${unread} unread across ${plural(library.subscriptions.length, 'feed')}`,
                 unread,
-                failing: library.subscriptions.filter((feed) => feed.status.state === 'failing'),
+                failing: library.subscriptions.filter(isFailing),
             };
         }
         case 'starred':
@@ -83,9 +96,9 @@ export function streamView(library: Library, stream: Stream): StreamView | null 
             if (!feed) return null;
             return {
                 ...list,
-                title: feed.title || feed.url,
+                title: feed.title,
                 summary: describeStatus(feed.status),
-                problem: feed.status.state === 'failing',
+                problem: isFailing(feed),
                 unread: feed.unread,
                 namesFeeds: false,
                 settings: { kind: 'feed', feed },

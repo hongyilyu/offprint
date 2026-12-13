@@ -1,39 +1,45 @@
 import { useQuery } from '@tanstack/react-query';
 import { Outlet, useNavigate } from '@tanstack/react-router';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 
 import { AccentPicker } from '../accent';
-import type { Subscription } from '../api';
+import { errorMessage, type Subscription } from '../api';
 import { SetupDialog, SubscribeDialog } from '../dialogs';
-import { feedGroups, type Library, streamView } from '../library';
-import { ARTICLES_ID, StreamLink, useOpenStream } from '../links';
+import { feedGroups, isFailing, type Library, streamView } from '../library';
+import { ARTICLES_ID, focusArticles, StreamLink, useOpenStream } from '../links';
 import { Chevron, Wordmark } from '../marks';
-import { sessionQuery, useFailedChange, useLibrary, useSignOut } from '../queries';
+import {
+    LoadedLibrary,
+    sessionQuery,
+    useAccountCheckOnReturn,
+    useFailedChange,
+    useLibrary,
+    useSignOut,
+} from '../queries';
 import { ALL, STARRED, type Stream } from '../stream';
-import { BUTTON, PRIMARY, QUIET } from '../ui';
+import { Button, BUTTON, PRIMARY, QUIET } from '../ui';
 
 type Dialog = 'subscribe' | 'setup' | null;
 
 export function ReaderLayout() {
     const { library, error, retry } = useLibrary();
     const session = useQuery(sessionQuery);
+    useAccountCheckOnReturn();
     const signOut = useSignOut();
     const failed = useFailedChange();
     const navigate = useNavigate();
     const openStream = useOpenStream();
     const [dialog, setDialog] = useState<Dialog>(null);
     const [menuOpen, setMenuOpen] = useState(false);
-    const articles = useRef<HTMLElement>(null);
     const email = session.data?.user.email ?? '';
 
-    // Moving to the articles puts the keyboard and a screen reader where the new page's content is.
     function showArticles() {
         setMenuOpen(false);
-        articles.current?.focus();
+        focusArticles();
     }
 
     return (
-        <div className="min-h-screen bg-bg font-ui text-[14px] text-ink md:grid md:h-screen md:grid-cols-[18rem_minmax(0,1fr)]">
+        <div className="min-h-screen bg-bg font-ui text-[14px] text-ink max-md:flex max-md:flex-col md:grid md:h-screen md:grid-cols-[18rem_minmax(0,1fr)]">
             <a
                 href={`#${ARTICLES_ID}`}
                 className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-20 focus:rounded-md focus:bg-surface focus:px-3 focus:py-2"
@@ -69,10 +75,9 @@ export function ReaderLayout() {
                 <div className={`flex-1 pb-3 ${menuOpen ? '' : 'max-md:hidden'}`}>
                     {library ? (
                         <FeedNav library={library} onNavigate={showArticles} />
-                    ) : error ? (
-                        <LibraryFailed retry={retry} className="px-4" />
                     ) : (
-                        <p className="px-4 text-muted">Loading your feeds</p>
+                        // A failure is said once, where the articles would be.
+                        !error && <p className="px-4 text-muted">Loading your feeds</p>
                     )}
                 </div>
 
@@ -87,25 +92,23 @@ export function ReaderLayout() {
                         <span className="min-w-0 truncate pl-3 text-[13px] text-muted" title={email}>
                             {email}
                         </span>
-                        <button
-                            type="button"
+                        <Button
                             className={QUIET}
-                            disabled={signOut.isPending}
+                            unavailable={signOut.isPending}
                             onClick={() =>
                                 signOut.mutate(undefined, { onSuccess: () => void navigate({ to: '/login' }) })
                             }
                         >
                             Sign out
-                        </button>
+                        </Button>
                     </div>
                 </div>
             </nav>
 
             <main
                 id={ARTICLES_ID}
-                ref={articles}
                 tabIndex={-1}
-                className="min-w-0 bg-surface focus:outline-none md:overflow-y-auto"
+                className="min-w-0 bg-surface focus:outline-none max-md:flex-1 md:overflow-y-auto"
             >
                 {failed.message && (
                     <div
@@ -113,15 +116,38 @@ export function ReaderLayout() {
                         className="sticky top-0 z-10 flex items-center gap-3 border-b border-alert/25 bg-alert-wash px-5 py-2 text-alert"
                     >
                         <span className="min-w-0 flex-1">{failed.message}</span>
-                        <button type="button" className={BUTTON} onClick={failed.dismiss}>
+                        <button
+                            type="button"
+                            className={BUTTON}
+                            onClick={() => {
+                                failed.dismiss();
+                                focusArticles();
+                            }}
+                        >
                             Dismiss
                         </button>
                     </div>
                 )}
                 {library ? (
-                    <Outlet />
+                    <LoadedLibrary value={library}>
+                        <Outlet />
+                    </LoadedLibrary>
                 ) : error ? (
-                    <LibraryFailed retry={retry} className="mx-auto max-w-[46rem] px-5 pt-8" />
+                    <div className="mx-auto max-w-[46rem] px-5 pt-8">
+                        <p role="alert" className="mb-2 text-alert">
+                            Your feeds couldn't load. {errorMessage(error)}
+                        </p>
+                        <button
+                            type="button"
+                            className={BUTTON}
+                            onClick={() => {
+                                retry();
+                                focusArticles();
+                            }}
+                        >
+                            Try again
+                        </button>
+                    </div>
                 ) : (
                     <p className="mx-auto max-w-[46rem] px-5 pt-8 text-muted">Loading</p>
                 )}
@@ -138,19 +164,6 @@ export function ReaderLayout() {
                 />
             )}
             {dialog === 'setup' && <SetupDialog email={email} onClose={() => setDialog(null)} />}
-        </div>
-    );
-}
-
-function LibraryFailed({ retry, className }: { retry: () => void; className: string }) {
-    return (
-        <div className={className}>
-            <p role="alert" className="mb-2 text-alert">
-                Your feeds couldn't load.
-            </p>
-            <button type="button" className={BUTTON} onClick={retry}>
-                Try again
-            </button>
         </div>
     );
 }
@@ -180,11 +193,10 @@ function NavItem({
             label={[name, failing && 'failing', counted && `${unread} unread`].filter(Boolean).join(', ')}
             className="flex h-[30px] w-full items-center gap-2 rounded-md pr-2 pl-7 hover:bg-wash data-[status=active]:bg-selected data-[status=active]:font-semibold"
         >
-            <span className={`min-w-0 flex-1 truncate ${className}`}>
-                {name}
-                {failing && <span className="ml-1.5 inline-block size-1.5 -translate-y-px rounded-full bg-alert" />}
-            </span>
-            {counted && <span className="text-[12px] font-medium tabular-nums">{unread}</span>}
+            <span className={`min-w-0 truncate ${className}`}>{name}</span>
+            {/* Beside the name, not inside it, so a name too long to fit doesn't cut the mark off. */}
+            {failing && <span className="size-1.5 shrink-0 rounded-full bg-alert" />}
+            {counted && <span className="ml-auto text-[12px] font-medium tabular-nums">{unread}</span>}
         </StreamLink>
     );
 }
@@ -198,9 +210,9 @@ function FeedNav({ library, onNavigate }: { library: Library; onNavigate: () => 
         <li key={subscription.feed_id}>
             <NavItem
                 stream={{ kind: 'feed', feedId: subscription.feed_id }}
-                name={subscription.title || subscription.url}
+                name={subscription.title}
                 unread={subscription.unread}
-                failing={subscription.status.state === 'failing'}
+                failing={isFailing(subscription)}
                 onNavigate={onNavigate}
             />
         </li>

@@ -6,11 +6,15 @@ import { openApp } from './testing/app';
 import { AS_OF, fakeServer } from './testing/fake-server';
 
 const PLANNER = 'Why the planner ignored your partial index';
+const RYE = 'Week 41: a rye that finally rose';
+const EXPLAIN = 'Reading EXPLAIN output without guessing';
 const star = (title = PLANNER) => screen.findByRole('button', { name: `Star: ${title}` });
 const starred = async (title = PLANNER) => (await star(title)).getAttribute('aria-pressed') === 'true';
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Feeds' }));
 const heading = (name: string) => screen.findByRole('heading', { level: 1, name });
 const dialog = async (name: string) => within(await screen.findByRole('dialog', { name }));
+const unavailable = (name: string) => screen.getByRole('button', { name }).getAttribute('aria-disabled') === 'true';
+const BOB = { id: 2, name: 'Bob', email: 'bob@example.org' };
 
 // Signing in and out
 
@@ -61,26 +65,74 @@ test('a write refused for a stale token asks who is signed in, and goes to sign-
     const { user } = openApp('/feeds/1');
     await star();
     server.refuse('PATCH /entries/:id/state', 403);
-    server.state.signedIn = false;
+    // Only the question "who is signed in" says the session ended. Every list still answers.
+    server.refuse('GET /session', 401);
 
     await user.click(await star());
 
     expect(await screen.findByLabelText('Email')).toBeTruthy();
 });
 
-test('when another account signs in from another tab, nothing read for the first one stays', async () => {
+test('when another account signs in from another tab, the page starts over on returning to it', async () => {
     const server = fakeServer();
-    openApp('/feeds/1');
+    const { reload } = openApp('/feeds/1');
     expect(await screen.findByText(PLANNER)).toBeTruthy();
 
-    server.state.user = { id: 2, name: 'Bob', email: 'bob@example.org' };
-    server.state.feeds = [];
-    server.state.entries = [];
-    window.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('blur'));
+    window.dispatchEvent(new Event('focus'));
+    await waitFor(() => expect(server.requests.filter((request) => request.path === '/session')).toHaveLength(2));
+    expect(reload).not.toHaveBeenCalled();
 
-    expect(await screen.findByText('bob@example.org')).toBeTruthy();
-    expect(await heading("This isn't in your library")).toBeTruthy();
-    expect(sidebar().queryByRole('link', { name: /Planner Hints/ })).toBeNull();
+    window.dispatchEvent(new Event('blur'));
+    server.state.user = BOB;
+    window.dispatchEvent(new Event('focus'));
+
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+});
+
+test('a change still waiting to be sent when another account signs in is never sent', async () => {
+    const server = fakeServer();
+    const { user, reload } = openApp('/feeds/1');
+    const release = server.hold();
+    await user.click(await star());
+    await user.click(await star());
+
+    window.dispatchEvent(new Event('blur'));
+    server.state.user = BOB;
+    window.dispatchEvent(new Event('focus'));
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    release();
+
+    await waitFor(() => expect(server.state.entries[0].is_starred).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(server.writes()).toMatchObject([{ body: { starred: true } }]);
+});
+
+test('a change made from a window without the keyboard asks who is signed in first, and is sent for the same account', async () => {
+    const server = fakeServer();
+    const { user, reload } = openApp('/feeds/1');
+    await star();
+
+    window.dispatchEvent(new Event('blur'));
+    await user.click(await star());
+
+    await waitFor(() => expect(server.state.entries[0].is_starred).toBe(true));
+    const sent = server.requests.map((request) => request.path);
+    expect(sent[sent.indexOf('/entries/90/state') - 1]).toBe('/session');
+    expect(reload).not.toHaveBeenCalled();
+});
+
+test('a change made from a window without the keyboard is not sent once another account is signed in', async () => {
+    const server = fakeServer();
+    const { user, reload } = openApp('/feeds/1');
+    await star();
+
+    window.dispatchEvent(new Event('blur'));
+    server.state.user = BOB;
+    await user.click(await star());
+
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(server.writes()).toEqual([]);
 });
 
 test('a failure to load at all offers a retry that loads the page', async () => {
@@ -125,8 +177,8 @@ test('a feed opened by its address shows its articles, its status and its place 
     openApp('/feeds/1');
 
     expect(await screen.findByRole('link', { name: PLANNER })).toHaveProperty('href', 'https://feeds.test/posts/90');
-    expect(screen.getByRole('link', { name: 'Reading EXPLAIN output without guessing' })).toBeTruthy();
-    expect(screen.queryByText('Week 41: a rye that finally rose')).toBeNull();
+    expect(screen.getByRole('link', { name: EXPLAIN })).toBeTruthy();
+    expect(screen.queryByText(RYE)).toBeNull();
     expect(screen.getByText(/^Fetched /)).toBeTruthy();
     expect(sidebar().getByRole('link', { name: 'Planner Hints, 1 unread' }).getAttribute('aria-current')).toBe('page');
     expect(document.title).toBe('Planner Hints - offprint');
@@ -136,7 +188,7 @@ test('the starred page lists only starred articles and names their feeds', async
     fakeServer();
     openApp('/starred');
 
-    expect(await screen.findByRole('link', { name: 'Week 41: a rye that finally rose' })).toBeTruthy();
+    expect(await screen.findByRole('link', { name: RYE })).toBeTruthy();
     expect(screen.getByText('A Year of Bread', { selector: 'p span' })).toBeTruthy();
     expect(screen.queryByText(PLANNER)).toBeNull();
 });
@@ -148,7 +200,7 @@ test('choosing Unread puts the choice in the address, and an address with it lis
     await user.click(await screen.findByRole('button', { name: 'Unread 1' }));
 
     await waitFor(() => expect(address()).toBe('/app/feeds/1?show=unread'));
-    await waitFor(() => expect(screen.queryByText('Reading EXPLAIN output without guessing')).toBeNull());
+    await waitFor(() => expect(screen.queryByText(EXPLAIN)).toBeNull());
     expect(screen.getByText(PLANNER)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Unread 1' }).getAttribute('aria-pressed')).toBe('true');
 });
@@ -157,11 +209,11 @@ test('older articles load on request and join the list', async () => {
     fakeServer({ pageSize: 1 });
     const { user } = openApp('/feeds/1');
     expect(await screen.findByText(PLANNER)).toBeTruthy();
-    expect(screen.queryByText('Reading EXPLAIN output without guessing')).toBeNull();
+    expect(screen.queryByText(EXPLAIN)).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Show older articles' }));
 
-    expect(await screen.findByText('Reading EXPLAIN output without guessing')).toBeTruthy();
+    expect(await screen.findByText(EXPLAIN)).toBeTruthy();
     expect(screen.getByText(PLANNER)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Show older articles' })).toBeNull();
 });
@@ -179,12 +231,51 @@ test('when older articles fail to load, the ones already shown stay and the fail
     expect(screen.getByRole('button', { name: 'Show older articles' })).toBeTruthy();
 });
 
+test('an article starred while older articles load keeps its star, and the older articles arrive', async () => {
+    const server = fakeServer({ pageSize: 1 });
+    const { user } = openApp('/feeds/1');
+    await screen.findByText(PLANNER);
+    const release = server.hold('GET /entries');
+
+    await user.click(screen.getByRole('button', { name: 'Show older articles' }));
+    await user.click(await star());
+    await waitFor(() => expect(server.state.entries[0].is_starred).toBe(true));
+    release();
+
+    expect(await screen.findByText(EXPLAIN)).toBeTruthy();
+    expect(await starred()).toBe(true);
+});
+
+test('marking all read while older articles load keeps them, and the whole list ends up read', async () => {
+    const server = fakeServer({ pageSize: 1 });
+    const { user } = openApp('/feeds/1');
+    await screen.findByText(PLANNER);
+    const release = server.hold('GET /entries', { seen: true });
+
+    await user.click(screen.getByRole('button', { name: 'Show older articles' }));
+    await user.click(screen.getByRole('button', { name: 'Mark all read' }));
+    await waitFor(() => expect(server.state.entries[0].is_read).toBe(true));
+    release();
+
+    expect(await screen.findByText(EXPLAIN)).toBeTruthy();
+    expect(await screen.findByRole('button', { name: `Mark unread: ${PLANNER}` })).toBeTruthy();
+});
+
+test('the unread list says so when everything is read', async () => {
+    const server = fakeServer();
+    for (const entry of server.state.entries) entry.is_read = true;
+    openApp('/?show=unread');
+
+    expect(await screen.findByText('Everything here is read.')).toBeTruthy();
+});
+
 test('when the feeds fail to load, the page says so where the articles would be and can try again', async () => {
     const server = fakeServer();
     const allow = server.refuse('GET /subscriptions', 400);
     const { user } = openApp('/');
     const main = within(await screen.findByRole('main'));
-    expect(await main.findByText("Your feeds couldn't load.")).toBeTruthy();
+    expect(await main.findByText("Your feeds couldn't load. Refused with 400.")).toBeTruthy();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
 
     allow();
     await user.click(main.getByRole('button', { name: 'Try again' }));
@@ -213,7 +304,7 @@ test('an article whose address is not a web page is listed without a link', asyn
 test('a star shows at once, before the server answers', async () => {
     const server = fakeServer();
     const { user } = openApp('/feeds/1');
-    const release = server.holdWrites();
+    const release = server.hold();
 
     await user.click(await star());
 
@@ -227,7 +318,7 @@ test('a star shows at once, before the server answers', async () => {
 test('a second click waits for the first to be answered, so the last one wins on the server and on screen', async () => {
     const server = fakeServer();
     const { user } = openApp('/feeds/1');
-    const release = server.holdWrites();
+    const release = server.hold();
 
     await user.click(await star());
     await user.click(await star());
@@ -238,9 +329,7 @@ test('a second click waits for the first to be answered, so the last one wins on
     await waitFor(() =>
         expect(server.writes()).toMatchObject([{ body: { starred: true } }, { body: { starred: false } }]),
     );
-    await waitFor(() =>
-        expect(screen.getByRole('button', { name: 'Mark all read' }).getAttribute('aria-disabled')).toBe('false'),
-    );
+    await waitFor(() => expect(unavailable('Mark all read')).toBe(false));
     expect(await starred()).toBe(false);
     expect(server.state.entries[0].is_starred).toBe(false);
 });
@@ -248,7 +337,7 @@ test('a second click waits for the first to be answered, so the last one wins on
 test('marking an article read lowers its feed, folder and library counts at once', async () => {
     const server = fakeServer();
     const { user } = openApp('/');
-    const release = server.holdWrites();
+    const release = server.hold();
 
     await user.click(await screen.findByRole('button', { name: `Mark read: ${PLANNER}` }));
 
@@ -259,17 +348,98 @@ test('marking an article read lowers its feed, folder and library counts at once
     await waitFor(() => expect(server.state.entries[0].is_read).toBe(true));
 });
 
+test('a count lowered by a change still on its way is not put back by a re-read of the feeds', async () => {
+    const server = fakeServer();
+    const { user } = openApp('/feeds/1');
+    const release = server.hold('PATCH /entries/:id/state');
+    await user.click(await screen.findByRole('button', { name: `Mark read: ${PLANNER}` }));
+
+    await user.click(screen.getByRole('button', { name: 'Feed settings' }));
+    const form = await dialog('Feed settings');
+    await user.type(form.getByLabelText('Name'), ' notes');
+    await user.click(form.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    expect(await sidebar().findByRole('link', { name: 'Planner Hints notes' })).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(sidebar().getByRole('link', { name: 'Planner Hints notes' })).toBeTruthy();
+    release();
+    await waitFor(() => expect(server.state.entries[0].is_read).toBe(true));
+    await waitFor(() => expect(server.requests.at(-1)?.path).toMatch(/^\/(subscriptions|folders)$/));
+    expect(sidebar().getByRole('link', { name: 'Planner Hints notes' })).toBeTruthy();
+});
+
+test('marking an article unread raises its counts', async () => {
+    const server = fakeServer();
+    const { user } = openApp('/feeds/1');
+
+    await user.click(await screen.findByRole('button', { name: `Mark unread: ${EXPLAIN}` }));
+
+    expect(await sidebar().findByRole('link', { name: 'Planner Hints, 2 unread' })).toBeTruthy();
+    await waitFor(() => expect(server.writes()).toMatchObject([{ body: { read: false } }]));
+});
+
+test('an article marked read shows read on a page that was asked for before the server answered', async () => {
+    const server = fakeServer();
+    const { user } = openApp('/');
+    const answerChange = server.hold('PATCH /entries/:id/state');
+    await user.click(await screen.findByRole('button', { name: `Mark read: ${PLANNER}` }));
+
+    const answerList = server.hold('GET /entries', { seen: true });
+    await user.click(sidebar().getByRole('link', { name: 'Planner Hints' }));
+    await waitFor(() => expect(server.requests.at(-1)?.path).toBe('/entries?feed=1'));
+    answerChange();
+    await waitFor(() => expect(server.state.entries[0].is_read).toBe(true));
+    answerList();
+
+    expect(await screen.findByText(EXPLAIN)).toBeTruthy();
+    expect(screen.getByRole('button', { name: `Mark unread: ${PLANNER}` })).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByRole('button', { name: `Mark unread: ${PLANNER}` })).toBeTruthy();
+});
+
+test("the starred page's unread count follows a change at once", async () => {
+    const server = fakeServer();
+    const { user } = openApp('/starred');
+    expect(await screen.findByRole('button', { name: 'Unread 1' })).toBeTruthy();
+    const release = server.hold();
+
+    await user.click(screen.getByRole('button', { name: `Mark read: ${RYE}` }));
+
+    expect(screen.getByRole('button', { name: 'Unread' })).toBeTruthy();
+    release();
+});
+
+test("two changes answered together are followed by a read of the server's counts", async () => {
+    const server = fakeServer();
+    const { user } = openApp('/');
+    const release = server.hold();
+    await user.click(await screen.findByRole('button', { name: `Mark read: ${PLANNER}` }));
+    await user.click(screen.getByRole('button', { name: `Mark read: ${RYE}` }));
+    release();
+
+    await waitFor(() => {
+        const sent = server.requests.map((request) => `${request.method} ${request.path}`);
+        expect(sent.lastIndexOf('GET /subscriptions')).toBeGreaterThan(sent.lastIndexOf('PATCH /entries/80/state'));
+        expect(sent.lastIndexOf('GET /subscriptions')).toBeGreaterThan(sent.lastIndexOf('PATCH /entries/90/state'));
+    });
+});
+
 test('a change the server refuses is said in the page, and the row and the counts go back', async () => {
     const server = fakeServer();
     const { user } = openApp('/feeds/1');
     await star();
     server.refuse('PATCH /entries/:id/state', 500);
+    // The counts go back on their own, with no read of the server's to put them right.
+    server.refuse('GET /subscriptions', 400);
+    server.refuse('GET /folders', 400);
 
     await user.click(screen.getByRole('button', { name: `Mark read: ${PLANNER}` }));
 
     expect(await screen.findByText(/That change wasn't saved\./)).toBeTruthy();
     expect(await screen.findByRole('button', { name: `Mark read: ${PLANNER}` })).toBeTruthy();
     expect(await sidebar().findByRole('link', { name: 'Planner Hints, 1 unread' })).toBeTruthy();
+    expect(sidebar().getByRole('link', { name: 'Systems, 1 unread' })).toBeTruthy();
 });
 
 test('marking a folder read sends the moment its list was read, and its articles show as read', async () => {
@@ -283,7 +453,7 @@ test('marking a folder read sends the moment its list was read, and its articles
         expect(server.writes()).toMatchObject([{ path: '/stream-reads', body: { folder: 'Systems', cutoff: AS_OF } }]),
     );
     expect(await screen.findByRole('button', { name: `Mark unread: ${PLANNER}` })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Mark all read' }).getAttribute('aria-disabled')).toBe('true');
+    expect(unavailable('Mark all read')).toBe(true);
 });
 
 test('a star clicked right after marking all read does not bring the unread articles back', async () => {
@@ -302,15 +472,25 @@ test('a star clicked right after marking all read does not bring the unread arti
 test('marking all read waits for a change to one article that is still on its way', async () => {
     const server = fakeServer();
     const { user } = openApp('/feeds/1');
-    const release = server.holdWrites();
+    const release = server.hold();
 
     await user.click(await star());
-    expect(screen.getByRole('button', { name: 'Mark all read' }).getAttribute('aria-disabled')).toBe('true');
+    expect(unavailable('Mark all read')).toBe(true);
     release();
 
-    await waitFor(() =>
-        expect(screen.getByRole('button', { name: 'Mark all read' }).getAttribute('aria-disabled')).toBe('false'),
-    );
+    await waitFor(() => expect(unavailable('Mark all read')).toBe(false));
+});
+
+test("an article can't be changed while marking all read is on its way", async () => {
+    const server = fakeServer();
+    const { user } = openApp('/feeds/1');
+    const release = server.hold();
+
+    await user.click(await screen.findByRole('button', { name: 'Mark all read' }));
+    expect(await star()).toHaveProperty('disabled', true);
+    release();
+
+    await waitFor(async () => expect(await star()).toHaveProperty('disabled', false));
 });
 
 // Feeds and folders
@@ -335,6 +515,7 @@ test("subscribing shows the server's refusal on the field it is about, then open
 
     expect(await heading('https://feeds.test/new.xml')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('main')));
     expect(sidebar().getByRole('link', { name: 'Fresh' })).toBeTruthy();
     expect(screen.getByText('Waiting for the first fetch.')).toBeTruthy();
 });
@@ -356,6 +537,22 @@ test('a folder the account has can be picked from the list with the keyboard', a
     );
 });
 
+test('a folder typed in another case files the feed in the folder the account has', async () => {
+    const server = fakeServer();
+    const { user } = openApp('/');
+
+    await user.click(await screen.findByRole('button', { name: 'Subscribe to a feed' }));
+    const form = await dialog('Subscribe to a feed');
+    await user.type(form.getByLabelText('Feed address'), 'https://feeds.test/new.xml');
+    await user.type(form.getByRole('combobox', { name: /Folder/ }), 'systems');
+    // The only folder to suggest is the one typed, so no list covers the button.
+    expect(screen.queryByRole('listbox')).toBeNull();
+    await user.click(form.getByRole('button', { name: 'Subscribe' }));
+
+    await waitFor(() => expect(server.state.feeds.at(-1)).toMatchObject({ folder: 'Systems' }));
+    expect(server.state.folders).toEqual(['Systems', 'Empty']);
+});
+
 test('a feed can be renamed and moved out of its folder from its settings', async () => {
     const server = fakeServer();
     const { user } = openApp('/feeds/1');
@@ -363,7 +560,7 @@ test('a feed can be renamed and moved out of its folder from its settings', asyn
     await user.click(await screen.findByRole('button', { name: 'Feed settings' }));
     const form = await dialog('Feed settings');
     await waitFor(() => expect(document.activeElement).toBe(form.getByLabelText('Name')));
-    expect(form.getByRole('button', { name: 'Save changes' })).toHaveProperty('disabled', true);
+    expect(unavailable('Save changes')).toBe(true);
     await user.clear(form.getByLabelText('Name'));
     await user.type(form.getByLabelText('Name'), 'Planner notes');
     await user.clear(form.getByRole('combobox', { name: 'Folder' }));
@@ -383,13 +580,13 @@ test('a feed moved into a new folder shows there at once', async () => {
     await user.click(await screen.findByRole('button', { name: 'Feed settings' }));
     const form = await dialog('Feed settings');
     await user.type(form.getByRole('combobox', { name: 'Folder' }), 'Kitchen');
-    const release = server.holdWrites();
+    const release = server.hold('GET /folders');
     await user.click(form.getByRole('button', { name: 'Save changes' }));
-    release();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     expect(await sidebar().findByRole('link', { name: 'Kitchen, 1 unread' })).toBeTruthy();
     expect(sidebar().getByRole('link', { name: 'A Year of Bread, 1 unread' })).toBeTruthy();
+    release();
     expect(server.writes()).toMatchObject([{ path: '/subscriptions/2', body: { folder: 'Kitchen' } }]);
 });
 
@@ -427,8 +624,11 @@ test('unsubscribing asks first, cannot be closed while it is sent, then returns 
     expect(form.getByRole('button', { name: 'Cancel' }).getAttribute('aria-describedby')).toBe(
         form.getByText('Unsubscribe from this feed?').id,
     );
+    await user.click(form.getByRole('button', { name: 'Cancel' }));
+    expect(document.activeElement).toBe(form.getByRole('button', { name: 'Unsubscribe' }));
+    await user.click(form.getByRole('button', { name: 'Unsubscribe' }));
 
-    const release = server.holdWrites();
+    const release = server.hold();
     await user.click(form.getByRole('button', { name: 'Unsubscribe' }));
     await user.keyboard('{Escape}');
     expect(screen.getByRole('dialog', { name: 'Feed settings' })).toBeTruthy();
@@ -444,6 +644,12 @@ test('renaming a folder opens it at its new name, and a name already taken is re
 
     await user.click(await screen.findByRole('button', { name: 'Folder settings' }));
     const form = await dialog('Folder settings');
+    await user.clear(form.getByLabelText('Name'));
+    await user.type(form.getByLabelText('Name'), '..');
+    await user.click(form.getByRole('button', { name: 'Rename folder' }));
+    expect(await form.findByRole('alert')).toHaveProperty('textContent', expect.stringContaining("can't be . or .."));
+    expect(form.getByLabelText('Name').getAttribute('aria-invalid')).toBe('true');
+
     await user.clear(form.getByLabelText('Name'));
     await user.type(form.getByLabelText('Name'), 'Empty');
     await user.click(form.getByRole('button', { name: 'Rename folder' }));
@@ -521,6 +727,23 @@ test('an accent is applied when chosen and again the next time the page opens', 
     expect(document.documentElement.dataset.theme).toBe('green');
 });
 
+test('an accent chosen in a browser that refuses storage is worn for the visit', async () => {
+    fakeServer();
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    });
+    // Worn since an earlier choice that couldn't be stored.
+    document.documentElement.dataset.theme = 'orange';
+    const { user } = openApp('/');
+    expect((await screen.findByRole('button', { name: 'Orange accent' })).getAttribute('aria-pressed')).toBe('true');
+
+    await user.click(screen.getByRole('button', { name: 'Green accent' }));
+
+    expect(document.documentElement.dataset.theme).toBe('green');
+    expect(screen.getByRole('button', { name: 'Green accent' }).getAttribute('aria-pressed')).toBe('true');
+    vi.restoreAllMocks();
+});
+
 test('a browser that refuses storage still gets the default accent', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
         throw new DOMException('The operation is insecure.', 'SecurityError');
@@ -541,4 +764,18 @@ test('following a sidebar link moves the keyboard to the articles', async () => 
 
     expect(await heading('Planner Hints')).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole('main'));
+});
+
+test('the phone menu opens the feeds, and following one closes it', async () => {
+    fakeServer();
+    const { user } = openApp('/');
+    await heading('All articles');
+    const menu = screen.getByRole('button', { name: 'Menu' });
+    expect(menu.getAttribute('aria-expanded')).toBe('false');
+
+    await user.click(menu);
+    expect(menu.getAttribute('aria-expanded')).toBe('true');
+    await user.click(sidebar().getByRole('link', { name: 'Planner Hints, 1 unread' }));
+
+    expect(menu.getAttribute('aria-expanded')).toBe('false');
 });

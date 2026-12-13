@@ -2,6 +2,7 @@ import { type FormEvent, useRef, useState } from 'react';
 
 import { errorMessage, refusedField, type Subscription, type SubscriptionChange } from './api';
 import { describeStatus } from './format';
+import { folderNamed, isFailing } from './library';
 import {
     useChangeSubscription,
     useDeleteFolder,
@@ -10,7 +11,7 @@ import {
     useSubscribe,
     useUnsubscribe,
 } from './queries';
-import { BUTTON, Confirm, DANGER, FIELD, FolderInput, FormError, LABEL, Modal, PRIMARY } from './ui';
+import { Button, BUTTON, Destructive, FIELD, FolderInput, FormError, LABEL, Modal, PRIMARY } from './ui';
 
 export function SubscribeDialog({
     folders,
@@ -31,7 +32,7 @@ export function SubscribeDialog({
         event.preventDefault();
         if (!ready) return;
         subscribe.mutate(
-            { url: url.trim(), folder: folder.trim() || null },
+            { url: url.trim(), folder: folderNamed(folders, folder) },
             { onSuccess: (subscribed) => onSubscribed(subscribed.feed_id) },
         );
     }
@@ -63,9 +64,9 @@ export function SubscribeDialog({
                 </label>
                 <FormError>{subscribe.error && errorMessage(subscribe.error, 'url', 'folder')}</FormError>
                 <div className="flex justify-end">
-                    <button type="submit" className={PRIMARY} disabled={!ready}>
+                    <Button type="submit" className={PRIMARY} unavailable={!ready}>
                         {subscribe.isPending ? 'Subscribing' : 'Subscribe'}
-                    </button>
+                    </Button>
                 </div>
             </form>
         </Modal>
@@ -92,15 +93,16 @@ export function FeedSettingsDialog({
     const unsubscribe = useUnsubscribe(feed.feed_id);
     const [editedTitle, setEditedTitle] = useState<string | null>(null);
     const [editedFolder, setEditedFolder] = useState<string | null>(null);
-    const [confirming, setConfirming] = useState(false);
     const name = useRef<HTMLInputElement>(null);
 
     const title = editedTitle ?? feed.title;
     const folder = editedFolder ?? feed.folder ?? '';
     const changes: SubscriptionChange = {};
     if (editedTitle !== null && title.trim() !== feed.title) changes.title = title.trim();
-    if (editedFolder !== null && folder.trim() !== (feed.folder ?? '')) changes.folder = folder.trim() || null;
-    const savable = Object.keys(changes).length > 0 && title.trim() !== '' && !change.isPending;
+    if (editedFolder !== null && folderNamed(folders, folder) !== feed.folder) {
+        changes.folder = folderNamed(folders, folder);
+    }
+    const savable = Object.keys(changes).length > 0 && changes.title !== '' && !change.isPending;
     const failure = change.error ?? refresh.error ?? unsubscribe.error;
 
     function save(event: FormEvent) {
@@ -141,38 +143,30 @@ export function FeedSettingsDialog({
                     Address
                     <span className="text-[14px] font-normal break-all text-ink select-all">{feed.url}</span>
                 </div>
-                <p role="status" className={feed.status.state === 'failing' ? 'text-alert' : 'text-muted'}>
+                <p role="status" className={isFailing(feed) ? 'text-alert' : 'text-muted'}>
                     {describeStatus(refresh.isPending ? { state: 'refreshing' } : feed.status)}
                 </p>
                 <FormError>{failure && errorMessage(failure, 'title', 'folder')}</FormError>
 
                 <div className="flex flex-wrap items-center gap-2 border-t border-rule pt-4">
-                    {confirming ? (
-                        <Confirm
-                            question="Unsubscribe from this feed?"
-                            action="Unsubscribe"
-                            busy={unsubscribe.isPending}
-                            onConfirm={() => unsubscribe.mutate(undefined, { onSuccess: onUnsubscribed })}
-                            onCancel={() => setConfirming(false)}
-                        />
-                    ) : (
-                        <>
-                            <button type="button" className={DANGER} onClick={() => setConfirming(true)}>
-                                Unsubscribe
-                            </button>
-                            <button
-                                type="button"
-                                className={`${BUTTON} ml-auto`}
-                                disabled={refresh.isPending}
-                                onClick={() => refresh.mutate()}
-                            >
-                                Fetch now
-                            </button>
-                            <button type="submit" className={PRIMARY} disabled={!savable}>
-                                Save changes
-                            </button>
-                        </>
-                    )}
+                    <Destructive
+                        label="Unsubscribe"
+                        question="Unsubscribe from this feed?"
+                        action="Unsubscribe"
+                        busy={unsubscribe.isPending}
+                        onConfirm={() => unsubscribe.mutate(undefined, { onSuccess: onUnsubscribed })}
+                    >
+                        <Button
+                            className={`${BUTTON} ml-auto`}
+                            unavailable={refresh.isPending}
+                            onClick={() => refresh.mutate()}
+                        >
+                            Fetch now
+                        </Button>
+                        <Button type="submit" className={PRIMARY} unavailable={!savable}>
+                            Save changes
+                        </Button>
+                    </Destructive>
                 </div>
             </form>
         </Modal>
@@ -195,7 +189,6 @@ export function FolderSettingsDialog({
     const rename = useRenameFolder(name);
     const remove = useDeleteFolder(name);
     const [to, setTo] = useState(name);
-    const [confirming, setConfirming] = useState(false);
     const field = useRef<HTMLInputElement>(null);
     const renamable = to.trim() !== '' && to.trim() !== name && !rename.isPending;
     const failure = rename.error ?? remove.error;
@@ -226,28 +219,22 @@ export function FolderSettingsDialog({
                 </label>
                 <FormError>{failure && errorMessage(failure, 'name')}</FormError>
                 <div className="flex flex-wrap items-center gap-2 border-t border-rule pt-4">
-                    {confirming ? (
-                        <Confirm
-                            question={
-                                feedCount === 0
-                                    ? 'Remove this empty folder?'
-                                    : `Remove this folder? ${kept}, without a folder.`
-                            }
-                            action="Remove folder"
-                            busy={remove.isPending}
-                            onConfirm={() => remove.mutate(undefined, { onSuccess: onRemoved })}
-                            onCancel={() => setConfirming(false)}
-                        />
-                    ) : (
-                        <>
-                            <button type="button" className={`${DANGER} mr-auto`} onClick={() => setConfirming(true)}>
-                                Remove folder
-                            </button>
-                            <button type="submit" className={PRIMARY} disabled={!renamable}>
-                                Rename folder
-                            </button>
-                        </>
-                    )}
+                    <Destructive
+                        label="Remove folder"
+                        question={
+                            feedCount === 0
+                                ? 'Remove this empty folder?'
+                                : `Remove this folder? ${kept}, without a folder.`
+                        }
+                        action="Remove folder"
+                        busy={remove.isPending}
+                        onConfirm={() => remove.mutate(undefined, { onSuccess: onRemoved })}
+                        className="mr-auto"
+                    >
+                        <Button type="submit" className={PRIMARY} unavailable={!renamable}>
+                            Rename folder
+                        </Button>
+                    </Destructive>
                 </div>
             </form>
         </Modal>

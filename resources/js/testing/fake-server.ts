@@ -40,6 +40,7 @@ function entry(id: number, feedId: number, title: string, state: Partial<Entry> 
 }
 
 const refusal = (field: string, message: string): Answer => [422, { message, errors: { [field]: [message] } }];
+const FOLDER_NAME = "A folder name can't be . or .., and can have at most 255 characters and no NUL character.";
 const notFound: Answer = [404, { message: 'Not found.' }];
 
 export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: boolean; pageSize?: number } = {}) {
@@ -66,7 +67,9 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
     };
     const requests: Sent[] = [];
     const refused = new Map<string, number>();
-    let gate: Promise<void> | null = null;
+    /** A request waits at a gate before the server sees it, or once `seen`, on its way back. */
+    type Gate = { route: string | null; seen: boolean; open: Promise<void> };
+    const gates = new Set<Gate>();
 
     const unread = (keep: (item: Entry) => boolean) =>
         state.entries.filter((item) => keep(item) && !item.is_read).length;
@@ -84,8 +87,11 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
         (fields.feed === undefined || item.feed_id === Number(fields.feed)) &&
         (typeof fields.folder !== 'string' || feedsIn(fields.folder).includes(item.feed_id)) &&
         (!fields.starred || item.is_starred);
-    const folderName = (raw: unknown) =>
-        typeof raw === 'string' && raw.trim() !== '' && raw.length <= 255 ? raw : null;
+    /** The name as the server stores it, trimmed, or null for one it refuses. */
+    const folderName = (raw: unknown) => {
+        const name = typeof raw === 'string' ? raw.trim() : '';
+        return ['', '.', '..'].includes(name) || name.length > 255 ? null : name;
+    };
     const file = (name: string) => {
         if (!state.folders.includes(name)) state.folders.push(name);
     };
@@ -116,7 +122,7 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
                     );
                 }
                 const folder = body.folder === null || body.folder === undefined ? null : folderName(body.folder);
-                if (body.folder && !folder) return refusal('folder', 'A folder name can have at most 255 characters.');
+                if (typeof body.folder === 'string' && !folder) return refusal('folder', FOLDER_NAME);
                 if (folder) file(folder);
                 const added = { ...feed(state.feeds.length + 1, address, folder, { state: 'waiting' }), url: address };
                 state.feeds.push(added);
@@ -129,9 +135,9 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
                     return refusal('title', 'The title field is required.');
                 }
                 if ('folder' in body && body.folder !== null && !folderName(body.folder)) {
-                    return refusal('folder', 'A folder name can have at most 255 characters.');
+                    return refusal('folder', FOLDER_NAME);
                 }
-                if (typeof body.title === 'string') changed.title = body.title;
+                if (typeof body.title === 'string') changed.title = body.title.trim();
                 if ('folder' in body) {
                     changed.folder = folderName(body.folder);
                     if (changed.folder) file(changed.folder);
@@ -161,7 +167,7 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
             case 'PATCH /folders/:id': {
                 const from = decodeURIComponent(id);
                 const to = folderName(body.name);
-                if (!to) return refusal('name', 'A folder name can have at most 255 characters.');
+                if (!to) return refusal('name', FOLDER_NAME);
                 if (!state.folders.includes(from)) return notFound;
                 if (to !== from && state.folders.includes(to))
                     return refusal('name', 'You already have a folder with this name.');
@@ -212,10 +218,12 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
         const [, resource, id = '', action] = url.pathname.replace('/web-api', '').split('/');
         const route = `${method} /${resource}${id ? '/:id' : ''}${action ? `/${action}` : ''}`;
         requests.push({ method, path: url.pathname.replace('/web-api', '') + url.search, body });
-        if (method !== 'GET' && gate) await gate;
+        const waits = [...gates].filter((gate) => (gate.route === null ? method !== 'GET' : gate.route === route));
+        await Promise.all(waits.filter((gate) => !gate.seen).map((gate) => gate.open));
 
         const status = refused.get(route);
         const [code, json] = status ? [status, { message: `Refused with ${status}.` }] : answer(route, id, url, body);
+        await Promise.all(waits.filter((gate) => gate.seen).map((gate) => gate.open));
         return new Response(json === undefined ? null : JSON.stringify(json), { status: code });
     });
 
@@ -223,14 +231,20 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
         state,
         requests,
         writes: () => requests.filter((request) => request.method !== 'GET'),
-        /** Hold every write until the returned function is called, as a slow connection would. */
-        holdWrites() {
+        /** Hold every write, or every request to `route`, until the returned function is called, as a slow
+         * connection would. With `seen`, the server answers at once and the answer is what is held. */
+        hold(route: string | null = null, { seen = false } = {}) {
             let release = () => {};
-            gate = new Promise<void>((resolve) => {
-                release = resolve;
-            });
+            const gate: Gate = {
+                route,
+                seen,
+                open: new Promise<void>((resolve) => {
+                    release = resolve;
+                }),
+            };
+            gates.add(gate);
             return () => {
-                gate = null;
+                gates.delete(gate);
                 release();
             };
         },

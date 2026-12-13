@@ -35,7 +35,8 @@ export function applyStoredAccent() {
 }
 
 export function AccentPicker() {
-    const [accent, setAccent] = useState(storedAccent);
+    // What the page wears, which is the stored accent unless this browser refuses storage.
+    const [accent, setAccent] = useState(() => document.documentElement.dataset.theme ?? ACCENTS[0].id);
 
     return (
         <div role="group" aria-label="Accent colour" className="flex items-center gap-0.5">
