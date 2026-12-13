@@ -51,3 +51,40 @@ describe('an empty feed page', () => {
         expect(document.body.textContent).not.toContain("You've read everything here.");
     });
 });
+
+describe('state markers', () => {
+    it('name starred rows and failing feeds in text, and toggle read articles with a pressed button', async () => {
+        const failing = {
+            state: 'failing',
+            error: 'the server answered 503',
+            retry_at: '2026-12-13T13:00:00Z',
+        } as const;
+        reader = await renderReader(
+            '/app/feeds/1',
+            {
+                ...library([subscription(1, { status: failing })]),
+                'GET /entries?feed=1&unread=true': {
+                    entries: [entry(1, { is_starred: true })],
+                    next: null,
+                    as_of: '2026-12-13T12:00:00Z',
+                },
+                'GET /entries?feed=1': { entries: [], next: null, as_of: '2026-12-13T12:00:00Z' },
+            },
+            { wide: true },
+        );
+
+        await vi.waitFor(() => expect(rows()).toHaveLength(1));
+        expect(rows()[0]).toContain(', starred');
+        const sidebar = document.querySelector('nav[aria-label="Feeds"]');
+        expect(sidebar?.textContent).toContain(', last fetch failed');
+        expect(document.querySelectorAll('span[aria-label]')).toHaveLength(0);
+
+        const toggle = [...document.querySelectorAll('button')].find(
+            (button) => button.textContent === 'Show read articles',
+        );
+        expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+        toggle?.click();
+        await vi.waitFor(() => expect(reader?.router.state.location.search).toEqual({ all: true }));
+        await vi.waitFor(() => expect(toggle?.getAttribute('aria-pressed')).toBe('true'));
+    });
+});

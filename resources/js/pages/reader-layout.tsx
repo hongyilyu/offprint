@@ -128,9 +128,12 @@ function FeedItem({ subscription }: { subscription: Subscription }) {
         >
             <span className="truncate">{subscription.title}</span>
             {subscription.status.state === 'failing' && (
-                <span className="text-danger" aria-label="last fetch failed">
-                    !
-                </span>
+                <>
+                    <span aria-hidden="true" className="text-danger">
+                        !
+                    </span>
+                    <span className="sr-only">, last fetch failed</span>
+                </>
             )}
             <Count unread={subscription.unread} />
         </Link>

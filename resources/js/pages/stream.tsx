@@ -93,14 +93,19 @@ export function StreamPage({ stream }: { stream: Stream }) {
                     </h1>
                     <div className="mt-3 flex flex-wrap items-center gap-2">
                         {stream.kind !== 'starred' && (
-                            <Link
-                                to="."
-                                search={withSearch({ all: unreadOnly ? true : undefined })}
+                            <button
+                                type="button"
                                 className="button-quiet"
                                 aria-pressed={!unreadOnly}
+                                onClick={() =>
+                                    void navigate({
+                                        to: '.',
+                                        search: withSearch({ all: unreadOnly ? true : undefined }),
+                                    })
+                                }
                             >
                                 Show read articles
-                            </Link>
+                            </button>
                         )}
                         <button
                             type="button"
@@ -250,9 +255,12 @@ function EntryRow({ entry, selected, onOpen }: { entry: Entry; selected: boolean
                         </span>
                     </span>
                     {entry.is_starred && (
-                        <span className="text-star" aria-label="starred">
-                            ★
-                        </span>
+                        <>
+                            <span aria-hidden="true" className="text-star">
+                                ★
+                            </span>
+                            <span className="sr-only">, starred</span>
+                        </>
                     )}
                     <span className="sr-only">{entry.is_read ? ', read' : ', unread'}</span>
                 </span>
