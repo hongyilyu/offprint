@@ -4,6 +4,7 @@
 pub mod child;
 pub mod outbound;
 pub mod parse;
+mod repair;
 
 use std::convert::Infallible;
 

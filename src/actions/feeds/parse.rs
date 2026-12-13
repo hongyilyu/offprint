@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::Url;
 
+use super::repair;
 use crate::models::Enclosure;
 
 /// The longest publisher id kept as is. Longer ones are hashed so they fit the unique btree index on
@@ -55,6 +56,7 @@ pub struct ParsedEntry {
 /// sanitizing its HTML. A body can make this take any amount of memory and time, so the poller runs it
 /// only in a parser child (`child::parse`), which the operating system bounds.
 pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) -> Result<ParsedFeed, String> {
+    let body = &repair::body(body)[..];
     // feed-rs resolves every XML link against the base it's given, and keeps no raw href. Keys come
     // from a read against the stored URL, which a redirect never changes, so they stay put; what's
     // shown comes from a read against the URL that answered, which relative links are relative to.
