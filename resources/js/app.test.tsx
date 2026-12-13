@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
+import { applyStoredAccent } from './accent';
 import { openApp } from './testing/app';
 import { AS_OF, fakeServer } from './testing/fake-server';
 
@@ -514,6 +515,21 @@ test('an accent is applied when chosen and again the next time the page opens', 
     expect(document.documentElement.dataset.theme).toBe('green');
     expect(screen.getByRole('button', { name: 'Green accent' }).getAttribute('aria-pressed')).toBe('true');
     expect(window.localStorage.getItem('offprint-accent')).toBe('green');
+
+    delete document.documentElement.dataset.theme;
+    applyStoredAccent();
+    expect(document.documentElement.dataset.theme).toBe('green');
+});
+
+test('a browser that refuses storage still gets the default accent', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new DOMException('The operation is insecure.', 'SecurityError');
+    });
+
+    applyStoredAccent();
+
+    expect(document.documentElement.dataset.theme).toBe('blue');
+    vi.restoreAllMocks();
 });
 
 test('following a sidebar link moves the keyboard to the articles', async () => {

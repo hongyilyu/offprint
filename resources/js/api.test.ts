@@ -34,13 +34,16 @@ test("a refusal carries the server's message and each refused field's errors", a
     const refusal = { message: 'The url field is wrong.', errors: { url: ['Enter the address of a feed.'] } };
     vi.stubGlobal('fetch', async () => new Response(JSON.stringify(refusal), { status: 422 }));
 
-    const error = await api.subscribe({ url: 'nope', folder: null }).catch((caught: Error) => caught);
+    const error = await api.subscribe({ url: 'nope', folder: null }).then(
+        () => new Error('The server accepted it.'),
+        (refused: Error) => refused,
+    );
 
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ status: 422, errors: refusal.errors });
     expect(errorMessage(error, 'folder', 'url')).toBe('Enter the address of a feed.');
     expect(errorMessage(error, 'folder')).toBe('The url field is wrong.');
-    expect([refusedField(error as Error, 'url'), refusedField(error as Error, 'folder')]).toEqual([true, false]);
+    expect([refusedField(error, 'url'), refusedField(error, 'folder')]).toEqual([true, false]);
 });
 
 test('marking a stream read sends the feed as a number', async () => {
