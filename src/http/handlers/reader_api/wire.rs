@@ -4,6 +4,7 @@ use laravel::time::{Timestamp, ToSpan};
 use serde::Serialize;
 
 use super::Form;
+use crate::actions::entry_states::StateChange;
 use crate::actions::streams::{EntryView, Order, Scope, Selection, Window};
 
 pub const READING_LIST: &str = "user/-/state/com.google/reading-list";
@@ -110,6 +111,57 @@ fn narrow(selection: Selection, filter: &str, included: bool, user_id: i64) -> O
         Some(StreamId::Starred) => selection.starred(included),
         _ => Some(selection),
     }
+}
+
+/// The state change an edit-tag request asks for, applying every `a` and then every `r` in order.
+/// Tags other than read, starred and kept-unread change nothing, so clients never see them rejected.
+pub fn state_change<'a>(
+    added: impl Iterator<Item = &'a str>,
+    removed: impl Iterator<Item = &'a str>,
+    user_id: i64,
+) -> StateChange {
+    let edits = added.map(|tag| (tag, true)).chain(removed.map(|tag| (tag, false)));
+
+    edits.fold(StateChange::default(), |change, (tag, added)| {
+        match (StreamId::parse(tag, user_id), added) {
+            (Some(StreamId::Read), _) => StateChange {
+                read: Some(added),
+                ..change
+            },
+            (Some(StreamId::Starred), _) => StateChange {
+                starred: Some(added),
+                ..change
+            },
+            (Some(StreamId::KeptUnread), true) => StateChange {
+                read: Some(false),
+                ..change
+            },
+            _ => change,
+        }
+    })
+}
+
+/// The latest crawl time a mark-all-as-read request covers: now when `ts` is absent, empty or `0`,
+/// otherwise `ts` in seconds, milliseconds, microseconds or nanoseconds by its magnitude, through the
+/// end of that unit. `None` when `ts` isn't a number.
+pub fn cutoff(ts: Option<&str>) -> Option<Timestamp> {
+    let ts = ts.map(str::trim).unwrap_or_default();
+    if ts.is_empty() || ts == "0" {
+        return Some(laravel::now().timestamp());
+    }
+    if !ts.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+
+    let value: i64 = ts.parse().ok()?;
+    let micros = match value {
+        0..100_000_000_000 => (value + 1) * 1_000_000 - 1,
+        100_000_000_000..100_000_000_000_000 => (value + 1) * 1_000 - 1,
+        100_000_000_000_000..100_000_000_000_000_000 => value,
+        _ => value / 1_000,
+    };
+
+    Timestamp::from_microsecond(micros).ok()
 }
 
 /// The page a stream request asks for with `n`, `r`, `ot`, `nt` and `c`.

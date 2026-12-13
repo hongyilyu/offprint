@@ -1,0 +1,440 @@
+mod support;
+
+use app::models::{Entry, User};
+use laravel::db;
+use laravel::task;
+use laravel::testing::TestResponse;
+use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
+use support::{ReaderRequest, action_token, library, long_id, set_state, sign_in};
+
+const READ: &str = "user/-/state/com.google/read";
+const STARRED: &str = "user/-/state/com.google/starred";
+
+#[derive(Debug, PartialEq, Eq, db::FromRow)]
+struct State {
+    is_read: bool,
+    is_starred: bool,
+}
+
+async fn state(user: &User, entry: &Entry) -> Option<State> {
+    let (user_id, entry_id) = (user.id, entry.id);
+
+    db::query!("SELECT is_read, is_starred FROM entry_states WHERE user_id = {user_id} AND entry_id = {entry_id}")
+        .select_one_as()
+        .await
+        .unwrap()
+}
+
+async fn starred_at(user: &User, entry: &Entry) -> Option<Timestamp> {
+    let (user_id, entry_id) = (user.id, entry.id);
+
+    db::query!("SELECT starred_at FROM entry_states WHERE user_id = {user_id} AND entry_id = {entry_id}")
+        .scalar::<Option<Timestamp>>()
+        .await
+        .unwrap()
+        .flatten()
+}
+
+fn assert_ok_body(response: &TestResponse) {
+    response
+        .assert_ok()
+        .assert_header("content-type", "text/plain; charset=UTF-8");
+    assert_eq!(response.text().as_bytes(), b"OK");
+}
+
+const fn read(is_read: bool, is_starred: bool) -> Option<State> {
+    Some(State { is_read, is_starred })
+}
+
+#[laravel::test]
+async fn edit_tag_marks_read_unread_starred_and_unstarred(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let auth = sign_in(&app, &lib.alice).await;
+    let t = action_token(&app, &auth).await;
+    let [one, two, three, four, five] = &lib.items[..] else {
+        unreachable!()
+    };
+    let edit = async |body: String| app.post("/reader/api/0/edit-tag").reader(&auth).form_body(body).await;
+
+    assert_ok_body(&edit(format!("T={t}&i={}&r={READ}", long_id(three))).await);
+    assert_ok_body(&edit(format!("T={t}&i={}&i={}&a={READ}", long_id(one), long_id(two))).await);
+    assert_ok_body(&edit(format!("T={t}&i={}&a={STARRED}", long_id(four))).await);
+    assert_ok_body(&edit(format!("T={t}&i={}&r={STARRED}", long_id(five))).await);
+
+    assert_eq!(state(&lib.alice, one).await, read(true, false));
+    assert_eq!(state(&lib.alice, two).await, read(true, false));
+    assert_eq!(state(&lib.alice, three).await, read(false, false));
+    assert_eq!(state(&lib.alice, four).await, read(false, true));
+    assert_eq!(state(&lib.alice, five).await, read(false, false));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn marking_read_keeps_a_star_and_starring_records_when(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let auth = sign_in(&app, &lib.alice).await;
+    let t = action_token(&app, &auth).await;
+    let item = &lib.items[0];
+    let edit = async |body: String| app.post("/reader/api/0/edit-tag").reader(&auth).form_body(body).await;
+
+    edit(format!("T={t}&i={}&a={STARRED}", item.id)).await.assert_ok();
+    let first_starred = starred_at(&lib.alice, item).await.unwrap();
+    edit(format!("T={t}&i={}&a={READ}", item.id)).await.assert_ok();
+    app.travel(5.minutes());
+    edit(format!("T={t}&i={}&a={STARRED}", item.id)).await.assert_ok();
+
+    assert_eq!(state(&lib.alice, item).await, read(true, true));
+    assert_eq!(starred_at(&lib.alice, item).await, Some(first_starred));
+
+    edit(format!("T={t}&i={}&r={STARRED}", item.id)).await.assert_ok();
+    assert_eq!(state(&lib.alice, item).await, read(true, false));
+    assert_eq!(starred_at(&lib.alice, item).await, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn newsboat_bodies_with_kept_unread_tags_and_a_trailing_newline_work(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let auth = sign_in(&app, &lib.alice).await;
+    let t = app.get("/reader/api/0/token").reader(&auth).await.text();
+    let item = long_id(&lib.items[3]);
+    let edit = async |body: String| app.post("/reader/api/0/edit-tag").reader(&auth).form_body(body).await;
+
+    assert_ok_body(
+        &edit(format!(
+            "i={item}&a=user/-/state/com.google/read&r=user/-/state/com.google/kept-unread&ac=edit&T={t}"
+        ))
+        .await,
+    );
+    assert_eq!(state(&lib.alice, &lib.items[3]).await, read(true, false));
+
+    assert_ok_body(
+        &edit(format!(
+            "i={item}&r=user/-/state/com.google/read&a=user/-/state/com.google/kept-unread&a=user/-/state/com.google/tracking-kept-unread&ac=edit&T={t}"
+        ))
+        .await,
+    );
+    assert_eq!(state(&lib.alice, &lib.items[3]).await, read(false, false));
+
+    assert_ok_body(&edit(format!("i={item}&a={STARRED}&ac=edit&T={t}")).await);
+    assert_eq!(state(&lib.alice, &lib.items[3]).await, read(false, true));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn edit_tag_applies_additions_before_removals(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let auth = sign_in(&app, &lib.alice).await;
+    let t = action_token(&app, &auth).await;
+    let item = &lib.items[0];
+
+    app.post("/reader/api/0/edit-tag")
+        .reader(&auth)
+        .form_body(format!("T={t}&r={READ}&i={}&a={READ}&a={STARRED}", item.id))
+        .await
+        .assert_ok();
+
+    assert_eq!(state(&lib.alice, item).await, read(false, true));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn edits_need_the_exact_write_token(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let auth = sign_in(&app, &lib.alice).await;
+    let t = action_token(&app, &auth).await;
+    let other = action_token(&app, &sign_in(&app, &lib.alice).await).await;
+    let item = long_id(&lib.items[0]);
+
+    for token in [String::new(), "x".to_owned(), "A".repeat(57), other] {
+        for (path, body) in [
+            ("/reader/api/0/edit-tag", format!("T={token}&i={item}&a={READ}")),
+            (
+                "/reader/api/0/mark-all-as-read",
+                format!("s=feed/{}&T={token}", lib.blog.id),
+            ),
+        ] {
+            let response = app.post(path).reader(&auth).form_body(body).await;
+            response
+                .assert_unauthorized()
+                .assert_header("google-bad-token", "true")
+                .assert_header("x-reader-google-bad-token", "true");
+            assert_eq!(response.text(), "Unauthorized!");
+        }
+    }
+    app.post("/reader/api/0/edit-tag")
+        .reader(&auth)
+        .form_body(format!("i={item}&a={READ}"))
+        .await
+        .assert_unauthorized();
+    assert_eq!(state(&lib.alice, &lib.items[0]).await, None);
+
+    app.post(format!("/reader/api/0/edit-tag?T={t}"))
+        .reader(&auth)
+        .form_body(format!("i={item}&a={READ}"))
+        .await
+        .assert_ok();
+    assert_eq!(state(&lib.alice, &lib.items[0]).await, read(true, false));
+
+    app.post("/reader/api/0/edit-tag")
+        .form_body(format!("T={t}&i={item}&a={READ}"))
+        .await
+        .assert_unauthorized();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn edit_tag_ignores_unknown_tags_and_ids_and_never_touches_another_account(
+    app: Application,
+) -> laravel::Result<()> {
+    let lib = library().await;
+    let auth = sign_in(&app, &lib.alice).await;
+    let t = action_token(&app, &auth).await;
+    let bobs = &lib.bob_items[1];
+    let edit = async |body: String| app.post("/reader/api/0/edit-tag").reader(&auth).form_body(body).await;
+
+    assert_ok_body(&edit(format!("T={t}&i={}&i=1000000000&i=junk&a={READ}", long_id(bobs))).await);
+    assert_ok_body(&edit(format!("T={t}&a={READ}")).await);
+    assert_ok_body(
+        &edit(format!(
+            "T={t}&i={}&a=user/-/label/Tech&a=user/-/state/com.google/like",
+            lib.items[0].id
+        ))
+        .await,
+    );
+    assert_ok_body(
+        &edit(format!(
+            "T={t}&i={}&a=user/{}/state/com.google/read",
+            lib.items[0].id, lib.bob.id
+        ))
+        .await,
+    );
+    assert_ok_body(&edit(format!("T={t}&i={}&a=", lib.items[0].id)).await);
+
+    assert_eq!(state(&lib.bob, bobs).await, None);
+    assert_eq!(state(&lib.alice, bobs).await, None);
+    assert_eq!(state(&lib.alice, &lib.items[0]).await, None);
+
+    assert_ok_body(
+        &edit(format!(
+            "T={t}&i={}&a=user/{}/state/com.google/read",
+            lib.items[0].id, lib.alice.id
+        ))
+        .await,
+    );
+    assert_eq!(state(&lib.alice, &lib.items[0]).await, read(true, false));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn concurrent_edits_of_the_same_entries_all_succeed(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let auth = sign_in(&app, &lib.alice).await;
+    let t = app.get("/reader/api/0/token").reader(&auth).await.text();
+    let bodies: Vec<String> = (0..20)
+        .map(|index| {
+            let item = long_id(&lib.items[index % 2]);
+            match index % 4 {
+                0 | 1 => format!("i={item}&a={READ}&r=user/-/state/com.google/kept-unread&ac=edit&T={t}"),
+                _ => format!("i={item}&r={READ}&a=user/-/state/com.google/kept-unread&ac=edit&T={t}"),
+            }
+        })
+        .collect();
+
+    let responses = task::map(bodies, 20, async |body| {
+        let response = app.post("/reader/api/0/edit-tag").reader(&auth).form_body(body).await;
+        Ok::<_, laravel::Error>((response.status(), response.text()))
+    })
+    .await?;
+
+    for (status, body) in responses {
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "OK"));
+    }
+    app.assert_database_count("entry_states", 4).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn marking_a_feed_read_covers_every_entry_so_far_for_this_account_only(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let carol = User::factory().create().await?;
+    laravel::model::create!(app::models::Subscription {
+        user: &carol,
+        feed: &lib.blog
+    })
+    .await?;
+    set_state(&carol, &lib.items[0], None, Some(true)).await;
+    let auth = sign_in(&app, &lib.alice).await;
+    let t = app.get("/reader/api/0/token").reader(&auth).await.text();
+
+    let response = app
+        .post("/reader/api/0/mark-all-as-read")
+        .reader(&auth)
+        .form_body(format!("s=feed/{}&T={t}", lib.blog.id))
+        .await;
+
+    assert_ok_body(&response);
+    for (index, item) in lib.items.iter().enumerate() {
+        assert_eq!(state(&lib.alice, item).await, read(true, index == 4));
+    }
+    assert_eq!(state(&carol, &lib.items[0]).await, read(false, true));
+    assert_eq!(state(&carol, &lib.items[1]).await, None);
+
+    let contents = app
+        .get(format!("/reader/api/0/stream/contents/feed%2F{}?n=20", lib.blog.id))
+        .reader(&auth)
+        .await
+        .json();
+    for item in contents["items"].as_array().unwrap() {
+        assert!(item["categories"].as_array().unwrap().contains(&json!(READ)));
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_cutoff_reads_ts_in_seconds_milliseconds_or_microseconds(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let feed = app::models::Feed::factory().create().await?;
+    laravel::model::create!(app::models::Subscription {
+        user: &user,
+        feed: &feed
+    })
+    .await?;
+    let base: i64 = 1_765_600_000;
+    let at = |micros: i64| Timestamp::from_microsecond(base * 1_000_000 + micros).unwrap();
+    let mut created = Vec::new();
+    for micros in [0, 10_500_000, 20_000_000] {
+        created.push(laravel::model::create!(Entry::factory() { feed: &feed, first_seen_at: at(micros) }).await?);
+    }
+    let auth = sign_in(&app, &user).await;
+    let t = action_token(&app, &auth).await;
+    let mark = async |ts: String| {
+        app.post("/reader/api/0/mark-all-as-read")
+            .reader(&auth)
+            .form_body(format!("s=user/-/state/com.google/reading-list&ts={ts}&T={t}"))
+            .await
+    };
+    let read_count = async || {
+        let user_id = user.id;
+        db::query!("SELECT COUNT(*) FROM entry_states WHERE user_id = {user_id} AND is_read")
+            .scalar::<i64>()
+            .await
+            .unwrap()
+            .unwrap_or(0)
+    };
+
+    assert_ok_body(&mark(format!("{}", base * 1_000_000 + 10_000_000)).await);
+    assert_eq!(read_count().await, 1);
+    assert_ok_body(&mark(format!("{}", (base + 10) * 1_000 + 499)).await);
+    assert_eq!(read_count().await, 1);
+    assert_ok_body(&mark(format!("{}", (base + 10) * 1_000 + 500)).await);
+    assert_eq!(read_count().await, 2);
+    assert_ok_body(&mark(format!("{}", base + 19)).await);
+    assert_eq!(read_count().await, 2);
+    assert_ok_body(&mark(format!("{}", (base + 20) * 1_000_000_000)).await);
+    assert_eq!(read_count().await, 3);
+
+    mark("yesterday".to_owned()).await.assert_bad_request();
+    mark("-5".to_owned()).await.assert_bad_request();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn marking_folder_starred_and_reading_list_streams_read(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let other = app::models::Feed::factory().create().await?;
+    laravel::model::create!(app::models::Subscription {
+        user: &lib.alice,
+        feed: &other
+    })
+    .await?;
+    let loose = support::entries(&other, 1).await.remove(0);
+    let auth = sign_in(&app, &lib.alice).await;
+    let t = action_token(&app, &auth).await;
+    let mark = async |stream: &str| {
+        app.post("/reader/api/0/mark-all-as-read")
+            .reader(&auth)
+            .form_body(format!("s={stream}&T={t}"))
+            .await
+    };
+
+    assert_ok_body(&mark(STARRED).await);
+    assert_eq!(state(&lib.alice, &lib.items[4]).await, read(true, true));
+    assert_eq!(state(&lib.alice, &lib.items[0]).await, None);
+
+    assert_ok_body(&mark("user/-/state/com.google/read").await);
+    assert_ok_body(&mark("user/-/state/org.freshrss/important").await);
+    assert_ok_body(&mark("user/-/label/Nope").await);
+    assert_ok_body(&mark(&format!("feed/{}", lib.bob_feed.id)).await);
+    assert_eq!(state(&lib.alice, &lib.items[0]).await, None);
+    assert_eq!(state(&lib.bob, &lib.bob_items[0]).await, None);
+
+    assert_ok_body(&mark("user/-/label/Tech").await);
+    assert_eq!(state(&lib.alice, &lib.items[0]).await, read(true, false));
+    assert_eq!(state(&lib.alice, &loose).await, None);
+
+    assert_ok_body(&mark("user/-/state/com.google/reading-list").await);
+    assert_eq!(state(&lib.alice, &loose).await, read(true, false));
+    assert_eq!(state(&lib.bob, &lib.bob_items[0]).await, None);
+
+    for junk in [
+        "nread%20%3D%20%22yes%22",
+        "",
+        "user/-/state/com.google/kept-unread",
+        "feed/0",
+    ] {
+        let response = mark(junk).await;
+        response.assert_bad_request();
+        assert_eq!(response.text(), "Bad Request!");
+    }
+    app.post("/reader/api/0/mark-all-as-read")
+        .reader(&auth)
+        .form_body(format!("T={t}"))
+        .await
+        .assert_bad_request();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn unread_counts_agree_with_the_unread_stream_after_writes(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let auth = sign_in(&app, &lib.alice).await;
+    let t = action_token(&app, &auth).await;
+    let unread = async || {
+        let ids = app
+            .get("/reader/api/0/stream/items/ids?n=1000&s=user/-/state/com.google/reading-list&xt=user/-/state/com.google/read")
+            .reader(&auth)
+            .await;
+        let counts = app.get("/reader/api/0/unread-count").reader(&auth).await.json();
+        (support::item_refs(&ids).len() as i64, counts["max"].as_i64().unwrap())
+    };
+
+    assert_eq!(unread().await, (4, 4));
+
+    app.post("/reader/api/0/edit-tag")
+        .reader(&auth)
+        .form_body(format!("T={t}&i={}&i={}&a={READ}", lib.items[0].id, lib.items[1].id))
+        .await
+        .assert_ok();
+    assert_eq!(unread().await, (2, 2));
+
+    app.post("/reader/api/0/mark-all-as-read")
+        .reader(&auth)
+        .form_body(format!("s=user/-/label/Tech&T={t}"))
+        .await
+        .assert_ok();
+    assert_eq!(unread().await, (0, 0));
+
+    Ok(())
+}
