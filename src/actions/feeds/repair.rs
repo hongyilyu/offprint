@@ -23,9 +23,9 @@ fn first_byte(body: &[u8]) -> Option<u8> {
 }
 
 /// An XML document that declares UTF-8 or no encoding as valid UTF-8, with U+FFFD for each byte
-/// that isn't, and with each `&` that starts no reference escaped outside comments, CDATA,
-/// processing instructions and the document type. feed-rs refuses a document over either one, or
-/// drops the text around a bare `&`, where other readers recover.
+/// that isn't, and with its `&`s escaped as `escaped` says, outside comments, CDATA, processing
+/// instructions and the document type. feed-rs refuses a document over a bad byte or a bare `&`, or
+/// drops the text around the `&`, where other readers recover.
 fn well_formed(body: &[u8]) -> Cow<'_, [u8]> {
     let text = if declares_utf8(body) {
         match String::from_utf8_lossy(body) {
@@ -36,7 +36,7 @@ fn well_formed(body: &[u8]) -> Cow<'_, [u8]> {
         Cow::Borrowed(body)
     };
 
-    match escaped_ampersands(&text) {
+    match escaped(&text) {
         Some(escaped) => Cow::Owned(escaped),
         None => text,
     }
@@ -63,24 +63,154 @@ fn declares_utf8(body: &[u8]) -> bool {
     name.eq_ignore_ascii_case(b"utf-8") || name.eq_ignore_ascii_case(b"utf8")
 }
 
-/// The document with each `&` that starts no reference written `&amp;`, or `None` when it has none.
-fn escaped_ampersands(xml: &[u8]) -> Option<Vec<u8>> {
+/// The document with each `&` that starts no reference written `&amp;`, and each `&` inside an Atom
+/// text construct of `type="xhtml"` escaped once more, or `None` when nothing changes.
+///
+/// feed-rs rebuilds such a construct's markup from what it decoded, so its `&lt;code&gt;` would
+/// become a live `<code>` and an escaped `&quot;` would end an attribute early. Escaped once more,
+/// the rebuilt markup holds the references as written.
+fn escaped(xml: &[u8]) -> Option<Vec<u8>> {
     let mut edits = Edits::of(xml);
+    let mut xhtml: Option<Xhtml> = None;
     let mut at = 0;
     while let Some(found) = xml[at..].iter().position(|byte| matches!(byte, b'<' | b'&')) {
         let start = at + found;
-        at = match xml[start] {
-            b'&' => {
-                if !is_reference(&xml[start + 1..]) {
-                    edits.replace(start, b"&amp;");
-                }
-                start + 1
+        at = if xml[start] == b'&' {
+            escape(&mut edits, xml, start, xhtml.is_some());
+            start + 1
+        } else if let Some(length) = unparsed(&xml[start..]) {
+            start + length
+        } else if let Some(tag) = Tag::read(&xml[start..]) {
+            let end = start + tag.length;
+            for ampersand in (start..end).filter(|at| xml[*at] == b'&') {
+                escape(&mut edits, xml, ampersand, xhtml.is_some());
             }
-            _ => start + unparsed(&xml[start..]).unwrap_or(1),
+            xhtml = Xhtml::after(xhtml, &tag);
+            end
+        } else {
+            start + 1
         };
     }
 
     edits.finish()
+}
+
+fn escape(edits: &mut Edits, xml: &[u8], at: usize, in_xhtml: bool) {
+    let with: &[u8] = match (is_reference(&xml[at + 1..]), in_xhtml) {
+        (true, false) => return,
+        (true, true) | (false, false) => b"&amp;",
+        (false, true) => b"&amp;amp;",
+    };
+
+    edits.replace(at, with);
+}
+
+/// The Atom text construct of `type="xhtml"` a scan is inside: its element's name, and how many
+/// elements of that name are open, its own included.
+#[derive(Clone, Copy)]
+struct Xhtml<'a> {
+    name: &'a [u8],
+    depth: usize,
+}
+
+impl<'a> Xhtml<'a> {
+    const CONSTRUCTS: [&'static [u8]; 5] = [b"title", b"subtitle", b"summary", b"content", b"rights"];
+
+    /// Where a scan is once it has read `tag`.
+    fn after(xhtml: Option<Self>, tag: &Tag<'a>) -> Option<Self> {
+        match xhtml {
+            Some(Self { name, depth }) if tag.name == name => match (tag.closing, tag.self_closing) {
+                (true, _) => (depth > 1).then_some(Self { name, depth: depth - 1 }),
+                (false, true) => xhtml,
+                (false, false) => Some(Self { name, depth: depth + 1 }),
+            },
+            Some(_) => xhtml,
+            None => {
+                let local = tag.name.rsplit(|byte| *byte == b':').next().unwrap_or(tag.name);
+                let opens = !tag.closing
+                    && !tag.self_closing
+                    && Self::CONSTRUCTS.contains(&local)
+                    && tag.attribute(b"type") == Some(b"xhtml");
+                opens.then_some(Self {
+                    name: tag.name,
+                    depth: 1,
+                })
+            }
+        }
+    }
+}
+
+/// A start or end tag: its name, and what follows the name up to its `>`.
+struct Tag<'a> {
+    length: usize,
+    name: &'a [u8],
+    closing: bool,
+    self_closing: bool,
+    attributes: &'a [u8],
+}
+
+impl<'a> Tag<'a> {
+    /// The tag `xml` starts with, at its `<`, or `None` when no name follows the `<`.
+    fn read(xml: &'a [u8]) -> Option<Self> {
+        let closing = xml.get(1) == Some(&b'/');
+        let name_start = 1 + usize::from(closing);
+        let first = *xml.get(name_start)?;
+        if !(first.is_ascii_alphabetic() || matches!(first, b'_' | b':') || !first.is_ascii()) {
+            return None;
+        }
+        let name_length = xml[name_start..]
+            .iter()
+            .position(|byte| byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>'))
+            .unwrap_or(xml.len() - name_start);
+        let rest = name_start + name_length;
+        // A quoted value may hold a `>`...
+        let mut quote = None;
+        let end = xml[rest..].iter().position(|&byte| match quote {
+            Some(open) => {
+                if byte == open {
+                    quote = None;
+                }
+                false
+            }
+            None if matches!(byte, b'"' | b'\'') => {
+                quote = Some(byte);
+                false
+            }
+            None => byte == b'>',
+        });
+        let (attributes, length) = match end {
+            Some(end) => (&xml[rest..rest + end], rest + end + 1),
+            None => (&xml[rest..], xml.len()),
+        };
+
+        Some(Self {
+            length,
+            name: &xml[name_start..rest],
+            closing,
+            self_closing: attributes.last() == Some(&b'/'),
+            attributes,
+        })
+    }
+
+    /// The raw value of the attribute named `wanted`.
+    fn attribute(&self, wanted: &[u8]) -> Option<&'a [u8]> {
+        let mut rest = self.attributes;
+        loop {
+            rest = trim_start(rest);
+            let name_length = rest
+                .iter()
+                .position(|byte| byte.is_ascii_whitespace() || matches!(byte, b'=' | b'/'))
+                .unwrap_or(rest.len());
+            let name = &rest[..name_length];
+            let value = trim_start(trim_start(&rest[name_length..]).strip_prefix(b"=")?);
+            let (&quote, value) = value.split_first().filter(|(quote, _)| matches!(quote, b'"' | b'\''))?;
+            let end = value.iter().position(|byte| *byte == quote)?;
+            if name == wanted {
+                return Some(&value[..end]);
+            }
+            rest = &value[end + 1..];
+        }
+    }
 }
 
 /// The length of a section starting at `<` whose text an `&` can't break: a comment, CDATA, a
