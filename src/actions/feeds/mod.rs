@@ -2,6 +2,7 @@
 //! conditional requests, backoff after failures, and one poller at a time across every process.
 
 pub mod child;
+mod html;
 pub mod outbound;
 pub mod parse;
 mod repair;
