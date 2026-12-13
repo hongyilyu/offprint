@@ -1,4 +1,3 @@
-use laravel::axum::extract::OriginalUri;
 use laravel::axum::http::Uri;
 use laravel::http::{Next, header, middleware};
 use laravel::prelude::*;
@@ -128,9 +127,6 @@ pub async fn require_action_token(mut request: Request, next: Next) -> laravel::
 }
 
 /// Route `//reader/api/0/..` like `/reader/api/0/..`, since Newsboat joins a base URL ending in `/` with `/`...
-///
-/// It rewrites the `OriginalUri` too, because the router inserts that before global middleware runs and
-/// `Request::path` reads it, so later layers would otherwise still see the `//` path.
 #[middleware]
 pub async fn collapse_leading_slashes(request: Request, next: Next) -> Response {
     if !request.path().starts_with("//") {
@@ -145,7 +141,6 @@ pub async fn collapse_leading_slashes(request: Request, next: Next) -> Response 
     let uri: Uri = format!("/{}", path_and_query.as_str().trim_start_matches('/'))
         .parse()
         .expect("dropping leading slashes keeps a valid path and query valid");
-    request.extensions_mut().insert(OriginalUri(uri.clone()));
     *request.uri_mut() = uri;
 
     next.run(Request::from_http(request)).await
