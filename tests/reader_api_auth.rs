@@ -378,12 +378,6 @@ async fn a_base_url_ending_in_a_slash_still_routes_without_a_redirect(app: Appli
         .assert_header("content-type", "application/json; charset=UTF-8")
         .assert_header("content-security-policy", POLICY);
     assert_unauthorized(&app.get("//reader/api/0/token").await, "GET //reader/api/0/token");
-    assert_unauthorized(
-        &app.post("//accounts/ClientLogin")
-            .form_body("Email=alice%40example.org&Passwd=wrong")
-            .await,
-        "POST //accounts/ClientLogin",
-    );
 
     Ok(())
 }
@@ -398,13 +392,14 @@ fn assert_unauthorized(response: &laravel::testing::TestResponse, request: &str)
     assert_eq!(response.text(), "Unauthorized!", "{request}");
 }
 
-/// The ways a client may spell a path, all of which route alike: as is, after a base URL ending in `/`, and
-/// with one or two trailing slashes.
-fn spellings(path: &str) -> [String; 4] {
+/// The ways a client may spell a path, all of which route alike: as is, after a base URL ending in `/`, with
+/// one or two trailing slashes, and after a base URL ending in `/` with a trailing slash.
+fn spellings(path: &str) -> [String; 5] {
     [
         path.to_owned(),
         format!("/{path}"),
         format!("{path}/"),
         format!("{path}//"),
+        format!("/{path}/"),
     ]
 }
