@@ -89,7 +89,7 @@ fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
     assert_eq!(
         cleaned(r#"<div><IFRAME SRC='//player.vimeo.com/video/1'>fallback <b>text</b></IFRAME> after</div>"#),
         format!(
-            "<div><p>{}</p>fallback <b>text</b> after</div>",
+            "<div><br>{}<br>fallback <b>text</b> after</div>",
             link("https://player.vimeo.com/video/1")
         )
     );
@@ -98,15 +98,20 @@ fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
             r#"<iframe src="https://www.youtube.com/embed/x" width="560" height="315">Your browser does not support iframes.</iframe>"#
         ),
         format!(
-            "<p>{}</p>Your browser does not support iframes.",
+            "<br>{}<br>Your browser does not support iframes.",
             link("https://www.youtube.com/embed/x")
         ),
         "what a frame holds reads apart from the link that stands for it"
     );
     assert_eq!(
+        cleaned(r#"<p>Watch: <iframe src="https://v.example/p">fallback</iframe> (2 min)</p>"#),
+        format!("<p>Watch: <br>{}<br>fallback (2 min)</p>", link("https://v.example/p")),
+        "the link's own line leaves the paragraph the frame sat in whole"
+    );
+    assert_eq!(
         cleaned(r#"<p>Before</p><iframe src="https://www.youtube.com/embed/abc" /><p>After one</p><p>After two</p>"#),
         format!(
-            "<p>Before</p><p>{}</p><p>After one</p><p>After two</p>",
+            "<p>Before</p><br>{}<br><p>After one</p><p>After two</p>",
             link("https://www.youtube.com/embed/abc")
         ),
         "a frame that never closes keeps what follows it"
@@ -116,7 +121,7 @@ fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
             r#"<iframe src="https://frames.example.org/one" /><p>Middle</p><iframe src="https://frames.example.org/two"></iframe><p>End <i>text</i></p>"#
         ),
         format!(
-            "<p>{}</p><p>Middle</p><p>{}</p><p>End <i>text</i></p>",
+            "<br>{}<br><p>Middle</p><br>{}<br><p>End <i>text</i></p>",
             link("https://frames.example.org/one"),
             link("https://frames.example.org/two")
         ),
@@ -226,6 +231,10 @@ fn an_image_a_pixel_or_less_across_is_dropped_wherever_it_is() {
         (
             r#"<img src="https://pics.example.org/a.jpg" width="10" height="100" alt="A"><img src="https://pics.example.org/b.jpg">"#,
             r#"<img src="https://pics.example.org/a.jpg" width="10" height="100" alt="A"><img src="https://pics.example.org/b.jpg">"#,
+        ),
+        (
+            r#"<img width="1" alt="><script>alert(1)</script>" src="https://x.example/a.gif">"#,
+            "",
         ),
     ] {
         assert_eq!(cleaned(html), expected, "{html}");

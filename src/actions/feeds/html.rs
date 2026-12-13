@@ -8,8 +8,10 @@ use super::parse::web_url;
 
 /// The most times a body is unwrapped and cleaned again. Each round reads as markup what a frame or a
 /// `<noscript>` held as raw text in the round before, such as a frame a `<noscript>` held; what one
-/// still holds after the last round shows as text.
-const UNWRAPS: usize = 4;
+/// still holds after the last round shows as text. Each round parses the whole body again, and
+/// html5ever's cost grows with the square of nesting depth, so the bound stays at what real feeds need:
+/// a frame in a `<noscript>`, or a frame after a frame written as if it closed itself.
+const UNWRAPS: usize = 2;
 
 /// Article markup with what a browser could run or load unasked removed: scripts, styles, event
 /// handlers, frames, `javascript:` URLs and images a pixel or less across. Relative links and images
@@ -45,8 +47,9 @@ fn cleaner(base: &Url) -> ammonia::Builder<'static> {
 /// a frame's after a link to its `src` when that's a web address and the frame is more than a pixel
 /// across, or `None` when it kept neither. The cleaner drops both: an embedded video would vanish
 /// without a trace, a frame written as if it closed itself holds the rest of the article, and a lazily
-/// loaded image's fallback would show as escaped markup. A frame that held something links from a
-/// paragraph of its own, so the link doesn't run into its fallback text. What this returns holds raw
+/// loaded image's fallback would show as escaped markup. A frame that held something links from a line
+/// of its own, so the link doesn't run into its fallback text; a line break, unlike a paragraph, doesn't
+/// split the paragraph the frame sat in. What this returns holds raw
 /// text, so it must be cleaned again.
 ///
 /// The cleaner writes a `<` in text and in attribute values as `&lt;` and a `"` in a value as `&quot;`,
@@ -77,7 +80,7 @@ fn unwrapped(cleaned: &str, base: &Url) -> Option<String> {
             if text.trim().is_empty() {
                 unwrapped.push_str(&link);
             } else {
-                unwrapped.push_str(&format!("<p>{link}</p>"));
+                unwrapped.push_str(&format!("<br>{link}<br>"));
             }
         }
         unwrapped.push_str(text);
@@ -101,7 +104,8 @@ fn frame_link(tag: &str, base: &Url) -> Option<Url> {
 }
 
 /// Cleaned markup without its images a pixel or less across, which show nothing and are there to tell
-/// a tracker the article was read. In what the cleaner writes, `<img ` only ever starts an image.
+/// a tracker the article was read. In what the cleaner writes, `<img ` only ever starts an image, and a
+/// `>` in an attribute value is written `&gt;`, so the first `>` after it ends the tag.
 fn without_pixels(cleaned: &str) -> String {
     let mut kept = String::with_capacity(cleaned.len());
     let mut copied = 0;
