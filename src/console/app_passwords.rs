@@ -1,5 +1,4 @@
 use laravel::console::{Console, command};
-use url::Url;
 
 use crate::actions::app_passwords;
 use crate::models::{AppPassword, User, normalize_email};
@@ -37,24 +36,12 @@ pub async fn create_app_password(
     ));
     console.line(secret);
     console.info(format!(
-        "Sign in with server URL {origin} (not {origin}/api/greader.php), username {}, and the password above.",
+        "Sign in with server URL {base} (not {base}/api/greader.php), username {}, and the password above.",
         user.email,
-        origin = server_origin(),
+        base = laravel::config().app.url.trim_end_matches('/'),
     ));
 
     Ok(0)
-}
-
-/// The scheme, host and port of `APP_URL`, the base URL both clients take, since the Reader API is
-/// mounted at the root rather than FreshRSS's `/api/greader.php`.
-fn server_origin() -> String {
-    let url = laravel::config().app.url.clone();
-
-    Url::parse(&url)
-        .ok()
-        .map(|parsed| parsed.origin().ascii_serialization())
-        .filter(|origin| origin != "null")
-        .unwrap_or(url)
 }
 
 /// List an account's app passwords and when each was last used.

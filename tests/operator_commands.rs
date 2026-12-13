@@ -92,9 +92,10 @@ async fn issuing_an_app_password_says_which_server_url_and_username_to_use(app: 
 
     result
         .assert_successful()
-        .assert_error_output_contains("server URL https://reader.example.org ")
-        .assert_error_output_contains("username alice@example.org")
-        .assert_error_output_contains("/api/greader.php");
+        .assert_error_output_contains(
+            "server URL https://reader.example.org/offprint (not https://reader.example.org/offprint/api/greader.php)",
+        )
+        .assert_error_output_contains("username alice@example.org");
     assert_eq!(result.output().trim().len(), 32);
 
     Ok(())
