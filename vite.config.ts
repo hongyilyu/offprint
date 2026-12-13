@@ -26,7 +26,11 @@ export default defineConfig({
     plugins: lazyPlugins(() => [react(), tailwindcss(), readerPages(), shellApart()]),
     // The page's policy allows fonts and images only from this server, so none is inlined as a data: address.
     build: { outDir: 'dist', assetsDir: 'reader/assets', assetsInlineLimit: 0 },
-    test: { include: ['resources/js/**/*.test.{ts,tsx}'], passWithNoTests: true },
+    test: {
+        include: ['resources/js/**/*.test.{ts,tsx}'],
+        environment: 'jsdom',
+        setupFiles: ['resources/js/testing/setup.ts'],
+    },
     server: {
         host: '127.0.0.1',
         strictPort: true,
