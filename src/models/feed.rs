@@ -21,6 +21,8 @@ pub struct Feed {
     pub failing_since: Option<Timestamp>,
     /// When the feed's last refresh started or ended, whichever is later. Only a refresh writes it.
     pub last_refresh_at: Option<Timestamp>,
+    /// When a reader asked for a refresh that couldn't start then, which the next tick runs.
+    pub refresh_requested_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

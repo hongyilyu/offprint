@@ -1,12 +1,13 @@
 use laravel::prelude::*;
 
 use super::subscriptions::listed_one;
-use crate::actions::feeds::{self, RefreshNow};
+use crate::actions::feeds::{self, InRequest, RefreshNow};
 use crate::models::{Subscription, User};
 
 /// "Fetch now": refresh one of the account's feeds while the reader waits, at most about 10 seconds, and
-/// answer with its row of the subscription list: `200` once refreshed, or `202` when it's due for the next
-/// tick instead, because another refresh holds the poller's lock or this one outlived the wait. A refresh
+/// answer with its row of the subscription list: `200` once refreshed, whether it fetched or failed, or
+/// `202` when the refresh outlived the wait or couldn't start, because another refresh holds the poller's
+/// lock or the account fetched during a request in the last minute, and the next tick runs it. A refresh
 /// of the feed in the last minute, by anyone, answers `429` with when to try again.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
@@ -17,9 +18,9 @@ pub async fn store(
         .is_some();
     laravel::abort_unless(subscribed, 404)?;
 
-    let status = match feeds::refresh_now(feed_id).await? {
-        RefreshNow::Refreshed => StatusCode::OK,
-        RefreshNow::Queued => StatusCode::ACCEPTED,
+    let status = match feeds::refresh_now(user.id, feed_id).await? {
+        RefreshNow::Refreshed(InRequest::TimedOut) | RefreshNow::Queued => StatusCode::ACCEPTED,
+        RefreshNow::Refreshed(_) => StatusCode::OK,
         RefreshNow::TooSoon { seconds } => {
             let unit = if seconds == 1 { "second" } else { "seconds" };
             let message = format!("This feed was checked less than a minute ago. Try again in {seconds} {unit}.");

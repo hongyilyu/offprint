@@ -1,13 +1,15 @@
 use laravel::db::Transaction;
 
 /// What kind of failure a failing feed's last refresh had, so a reader is told it in fixed words, since
-/// when its refreshes have failed, and when its last refresh started or ended.
+/// when its refreshes have failed, when its last refresh started or ended, and when a reader asked for a
+/// refresh the next tick runs.
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("feeds", |table| {
             table.jsonb("failure_kind").nullable();
             table.timestamp("failing_since").nullable();
             table.timestamp("last_refresh_at").nullable();
+            table.timestamp("refresh_requested_at").nullable();
         })
         .await?;
     tx.query(

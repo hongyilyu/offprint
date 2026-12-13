@@ -453,7 +453,7 @@ async fn fetch_now_isnt_held_off_by_a_write_that_isnt_a_refresh(app: Application
 /// The test session takes the poller's lock as another process would. The request's own attempt runs on
 /// a connection of its own, so it finds the lock taken rather than waiting for the test's one connection.
 #[laravel::test]
-async fn fetch_now_while_another_refresh_holds_the_lock_makes_the_feed_due_and_answers_202(
+async fn fetch_now_while_another_refresh_holds_the_lock_queues_the_feed_and_answers_202(
     app: Application,
 ) -> laravel::Result<()> {
     app.freeze_second();
@@ -478,13 +478,206 @@ async fn fetch_now_while_another_refresh_holds_the_lock_makes_the_feed_due_and_a
     queued.assert_nothing_reported();
     http.assert_nothing_sent();
     let row = queued.json();
-    assert_eq!(row["status"], json!({ "state": "waiting" }));
+    assert_eq!(row["status"], json!({ "state": "waiting" }), "never fetched yet");
     assert_eq!(row, listed_row(&app, &library.alice, library.blog.id).await);
     let feed = Feed::find(library.blog.id).await?.unwrap();
     assert_eq!(
-        feed.next_fetch_at,
+        (feed.refresh_requested_at, feed.next_fetch_at),
+        (Some(laravel::now().timestamp()), later),
+        "the next tick refreshes it, and its own schedule stays"
+    );
+
+    Ok(())
+}
+
+/// The test session polls, as another process would, so the press is queued for the next tick. The press
+/// is admitted before anything runs, so a second press in the same minute waits.
+#[laravel::test]
+async fn fetch_now_queues_a_fetched_feed_while_another_process_polls_and_a_second_press_waits(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    subscriptions::subscribe(library.bob.id, &FeedUrl::parse(&library.blog.url).unwrap(), None).await?;
+    let path = format!("/web-api/subscriptions/{}/refresh", library.blog.id);
+    let (earlier, later) = (
+        laravel::now().timestamp() - 1.hour(),
+        laravel::now().timestamp() + 1.hour(),
+    );
+    db::query!(
+        "UPDATE feeds SET last_fetched_at = {earlier}, last_refresh_at = {earlier}, next_fetch_at = {later}
+         WHERE id = {library.blog.id}"
+    )
+    .update()
+    .await?;
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+    let acquired = db::query!("SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
+        .scalar::<bool>()
+        .await?;
+    assert_eq!(acquired, Some(true), "the test session takes the lock first");
+
+    let queued = app.post(&path).acting_as(&library.alice).await;
+
+    queued.assert_status(202);
+    assert_eq!(queued.json()["status"], json!({ "state": "queued" }));
+    assert_eq!(queued.json(), listed_row(&app, &library.alice, library.blog.id).await);
+    app.post(&path)
+        .acting_as(&library.bob)
+        .await
+        .assert_too_many_requests()
+        .assert_header("retry-after", "60");
+    http.assert_nothing_sent();
+
+    Ok(())
+}
+
+/// A queued press at a failing feed says the next try is now.
+#[laravel::test]
+async fn fetch_now_queues_a_failing_feed_for_a_try_now(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    let (since, later) = (
+        laravel::now().timestamp() - 1.hour(),
+        laravel::now().timestamp() + 1.hour(),
+    );
+    let kind = FailureKind::Status(503);
+    db::query!(
+        "UPDATE feeds SET failure_count = 3, failure_kind = {kind}, failing_since = {since},
+             last_refresh_at = {since}, next_fetch_at = {later}
+         WHERE id = {library.blog.id}"
+    )
+    .update()
+    .await?;
+    let acquired = db::query!("SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
+        .scalar::<bool>()
+        .await?;
+    assert_eq!(acquired, Some(true), "the test session takes the lock first");
+
+    let queued = app
+        .post(format!("/web-api/subscriptions/{}/refresh", library.blog.id))
+        .acting_as(&library.alice)
+        .await;
+
+    queued.assert_status(202);
+    let status = &queued.json()["status"];
+    assert_eq!(status["state"], "failing");
+    assert_eq!(status["retry_at"], json!(laravel::now().timestamp()));
+
+    Ok(())
+}
+
+/// The tick runs a refresh a reader asked for before the feed's own schedule, as the reader's extra try:
+/// failing again keeps the feed's backoff, and either way the request is answered.
+#[laravel::test]
+async fn the_tick_runs_a_requested_refresh_without_counting_it_as_another_failure(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    let (now, since, later) = (
         laravel::now().timestamp(),
-        "the next tick refreshes it"
+        laravel::now().timestamp() - 1.hour(),
+        laravel::now().timestamp() + 30.minutes(),
+    );
+    let kind = FailureKind::Status(503);
+    db::query!(
+        "UPDATE feeds SET failure_count = 3, failure_kind = {kind}, failing_since = {since},
+             next_fetch_at = {later}, refresh_requested_at = {now}
+         WHERE id = {library.blog.id}"
+    )
+    .update()
+    .await?;
+    let _parser = parser();
+    let failing = client::fake().with("example.org/feed.xml", client::response().status(503));
+
+    feeds::refresh_due_feeds().await?;
+
+    failing.assert_sent_count(1);
+    let feed = Feed::find(library.blog.id).await?.unwrap();
+    assert_eq!(
+        (feed.failure_count, feed.next_fetch_at, feed.refresh_requested_at),
+        (3, later, None)
+    );
+    drop(failing);
+
+    db::query!("UPDATE feeds SET refresh_requested_at = {now} WHERE id = {library.blog.id}")
+        .update()
+        .await?;
+    let _healthy = client::fake().with("example.org/feed.xml", rss(&[("a", "A")]));
+    feeds::refresh_due_feeds().await?;
+    assert_eq!(
+        listed_row(&app, &library.alice, library.blog.id).await["status"],
+        json!({ "state": "fetched", "at": now })
+    );
+
+    Ok(())
+}
+
+/// Two presses at once are admitted one at a time, so one refreshes the feed and the other waits.
+#[laravel::test]
+async fn two_presses_at_once_refresh_the_feed_once(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    subscriptions::subscribe(library.bob.id, &FeedUrl::parse(&library.blog.url).unwrap(), None).await?;
+    let path = format!("/web-api/subscriptions/{}/refresh", library.blog.id);
+    let _parser = parser();
+    let http = client::fake().with("example.org/feed.xml", rss(&[("a", "A")]));
+
+    let (by_alice, by_bob) = task::join!(
+        app.post(&path).acting_as(&library.alice).into_future(),
+        app.post(&path).acting_as(&library.bob).into_future()
+    );
+
+    let mut statuses = [by_alice.status().as_u16(), by_bob.status().as_u16()];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 429]);
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
+/// An account's requests fetch at most one feed a minute between them, as its quickadds do; a press past
+/// that is queued for the tick.
+#[laravel::test]
+async fn an_account_fetches_at_most_one_feed_a_minute_while_it_presses_fetch_now(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    let second = Feed::factory().create().await?;
+    create!(Subscription {
+        user: &library.alice,
+        feed: &second
+    })
+    .await?;
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+    let press = async |feed_id: i64| {
+        app.post(format!("/web-api/subscriptions/{feed_id}/refresh"))
+            .acting_as(&library.alice)
+            .await
+            .status()
+            .as_u16()
+    };
+
+    assert_eq!(press(library.blog.id).await, 200);
+    assert_eq!(press(second.id).await, 202);
+    http.assert_sent_count(1);
+    assert!(Feed::find(second.id).await?.unwrap().refresh_requested_at.is_some());
+
+    app.travel(1.minutes());
+    app.post("/web-api/subscriptions")
+        .acting_as(&library.alice)
+        .json(json!({ "url": "https://new.example.org/feed.xml" }))
+        .await
+        .assert_created()
+        .assert_json_path("title", "Fixture");
+    http.assert_sent_count(2);
+    assert_eq!(
+        press(library.blog.id).await,
+        202,
+        "the subscribe used the minute's fetch"
     );
 
     Ok(())

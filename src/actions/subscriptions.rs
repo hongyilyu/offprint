@@ -2,11 +2,10 @@ use std::collections::HashSet;
 
 use laravel::db;
 use laravel::prelude::*;
-use laravel::rate_limit::{self, Limit};
 use laravel::time::{Span, Timestamp};
 use url::Url;
 
-use crate::actions::feeds::{self, outbound};
+use crate::actions::feeds::{self, InRequest, Polling, outbound};
 use crate::actions::folders::{self, FolderName};
 use crate::actions::{DEADLOCK_ATTEMPTS, sql_text};
 use crate::models::{FailureKind, Feed, Subscription};
@@ -21,14 +20,30 @@ pub struct Listing {
     pub folder: Option<String>,
     pub last_fetched_at: Option<Timestamp>,
     pub next_fetch_at: Timestamp,
+    pub refresh_requested_at: Option<Timestamp>,
+    pub last_refresh_at: Option<Timestamp>,
     pub failure_kind: Option<FailureKind>,
     pub failing_since: Option<Timestamp>,
+}
+
+impl Listing {
+    pub fn polling(&self) -> Polling {
+        Polling {
+            last_fetched_at: self.last_fetched_at,
+            next_fetch_at: self.next_fetch_at,
+            refresh_requested_at: self.refresh_requested_at,
+            last_refresh_at: self.last_refresh_at,
+            failure_kind: self.failure_kind,
+            failing_since: self.failing_since,
+        }
+    }
 }
 
 pub async fn list(user_id: i64) -> laravel::Result<Vec<Listing>> {
     db::query!(
         "SELECT s.feed_id, COALESCE(s.title, f.title) AS title, f.url, f.site_url, fo.name AS folder,
-                f.last_fetched_at, f.next_fetch_at, f.failure_kind, f.failing_since
+                f.last_fetched_at, f.next_fetch_at, f.refresh_requested_at, f.last_refresh_at, f.failure_kind,
+                f.failing_since
          FROM subscriptions s
          JOIN feeds f ON f.id = s.feed_id
          LEFT JOIN folders fo ON fo.id = s.folder_id
@@ -69,21 +84,17 @@ pub struct Subscribed {
 
 /// Subscribe the account to the feed at `url`, filed in `folder`, for a person adding one feed, and
 /// fetch a feed no account had subscribed to during the request when it can be, so the answer names it
-/// by its own title and the account's first sync finds its entries. Quickadd and the browser's
+/// by its own title and the account's first sync finds its entries. A feed the request can't fetch,
+/// within the account's in-request fetches, stays due for the next tick. Quickadd and the browser's
 /// subscribe add a feed this way; an OPML import, of up to 1,000 feeds, only subscribes.
-///
-/// An account's quickadds fetch at most one new feed a minute: each fetch holds the poller's lock,
-/// and a tick that finds it held skips its turn, so a burst of them would hold up every account's
-/// feeds. The others stay due for the next tick.
 pub async fn quickadd(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> laravel::Result<Subscribed> {
     let mut subscribed = subscribe(user_id, url, folder).await?;
-    if subscribed.new_feed
-        && rate_limit::attempt(&format!("quickadd-fetch:{user_id}"), Limit::per_minute(1))
-            .await?
-            .is_ok()
-        && feeds::refresh_in_request(subscribed.feed_id).await
-    {
-        subscribed.title = title(user_id, subscribed.feed_id).await?;
+    if subscribed.new_feed {
+        match feeds::refresh_in_request(user_id, subscribed.feed_id).await {
+            Ok(InRequest::Fetched) => subscribed.title = title(user_id, subscribed.feed_id).await?,
+            Ok(_) => {}
+            Err(error) => laravel::report(error),
+        }
     }
 
     Ok(subscribed)

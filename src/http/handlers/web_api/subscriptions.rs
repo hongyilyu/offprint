@@ -73,17 +73,13 @@ async fn listed(user_id: i64) -> laravel::Result<Vec<Subscription>> {
         .map(|(feed_id, count)| (feed_id, count.unread))
         .collect();
 
+    let now = laravel::now().timestamp();
     let subscriptions = subscriptions::list(user_id)
         .await?
         .into_iter()
         .map(|listing| Subscription {
             unread: unread.get(&listing.feed_id).copied().unwrap_or_default(),
-            status: Status::of(
-                listing.last_fetched_at,
-                listing.next_fetch_at,
-                listing.failure_kind,
-                listing.failing_since,
-            ),
+            status: Status::of(now, &listing.polling()),
             feed_id: listing.feed_id,
             title: listing.title,
             url: listing.url,
