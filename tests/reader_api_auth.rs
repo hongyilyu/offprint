@@ -250,6 +250,7 @@ async fn the_bare_api_prefix_and_wrong_methods_get_api_errors_not_html(app: Appl
         (Method::GET, "/reader/api/0"),
         (Method::POST, "/reader/api/0/"),
         (Method::POST, "/reader/api/0/nope"),
+        (Method::POST, "//reader/api/0/nope"),
         (Method::GET, "/reader/api/0/edit-tag"),
         (Method::DELETE, "/reader/api/0/token"),
         (Method::GET, "/reader/api/1/token"),
@@ -324,6 +325,21 @@ async fn a_base_url_ending_in_a_slash_still_routes_without_a_redirect(app: Appli
     let auth = auth_of(&login);
 
     app.get("//reader/api/0/token").reader(&auth).await.assert_ok();
+    app.get("//reader/api/0/tag/list")
+        .reader(&auth)
+        .await
+        .assert_ok()
+        .assert_header("content-type", "application/json; charset=UTF-8")
+        .assert_header(
+            "content-security-policy",
+            "default-src 'none'; frame-ancestors 'none'; sandbox",
+        );
+    assert_unauthorized(&app.get("//reader/api/0/token").await);
+    assert_unauthorized(
+        &app.post("//accounts/ClientLogin")
+            .form_body("Email=alice%40example.org&Passwd=wrong")
+            .await,
+    );
 
     Ok(())
 }
