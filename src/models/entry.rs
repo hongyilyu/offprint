@@ -1,5 +1,7 @@
+use laravel::db::{self, Json};
 use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
 
 use crate::models::Feed;
 
@@ -14,11 +16,23 @@ pub struct Entry {
     pub content_html: String,
     pub published_at: Option<Timestamp>,
     pub first_seen_at: Timestamp,
+    #[default]
+    pub enclosures: Json<Vec<Enclosure>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
     #[belongs_to]
     pub feed: BelongsTo<Feed>,
+}
+
+/// A file an entry carries, such as a podcast episode's audio, stored in the shape the Reader API
+/// serves and both clients read: `type` is `""` and `length` is 0 when the publisher didn't say.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, db::Json)]
+pub struct Enclosure {
+    pub href: String,
+    #[serde(rename = "type")]
+    pub media_type: String,
+    pub length: u64,
 }
 
 #[factory(Entry)]

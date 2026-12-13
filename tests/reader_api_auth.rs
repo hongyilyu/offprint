@@ -1,11 +1,12 @@
 mod support;
 
 use app::actions::app_passwords;
-use app::models::User;
+use app::models::{Feed, Folder, Subscription, User};
+use laravel::db;
 use laravel::http::Method;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use support::{ReaderRequest, auth_of, client_login, sign_in};
+use support::{POLICY, ReaderRequest, assert_bad_request, auth_of, client_login, entries, item_refs, sign_in};
 
 #[laravel::test]
 async fn client_login_returns_sid_lsid_and_auth_lines(app: Application) -> laravel::Result<()> {
@@ -232,7 +233,7 @@ async fn a_revoked_app_password_stops_its_token_working(app: Application) -> lar
 }
 
 #[laravel::test]
-async fn the_bare_api_prefix_and_wrong_methods_get_api_errors_not_html(app: Application) -> laravel::Result<()> {
+async fn unknown_reader_api_requests_get_api_errors_not_html(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let auth = sign_in(&app, &user).await;
 
@@ -270,12 +271,21 @@ async fn the_bare_api_prefix_and_wrong_methods_get_api_errors_not_html(app: Appl
     Ok(())
 }
 
-fn assert_bad_request(response: &laravel::testing::TestResponse, request: &str) {
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{request}");
+#[laravel::test]
+async fn a_failing_token_lookup_on_an_unknown_path_is_a_plain_server_error(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let auth = sign_in(&app, &user).await;
+    db::query!("DROP TABLE app_passwords").statement().await?;
+
+    let response = app.get("/reader/api/0/no-such-endpoint").reader(&auth).await;
+
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     response
         .assert_header("content-type", "text/plain; charset=UTF-8")
         .assert_header("content-security-policy", POLICY);
-    assert_eq!(response.text(), "Bad Request!", "{request}");
+    assert_eq!(response.text(), "Internal Server Error!");
+
+    Ok(())
 }
 
 #[laravel::test]
@@ -325,6 +335,72 @@ async fn reader_api_responses_forbid_sniffing_and_rendering(app: Application) ->
 }
 
 #[laravel::test]
+async fn a_form_over_the_field_limit_gets_the_reader_api_413_not_html(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let auth = sign_in(&app, &user).await;
+    let fields: Vec<String> = (1..=2_001).map(|id| format!("i={id}")).collect();
+    let body = fields.join("&");
+
+    for response in [
+        app.post("/reader/api/0/edit-tag")
+            .reader(&auth)
+            .form_body(body.clone())
+            .await,
+        app.post("/accounts/ClientLogin").form_body(body.clone()).await,
+    ] {
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        response
+            .assert_header("content-type", "text/plain; charset=UTF-8")
+            .assert_header("content-security-policy", POLICY)
+            .assert_header("x-content-type-options", "nosniff");
+        assert_eq!(response.text(), "Payload Too Large!");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_body_over_the_size_limit_gets_the_reader_api_413_on_every_spelling(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let auth = sign_in(&app, &user).await;
+    let opml = "x".repeat(10 * 1024 * 1024 + 1);
+    let form = format!("i={}", "x".repeat(3 * 1024 * 1024));
+
+    let mut requests = Vec::new();
+    for path in spellings("/reader/api/0/subscription/import")
+        .into_iter()
+        .chain(["/reader/api/0//subscription/import".to_owned()])
+    {
+        requests.push((path, "text/xml", opml.clone()));
+    }
+    for path in spellings("/reader/api/0/edit-tag")
+        .into_iter()
+        .chain(spellings("/reader/api/0/no-such-route"))
+        .chain(spellings("/accounts/ClientLogin"))
+        .chain(["/reader//api/0/edit-tag".to_owned()])
+    {
+        requests.push((path, "application/x-www-form-urlencoded", form.clone()));
+    }
+
+    for (path, content_type, body) in requests {
+        let response = app
+            .post(&path)
+            .reader(&auth)
+            .header("content-type", content_type)
+            .body(body)
+            .await;
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE, "POST {path}");
+        response
+            .assert_header("content-type", "text/plain; charset=UTF-8")
+            .assert_header("content-security-policy", POLICY)
+            .assert_header("x-content-type-options", "nosniff");
+        assert_eq!(response.text(), "Payload Too Large!", "POST {path}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_base_url_ending_in_a_slash_still_routes_without_a_redirect(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() { email: "alice@example.org" }).await?;
     let secret = app_passwords::issue(&user, "newsboat").await?;
@@ -343,12 +419,49 @@ async fn a_base_url_ending_in_a_slash_still_routes_without_a_redirect(app: Appli
         .assert_header("content-type", "application/json; charset=UTF-8")
         .assert_header("content-security-policy", POLICY);
     assert_unauthorized(&app.get("//reader/api/0/token").await, "GET //reader/api/0/token");
-    assert_unauthorized(
-        &app.post("//accounts/ClientLogin")
-            .form_body("Email=alice%40example.org&Passwd=wrong")
-            .await,
-        "POST //accounts/ClientLogin",
-    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_run_of_slashes_anywhere_in_a_path_routes_as_one_slash(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { email: "alice@example.org" }).await?;
+    let secret = app_passwords::issue(&user, "newsboat").await?;
+
+    let login = app
+        .post("/accounts//ClientLogin")
+        .form_body(format!("Email=alice%40example.org&Passwd={secret}"))
+        .await;
+    let auth = auth_of(&login);
+
+    for path in ["/reader//api/0/token", "///reader/api///0/token"] {
+        app.get(path).reader(&auth).await.assert_ok();
+        assert_unauthorized(&app.get(path).await, path);
+    }
+    app.get("/reader/api/0//tag/list")
+        .reader(&auth)
+        .await
+        .assert_ok()
+        .assert_header("content-type", "application/json; charset=UTF-8")
+        .assert_header("content-security-policy", POLICY);
+    let folder = create!(Folder {
+        user: &user,
+        name: "A//B"
+    })
+    .await?;
+    let feed = Feed::factory().create().await?;
+    create!(Subscription {
+        user: &user,
+        feed: &feed,
+        folder: &folder
+    })
+    .await?;
+    entries(&feed, 2).await;
+    let ids = app
+        .get("/reader/api/0//stream/items/ids?s=user/-/label/A//B")
+        .reader(&auth)
+        .await;
+    assert_eq!(item_refs(&ids).len(), 2, "the query keeps its slashes");
 
     Ok(())
 }
@@ -363,15 +476,14 @@ fn assert_unauthorized(response: &laravel::testing::TestResponse, request: &str)
     assert_eq!(response.text(), "Unauthorized!", "{request}");
 }
 
-const POLICY: &str = "default-src 'none'; frame-ancestors 'none'; sandbox";
-
-/// The ways a client may spell a path, all of which route alike: as is, after a base URL ending in `/`, and
-/// with one or two trailing slashes.
-fn spellings(path: &str) -> [String; 4] {
+/// The ways a client may spell a path, all of which route alike: as is, after a base URL ending in `/`, with
+/// one or two trailing slashes, and after a base URL ending in `/` with a trailing slash.
+fn spellings(path: &str) -> [String; 5] {
     [
         path.to_owned(),
         format!("/{path}"),
         format!("{path}/"),
         format!("{path}//"),
+        format!("/{path}/"),
     ]
 }

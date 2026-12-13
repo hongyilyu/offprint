@@ -1,8 +1,10 @@
 use laravel::foundation::ApplicationBuilder;
-use laravel::http::middleware::HandleCors;
+use laravel::http::middleware::{HandleCors, SpoofMethods};
+use laravel::prelude::*;
 use laravel::{Application, model};
 
-use crate::http::middleware::{collapse_leading_slashes, reader_api_responses};
+use crate::actions::feeds;
+use crate::http::middleware::{collapse_slash_runs, reader_api_errors, reader_api_responses};
 use crate::http::reader_api::MAX_FORM_FIELDS;
 use crate::models::User;
 use crate::routes;
@@ -16,6 +18,9 @@ pub fn configure() -> ApplicationBuilder {
         .with_config(|config, _| {
             config.server.max_input_vars = config.server.max_input_vars.max(MAX_FORM_FIELDS);
         })
+        .with_errors(|errors, _| {
+            errors.respond(reader_api_errors);
+        })
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
         })
@@ -26,10 +31,19 @@ pub fn configure() -> ApplicationBuilder {
                 .api_prefix("")
                 .health("/up");
         })
+        .with_ticks(|ticks, _| {
+            ticks
+                .every(60.seconds(), async || feeds::refresh_due_feeds().await.map(drop))
+                .name("refresh-due-feeds")
+                .when(|host| host.is_server())
+                .immediately();
+        })
         .with_middleware(|middleware, _| {
+            // Nothing sends `_method`, and SpoofMethods reads a form before the Reader API shapes its errors...
             middleware
                 .remove::<HandleCors>()
-                .append(collapse_leading_slashes)
+                .remove::<SpoofMethods>()
+                .append(collapse_slash_runs)
                 .append(reader_api_responses);
         })
 }

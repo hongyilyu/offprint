@@ -1,6 +1,7 @@
 mod support;
 
-use app::models::{Entry, Feed, Folder, Subscription, User};
+use app::models::{Enclosure, Entry, Feed, Folder, Subscription, User};
+use laravel::db::Json;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -374,6 +375,67 @@ async fn items_have_the_strict_types_both_clients_decode(app: Application) -> la
             "summary"
         ]
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn items_carry_their_enclosures_last_and_omit_the_key_without_any(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let feed = Feed::factory().create().await?;
+    create!(Subscription {
+        user: &user,
+        feed: &feed
+    })
+    .await?;
+    let enclosures = Json(vec![
+        Enclosure {
+            href: "https://cast.example.org/1.mp3".to_owned(),
+            media_type: "audio/mpeg".to_owned(),
+            length: 61_742_869,
+        },
+        Enclosure {
+            href: "https://cast.example.org/1.jpg".to_owned(),
+            media_type: String::new(),
+            length: 0,
+        },
+    ]);
+    let episode = create!(Entry::factory() { feed: &feed, author: "Host", enclosures }).await?;
+    let post = create!(Entry::factory() { feed: &feed }).await?;
+    let auth = sign_in(&app, &user).await;
+
+    let by_id = app
+        .post("/reader/api/0/stream/items/contents")
+        .reader(&auth)
+        .form_body(format!("i={}&i={}", episode.id, post.id))
+        .await;
+    let in_stream = app
+        .get(format!("/reader/api/0/stream/contents/feed%2F{}?r=o", feed.id))
+        .reader(&auth)
+        .await;
+
+    for response in [by_id, in_stream] {
+        let items = response.json()["items"].clone();
+        let item = |id: i64| {
+            items
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["id"] == long_id(id))
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(
+            item(episode.id)["enclosure"],
+            json!([
+                { "href": "https://cast.example.org/1.mp3", "type": "audio/mpeg", "length": 61_742_869 },
+                { "href": "https://cast.example.org/1.jpg", "type": "", "length": 0 },
+            ])
+        );
+        let keys: Vec<String> = item(episode.id).as_object().unwrap().keys().cloned().collect();
+        assert_eq!(keys[keys.len() - 2..], ["author", "enclosure"]);
+        assert!(item(post.id).get("enclosure").is_none(), "{}", item(post.id));
+    }
 
     Ok(())
 }

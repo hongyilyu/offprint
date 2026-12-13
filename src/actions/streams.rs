@@ -1,13 +1,16 @@
 use laravel::db::{self, col};
 use laravel::time::Timestamp;
 
+use crate::actions::folders::FolderName;
+use crate::models::Enclosure;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Scope {
     /// No entry at all, as when a stream's filters contradict each other.
     Nothing,
     All,
     Feed(i64),
-    Folder(String),
+    Folder(FolderName),
 }
 
 /// A scope narrowed by read and starred state, where `None` admits either.
@@ -94,6 +97,8 @@ pub struct EntryView {
     pub folder: Option<String>,
     pub is_read: bool,
     pub is_starred: bool,
+    #[db(json)]
+    pub enclosures: Vec<Enclosure>,
 }
 
 pub async fn ids(user_id: i64, selection: &Selection, window: &Window) -> laravel::Result<Page<i64>> {

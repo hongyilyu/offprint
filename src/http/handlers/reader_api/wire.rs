@@ -6,8 +6,10 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::entry_states::StateChange;
+use crate::actions::folders::FolderName;
 use crate::actions::streams::{EntryView, Order, Scope, Selection, Window};
 use crate::http::reader_api::Form;
+use crate::models::Enclosure;
 
 pub const READING_LIST: &str = "user/-/state/com.google/reading-list";
 pub const READ: &str = "user/-/state/com.google/read";
@@ -20,7 +22,7 @@ const MAX_SUMMARY_BYTES: usize = 500_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamId {
     Feed(i64),
-    Label(String),
+    Label(FolderName),
     ReadingList,
     Read,
     Unread,
@@ -34,14 +36,9 @@ impl StreamId {
             return positive_decimal(id).map(Self::Feed);
         }
 
-        let (owner, rest) = raw.strip_prefix("user/")?.split_once('/')?;
-        if owner != "-" && owner != user_id.to_string() {
-            return None;
-        }
-
-        // PostgreSQL refuses a NUL in text, and a label name is the one stream part that reaches SQL as text.
+        let rest = own_stream(raw, user_id)?;
         if let Some(name) = rest.strip_prefix("label/") {
-            return (!name.is_empty() && !name.contains('\0')).then(|| Self::Label(name.to_owned()));
+            return FolderName::parse(name).map(Self::Label);
         }
 
         match rest {
@@ -68,6 +65,30 @@ impl StreamId {
             Self::KeptUnread => None,
         }
     }
+}
+
+/// A label stream whose name no folder can have.
+#[derive(Debug)]
+pub struct UnstorableLabel;
+
+/// The folder a label stream names: `Ok(None)` for no value or another kind of stream, and `Err` for a
+/// label whose name no folder can have (see `FolderName`).
+pub fn label(raw: Option<&str>, user_id: i64) -> Result<Option<FolderName>, UnstorableLabel> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let Some(name) = own_stream(raw, user_id).and_then(|rest| rest.strip_prefix("label/")) else {
+        return Ok(None);
+    };
+
+    FolderName::parse(name).map(Some).ok_or(UnstorableLabel)
+}
+
+/// What follows `user/-/` or the account's own `user/<id>/` in a stream id.
+fn own_stream(raw: &str, user_id: i64) -> Option<&str> {
+    let (owner, rest) = raw.strip_prefix("user/")?.split_once('/')?;
+
+    (owner == "-" || owner == user_id.to_string()).then_some(rest)
 }
 
 /// The entries a stream id in `s` or the path selects, or `None` when it isn't a stream the API reads.
@@ -206,6 +227,8 @@ pub struct Item {
     summary: Summary,
     #[serde(skip_serializing_if = "Option::is_none")]
     author: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    enclosure: Vec<Enclosure>,
 }
 
 #[derive(Serialize)]
@@ -258,6 +281,7 @@ impl From<EntryView> for Item {
                 content: truncate(entry.content_html),
             },
             author: entry.author.filter(|author| !author.is_empty()),
+            enclosure: entry.enclosures,
         }
     }
 }

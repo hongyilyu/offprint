@@ -1,9 +1,11 @@
 #![allow(dead_code)]
 
 use app::actions::app_passwords;
+use app::actions::feeds::{self, child};
 use app::models::{Entry, Feed, Folder, Subscription, User};
 use laravel::db;
 use laravel::model::create;
+use laravel::process::{self, Invocation, ProcessFake};
 use laravel::testing::prelude::*;
 use laravel::testing::{TestRequest, TestResponse};
 use serde_json::Value;
@@ -12,6 +14,30 @@ pub const FORM: &str = "application/x-www-form-urlencoded";
 pub const READING_LIST: &str = "user/-/state/com.google/reading-list";
 pub const READ: &str = "user/-/state/com.google/read";
 pub const STARRED: &str = "user/-/state/com.google/starred";
+/// The content security policy on every Reader API answer.
+pub const POLICY: &str = "default-src 'none'; frame-ancestors 'none'; sandbox";
+
+/// A feed body from tests/fixtures/feeds.
+pub fn fixture(name: &str) -> String {
+    std::fs::read_to_string(format!("{}/tests/fixtures/feeds/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+/// Assert the exact `OK` text body Newsboat needs.
+pub fn assert_ok_body(response: &TestResponse) {
+    response
+        .assert_ok()
+        .assert_header("content-type", "text/plain; charset=UTF-8");
+    assert_eq!(response.text().as_bytes(), b"OK");
+}
+
+/// Assert the Reader API's plain-text 400, with the policy every Reader API answer carries.
+pub fn assert_bad_request(response: &TestResponse, request: &str) {
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{request}");
+    response
+        .assert_header("content-type", "text/plain; charset=UTF-8")
+        .assert_header("content-security-policy", POLICY);
+    assert_eq!(response.text(), "Bad Request!", "{request}");
+}
 
 /// Sign a native client in for the user through ClientLogin with a new app password, returning the `Auth` token.
 pub async fn sign_in(app: &Application, user: &User) -> String {
@@ -207,4 +233,142 @@ pub fn item_refs(response: &TestResponse) -> Vec<String> {
         .iter()
         .map(|item| item["id"].as_str().unwrap().to_owned())
         .collect()
+}
+
+/// A signed-in native client that sends its write token `T` with every write.
+pub struct Client<'a> {
+    app: &'a Application,
+    pub auth: String,
+    t: String,
+}
+
+impl<'a> Client<'a> {
+    pub async fn new(app: &'a Application, user: &User) -> Self {
+        let auth = sign_in(app, user).await;
+        let t = action_token(app, &auth).await;
+
+        Self { app, auth, t }
+    }
+
+    pub async fn post(&self, path: &str, body: impl AsRef<str>) -> TestResponse {
+        self.app
+            .post(format!("/reader/api/0/{path}"))
+            .reader(&self.auth)
+            .form_body(format!("T={}&{}", self.t, body.as_ref()))
+            .await
+    }
+
+    pub async fn quickadd(&self, encoded_url: &str) -> Value {
+        let response = self
+            .post("subscription/quickadd", format!("quickadd={encoded_url}"))
+            .await;
+        response
+            .assert_ok()
+            .assert_header("content-type", "application/json; charset=UTF-8");
+
+        response.json()
+    }
+
+    pub async fn subscriptions(&self) -> Value {
+        let response = self
+            .app
+            .get("/reader/api/0/subscription/list?output=json")
+            .reader(&self.auth)
+            .await;
+        response.assert_ok();
+
+        response.json()["subscriptions"].clone()
+    }
+
+    pub async fn folders(&self) -> Vec<String> {
+        let response = self
+            .app
+            .get("/reader/api/0/tag/list?output=json")
+            .reader(&self.auth)
+            .await;
+
+        response.json()["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|tag| tag["type"] == "folder")
+            .map(|tag| tag["id"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    pub async fn subscription(&self, stream: &str) -> Option<Value> {
+        self.subscriptions()
+            .await
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|subscription| subscription["id"] == stream)
+            .cloned()
+    }
+}
+
+/// Fake the feed parser child with the answer it would give, worked out in this process from the
+/// input the poller sent it.
+pub fn parser() -> ProcessFake {
+    process::fake().with("* feeds:parse", |child: &Invocation| {
+        match child::answer(child.input().unwrap_or_default()) {
+            Ok(json) => process::result().output(json),
+            Err(reason) => process::result().error_output(reason).exit_code(1),
+        }
+    })
+}
+
+/// An RSS 2.0 body with one item per `(guid, title)`.
+pub fn rss(items: &[(&str, &str)]) -> String {
+    let items: String = items
+        .iter()
+        .map(|(guid, title)| {
+            format!("<item><guid>{guid}</guid><title>{title}</title><description>{title}</description></item>")
+        })
+        .collect();
+
+    format!(
+        r#"<rss version="2.0"><channel><title>Fixture</title><link>https://blog.example.org/</link>{items}</channel></rss>"#
+    )
+}
+
+/// A feed that was due an hour ago, and its one subscriber.
+pub async fn due_feed(url: &str) -> (Feed, User) {
+    let feed = create!(Feed::factory() {
+        url: url,
+        next_fetch_at: laravel::now().timestamp() - 1.hour(),
+    })
+    .await
+    .unwrap();
+    let user = User::factory().create().await.unwrap();
+    create!(Subscription {
+        user: &user,
+        feed: &feed
+    })
+    .await
+    .unwrap();
+
+    (feed, user)
+}
+
+/// A feed's stored entries, lowest id first.
+pub async fn entries_of(feed: &Feed) -> Vec<Entry> {
+    Entry::query()
+        .filter(Entry::feed_id.eq(feed.id))
+        .order_by(Entry::id)
+        .get()
+        .await
+        .unwrap()
+}
+
+pub async fn reload(feed: &Feed) -> Feed {
+    Feed::find(feed.id).await.unwrap().unwrap()
+}
+
+/// Poll once: how many feeds the poll refreshed, or `None` when another poller holds the lock.
+pub async fn refresh() -> Option<usize> {
+    feeds::refresh_due_feeds()
+        .await
+        .unwrap()
+        .map(|refreshed| refreshed.len())
 }

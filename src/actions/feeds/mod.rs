@@ -1,0 +1,350 @@
+//! Polling subscribed feeds: one fetch per feed URL however many accounts subscribe to it, with
+//! conditional requests, backoff after failures, and one poller at a time across every process.
+
+pub mod child;
+mod html;
+pub mod outbound;
+pub mod parse;
+mod repair;
+
+use std::convert::Infallible;
+
+use laravel::db::{self, Transaction, col};
+use laravel::prelude::*;
+use laravel::task;
+use laravel::time::{Span, Timestamp};
+use url::Url;
+
+use self::outbound::{FetchError, Fetched, Validators};
+use self::parse::{ParsedEntry, ParsedFeed};
+use crate::models::{Enclosure, Feed};
+
+/// The most feeds one poll refreshes.
+pub const BATCH_SIZE: usize = 50;
+const CONCURRENT_FETCHES: usize = 8;
+/// How long a new feed's first subscriber waits for its first refresh. A fetch and a parse may each take
+/// longer, and the refresh then finishes after the answer.
+const FIRST_REFRESH_SECONDS: i64 = 10;
+/// The key of the advisory lock that lets one process at a time poll. Its bytes spell `offprint`.
+pub const POLLER_LOCK: i64 = 0x6f66_6670_7269_6e74;
+/// At 11 columns a row, 1,000 rows stay well under PostgreSQL's 65,535 bind parameters per statement.
+const ENTRIES_PER_INSERT: usize = 1_000;
+/// The most entry text one INSERT carries, unless a single entry holds more. Each pooled connection
+/// keeps buffers as large as the largest statement it has sent for as long as it stays open.
+const INSERT_BYTES: usize = 256 * 1024;
+const MAX_ERROR_CHARS: usize = 500;
+/// The `last_error` a refresh claims its feed with, which reads true both while the refresh runs and
+/// after a crash cut it off.
+const UNFINISHED: &str = "the last refresh didn't finish";
+
+/// What one refresh did: `Err` holds why it failed, which the feed also keeps as `last_error`.
+#[derive(Debug)]
+pub struct Refreshed {
+    pub url: String,
+    pub result: Result<(), String>,
+}
+
+/// Refresh a batch of due feeds that at least one account subscribes to, oldest due first, or `None`
+/// when another process is polling. It returns only once every fetch in the batch has finished, so
+/// the next tick never overlaps a slow one.
+pub async fn refresh_due_feeds() -> laravel::Result<Option<Vec<Refreshed>>> {
+    let Some(lock) = PollerLock::take().await? else {
+        return Ok(None);
+    };
+
+    let now = laravel::now().timestamp();
+    let subscribed = db::exists(db::table("subscriptions").filter(col("subscriptions.feed_id").eq(col("feeds.id"))));
+    let due = Feed::query()
+        .filter(Feed::next_fetch_at.le(now))
+        .filter(subscribed)
+        .order_by(Feed::next_fetch_at)
+        .order_by(Feed::id)
+        .limit(BATCH_SIZE as u64)
+        .get()
+        .await?;
+
+    let Ok(refreshed) = task::map(due, CONCURRENT_FETCHES, async |feed| {
+        Ok::<_, Infallible>(refresh(feed).await)
+    })
+    .await;
+    lock.release().await?;
+
+    Ok(Some(refreshed))
+}
+
+/// Refresh one feed whether or not it's due or anyone subscribes to it, or `None` when no feed has the
+/// id. Holding the poller's lock keeps a tick from refreshing the same feed at the same time.
+pub async fn refresh_feed(_lock: &PollerLock, feed_id: i64) -> laravel::Result<Option<Refreshed>> {
+    let Some(feed) = Feed::find(feed_id).await? else {
+        return Ok(None);
+    };
+
+    Ok(Some(refresh(feed).await))
+}
+
+/// Refresh a feed its first subscriber just added while the subscriber waits, so its first sync finds
+/// the feed's entries, and return whether the refresh ran within `FIRST_REFRESH_SECONDS`. Only the
+/// subscribe that created the feed asks, so accounts subscribing to one URL at once still fetch it once.
+///
+/// When another refresh holds the poller's lock it leaves the feed, due at once, to the next tick, and
+/// while it holds the lock a tick skips its turn. It never fails: the subscription stands either way, so
+/// an error is reported and the next tick refreshes the feed.
+pub async fn refresh_new_feed(feed_id: i64) -> bool {
+    // A task of its own, so the request ending first can't cut the refresh short: one stopped after it
+    // claimed its feed leaves the feed backed off instead of due...
+    let refresh = task::spawn(async move {
+        let Some(lock) = PollerLock::take().await? else {
+            return Ok(false);
+        };
+        let refreshed = refresh_feed(&lock, feed_id).await;
+        lock.release().await?;
+
+        refreshed.map(|refreshed| refreshed.is_some())
+    });
+
+    let Ok(finished) = task::timeout(FIRST_REFRESH_SECONDS.seconds(), refresh).await else {
+        return false;
+    };
+    match finished.map_err(laravel::Error::from).and_then(|refreshed| refreshed) {
+        Ok(refreshed) => refreshed,
+        Err(error) => {
+            laravel::report(error);
+            false
+        }
+    }
+}
+
+/// Fetch one feed and store what changed, or back it off, record why it couldn't be and log a warning
+/// saying so. It never fails, so one feed can't end the batch it's in.
+///
+/// It records the refresh as failed before it starts, and finishing overwrites that. A feed whose
+/// refresh kills the process then backs off like any failure, rather than staying due and crashing
+/// the immediate tick of every restart.
+async fn refresh(feed: Feed) -> Refreshed {
+    let failures = feed.failure_count.saturating_add(1);
+    if let Err(error) = failed(feed.id, failures, UNFINISHED).await {
+        laravel::report(error);
+        return Refreshed {
+            url: feed.url,
+            result: Err("the refresh couldn't start".to_owned()),
+        };
+    }
+
+    let result = fetch_and_store(&feed).await.map_err(|reason| last_error(&reason));
+    if let Err(reason) = &result {
+        // The id, not the URL, which can hold a password...
+        tracing::warn!(feed.id = feed.id, reason = reason.as_str(), "Feed refresh failed");
+        if let Err(error) = failed(feed.id, failures, reason).await {
+            laravel::report(error);
+        }
+    }
+
+    Refreshed { url: feed.url, result }
+}
+
+async fn fetch_and_store(feed: &Feed) -> Result<(), String> {
+    let feed_url = Url::parse(&feed.url).map_err(|_| FetchError::InvalidUrl.to_string())?;
+    let validators = Validators {
+        etag: feed.etag.clone(),
+        last_modified: feed.last_modified.clone(),
+    };
+
+    let (parsed, validators) = match outbound::fetch(&feed_url, &validators)
+        .await
+        .map_err(|error| error.to_string())?
+    {
+        Fetched::NotModified(validators) => (ParsedFeed::default(), validators),
+        Fetched::Feed {
+            body,
+            charset,
+            fetched_from,
+            validators,
+        } => (
+            child::parse(
+                &body,
+                charset.as_deref(),
+                &feed_url,
+                &fetched_from,
+                laravel::now().timestamp(),
+            )
+            .await?,
+            validators,
+        ),
+    };
+
+    store(feed.id, &parsed, &validators).await.map_err(not_stored)
+}
+
+fn not_stored(error: laravel::Error) -> String {
+    laravel::report(error);
+    "the feed couldn't be stored".to_owned()
+}
+
+/// A failure's reason as `last_error` keeps it. Part of it can be the publisher's text, such as a JSON
+/// Feed's `version`, so it loses every control character, which could move an operator's terminal
+/// or be a NUL, which PostgreSQL refuses, and is cut to a readable length.
+fn last_error(reason: &str) -> String {
+    reason
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(MAX_ERROR_CHARS)
+        .collect()
+}
+
+/// The poller's advisory lock, held for as long as this value lives, so one process at a time fetches
+/// and writes feeds, whether a tick or `feeds:refresh` asked.
+///
+/// A transaction-level lock ends with its transaction, and dropping an uncommitted transaction
+/// discards its connection, so a refresh that fails or panics can't hand a held lock back to the pool.
+/// The transaction is on a connection of its own, so the refreshes commit independently of it.
+pub struct PollerLock(Transaction<'static>);
+
+impl PollerLock {
+    /// Take the lock, or `None` when another process holds it.
+    pub async fn take() -> laravel::Result<Option<Self>> {
+        let mut lock = db::default_connection()?.outside_transaction().begin().await?;
+        let acquired = db::query!(lock, "SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
+            .scalar::<bool>()
+            .await?
+            .expect("SELECT pg_try_advisory_xact_lock returns one row");
+        if !acquired {
+            lock.rollback().await?;
+            return Ok(None);
+        }
+
+        Ok(Some(Self(lock)))
+    }
+
+    pub async fn release(self) -> laravel::Result<()> {
+        self.0.rollback().await
+    }
+}
+
+struct EntryRow<'a> {
+    feed_id: i64,
+    source_item_key: &'a str,
+    url: Option<&'a str>,
+    title: &'a str,
+    author: Option<&'a str>,
+    content_html: &'a str,
+    published_at: Option<Timestamp>,
+    enclosures: &'a [Enclosure],
+    first_seen_at: Timestamp,
+}
+
+/// Insert new entries oldest first and update replayed ones only where they changed, so an entry
+/// keeps its id, its arrival time and every account's state for it. A `304` stores no entries, so
+/// only the feed's validators and schedule move.
+async fn store(feed_id: i64, parsed: &ParsedFeed, validators: &Validators) -> laravel::Result<()> {
+    let now = laravel::now().timestamp();
+    let next_fetch_at = now + refresh_interval();
+
+    db::transaction(async |tx| {
+        let mut rest = &parsed.entries[..];
+        while !rest.is_empty() {
+            let (chunk, tail) = rest.split_at(insert_len(rest));
+            insert(tx, &rows(feed_id, chunk, now)).await?;
+            rest = tail;
+        }
+
+        db::query!(
+            tx,
+            "UPDATE feeds SET title = COALESCE({parsed.title}, title), site_url = COALESCE({parsed.site_url}, site_url),
+                 etag = {validators.etag}, last_modified = {validators.last_modified},
+                 last_fetched_at = {now}, next_fetch_at = {next_fetch_at}, failure_count = 0, last_error = NULL,
+                 updated_at = {now}
+             WHERE id = {feed_id}"
+        )
+        .update()
+        .await?;
+
+        Ok(())
+    })
+    .await
+}
+
+/// How many of `entries` the next INSERT takes: as many as fit both its limits, and at least one.
+fn insert_len(entries: &[ParsedEntry]) -> usize {
+    let mut bytes = 0;
+    let fitting = entries
+        .iter()
+        .take(ENTRIES_PER_INSERT)
+        .take_while(|entry| {
+            bytes += entry.source_item_key.len()
+                + entry.url.as_ref().map_or(0, String::len)
+                + entry.title.len()
+                + entry.author.as_ref().map_or(0, String::len)
+                + entry.content_html.len();
+            bytes <= INSERT_BYTES
+        })
+        .count();
+
+    fitting.max(1)
+}
+
+fn rows(feed_id: i64, entries: &[ParsedEntry], now: Timestamp) -> Vec<EntryRow<'_>> {
+    entries
+        .iter()
+        .map(|entry| EntryRow {
+            feed_id,
+            source_item_key: &entry.source_item_key,
+            url: entry.url.as_deref(),
+            title: &entry.title,
+            author: entry.author.as_deref(),
+            content_html: &entry.content_html,
+            published_at: entry.published_at,
+            enclosures: &entry.enclosures,
+            first_seen_at: now,
+        })
+        .collect()
+}
+
+async fn insert(tx: &mut Transaction<'_>, rows: &[EntryRow<'_>]) -> laravel::Result<()> {
+    db::query!(
+        tx,
+        "INSERT INTO entries (feed_id, source_item_key, url, title, author, content_html, published_at, enclosures,
+                              first_seen_at, created_at, updated_at)
+         VALUES {...rows(feed_id, source_item_key, url, title, author, content_html, published_at, enclosures,
+                         first_seen_at, first_seen_at, first_seen_at)}
+         ON CONFLICT (feed_id, source_item_key) DO UPDATE SET
+             url = EXCLUDED.url, title = EXCLUDED.title, author = EXCLUDED.author,
+             content_html = EXCLUDED.content_html, published_at = EXCLUDED.published_at,
+             enclosures = EXCLUDED.enclosures, updated_at = EXCLUDED.updated_at
+         WHERE (entries.url, entries.title, entries.author, entries.content_html, entries.published_at, entries.enclosures)
+               IS DISTINCT FROM (EXCLUDED.url, EXCLUDED.title, EXCLUDED.author, EXCLUDED.content_html,
+                                 EXCLUDED.published_at, EXCLUDED.enclosures)"
+    )
+    .insert()
+    .await?;
+
+    Ok(())
+}
+
+/// Record a feed's `failures`-th failure in a row and back it off.
+async fn failed(feed_id: i64, failures: i32, reason: &str) -> laravel::Result<()> {
+    let now = laravel::now().timestamp();
+    let next_fetch_at = now + backoff(failures);
+
+    db::query!(
+        "UPDATE feeds SET failure_count = {failures}, next_fetch_at = {next_fetch_at}, last_error = {reason},
+             updated_at = {now}
+         WHERE id = {feed_id}"
+    )
+    .update()
+    .await?;
+
+    Ok(())
+}
+
+/// How long a feed that answered waits for its next fetch.
+fn refresh_interval() -> Span {
+    30.minutes()
+}
+
+/// How long a feed waits after failing `failures` times in a row: 10 minutes, doubling each time, at
+/// most a day.
+pub fn backoff(failures: i32) -> Span {
+    let doublings = u32::try_from(failures.saturating_sub(1)).unwrap_or(0).min(8);
+
+    (10 * 2_i64.pow(doublings)).min(24 * 60).minutes()
+}

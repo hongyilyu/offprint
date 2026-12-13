@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Example &amp; Co</title>
+    <link>https://blog.example.org/</link>
+    <description>A sample RSS 2.0 feed</description>
+    <item>
+      <title>Second post</title>
+      <link>https://blog.example.org/posts/2</link>
+      <guid isPermaLink="false">post-2</guid>
+      <pubDate>Tue, 10 Nov 2026 10:00:00 GMT</pubDate>
+      <author>alice@example.org (Alice)</author>
+      <description><![CDATA[<p onclick="steal()">Hello <script>alert(1)</script><strong>world</strong><img src="/images/a.png" onerror="steal()"><a href="javascript:alert(1)">bad</a> <a href="/posts/1">first</a><iframe src="https://tracker.example.net/"></iframe><style>p { color: red }</style></p>]]></description>
+    </item>
+    <item>
+      <title>First post</title>
+      <link>https://blog.example.org/posts/1</link>
+      <guid isPermaLink="false">post-1</guid>
+      <pubDate>Mon, 09 Nov 2026 10:00:00 GMT</pubDate>
+      <description>&lt;p&gt;The first one.&lt;/p&gt;</description>
+    </item>
+  </channel>
+</rss>

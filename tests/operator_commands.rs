@@ -1,8 +1,14 @@
+mod support;
+
 use app::actions::app_passwords;
-use app::models::{AppPassword, User};
+use app::actions::feeds::POLLER_LOCK;
+use app::models::{AppPassword, Feed, User};
+use laravel::db;
 use laravel::hash;
+use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::prelude::*;
+use support::{due_feed, parser, reload, rss};
 
 #[laravel::test]
 async fn creating_an_account_prints_a_generated_browser_password_once(app: Application) -> laravel::Result<()> {
@@ -161,4 +167,84 @@ async fn commands_for_an_unknown_email_fail(app: Application) {
         .await
         .assert_failed()
         .assert_error_output_contains("No account has the email");
+}
+
+#[laravel::test]
+async fn feeds_refresh_polls_due_feeds_or_one_feed_on_demand(app: Application) -> laravel::Result<()> {
+    let (due, _) = due_feed("https://due.example.org/feed.xml").await;
+    let unsubscribed = create!(Feed::factory() { url: "https://alone.example.org/feed.xml" }).await?;
+    let _parser = parser();
+    let http = client::fake()
+        .with("due.example.org/*", rss(&[("a", "A")]))
+        .with("alone.example.org/*", 404);
+
+    app.command("feeds:refresh")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Refreshed 1 due feed.");
+    http.assert_sent_count(1);
+    assert_eq!(reload(&due).await.title, "Fixture");
+
+    app.command(&format!("feeds:refresh --feed={}", unsubscribed.id))
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("the server answered 404");
+    http.assert_sent_count(2);
+    assert_eq!(reload(&unsubscribed).await.failure_count, 1);
+
+    app.command("feeds:refresh --feed=999999999")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("No feed has the id 999999999.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn refreshing_one_feed_refuses_while_another_process_polls(app: Application) -> laravel::Result<()> {
+    let feed = create!(Feed::factory() { url: "https://busy.example.org/feed.xml" }).await?;
+    let http = client::fake().with("*", 404);
+
+    let acquired = db::query!("SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
+        .scalar::<bool>()
+        .await?;
+    assert_eq!(acquired, Some(true), "the test session takes the lock first");
+
+    app.command(&format!("feeds:refresh --feed={}", feed.id))
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("Another process is polling feeds right now.");
+    http.assert_nothing_sent();
+    assert_eq!(reload(&feed).await.failure_count, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn refreshing_due_feeds_runs_every_batch_and_names_the_feeds_that_failed(
+    app: Application,
+) -> laravel::Result<()> {
+    for index in 0..51 {
+        due_feed(&format!("https://feed{index}.example.org/feed.xml")).await;
+    }
+    let _parser = parser();
+    let http = client::fake()
+        .with("feed7.example.org/*", 404)
+        .with("feed8.example.org/*", 503)
+        .with("*", rss(&[("a", "A")]));
+
+    app.command("feeds:refresh")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("Refreshed 51 due feeds; 2 failed:")
+        .assert_error_output_contains("`https://feed7.example.org/feed.xml`: the server answered 404")
+        .assert_error_output_contains("`https://feed8.example.org/feed.xml`: the server answered 503");
+    http.assert_sent_count(51);
+
+    app.command("feeds:refresh")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("No feeds are due.");
+
+    Ok(())
 }

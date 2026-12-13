@@ -1,4 +1,15 @@
+use std::collections::HashSet;
+
 use laravel::db;
+use laravel::prelude::*;
+use laravel::rate_limit::{self, Limit};
+use laravel::time::Span;
+use url::Url;
+
+use crate::actions::feeds::{self, outbound};
+use crate::actions::folders::{self, FolderName};
+use crate::actions::{DEADLOCK_ATTEMPTS, sql_text};
+use crate::models::{Feed, Subscription};
 
 #[derive(Debug, db::FromRow)]
 pub struct Listing {
@@ -20,4 +31,265 @@ pub async fn list(user_id: i64) -> laravel::Result<Vec<Listing>> {
     )
     .select_as()
     .await
+}
+
+/// A URL an account may subscribe to: a public `http` or `https` URL with no NUL, short enough for the
+/// unique index on `feeds.url`. Only trimming normalizes it, so the full URL, query string included,
+/// names the shared feed.
+#[derive(Debug, PartialEq, Eq)]
+pub struct FeedUrl(String);
+
+impl FeedUrl {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let url = sql_text(raw.trim()).filter(|url| url.len() <= Feed::MAX_URL_BYTES)?;
+        outbound::check(&Url::parse(url).ok()?).ok()?;
+
+        Some(Self(url.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The account's subscription to a feed, as quickadd reports it. `new_feed` says the subscribe created
+/// the feed: no account had subscribed to its URL before.
+#[derive(Debug)]
+pub struct Subscribed {
+    pub feed_id: i64,
+    pub title: String,
+    new_feed: bool,
+}
+
+/// Subscribe the account to the feed at `url`, unfiled, as quickadd does, and fetch a feed no account
+/// had subscribed to during the request when it can be, so the answer names it by its own title and
+/// the account's first sync finds its entries.
+///
+/// An account's quickadds fetch at most one new feed a minute: each fetch holds the poller's lock,
+/// and a tick that finds it held skips its turn, so a burst of them would hold up every account's
+/// feeds. The others stay due for the next tick.
+pub async fn quickadd(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribed> {
+    let mut subscribed = subscribe(user_id, url, None).await?;
+    if subscribed.new_feed
+        && rate_limit::attempt(&format!("quickadd-fetch:{user_id}"), Limit::per_minute(1))
+            .await?
+            .is_ok()
+        && feeds::refresh_new_feed(subscribed.feed_id).await
+    {
+        subscribed.title = title(user_id, subscribed.feed_id).await?;
+    }
+
+    Ok(subscribed)
+}
+
+/// Subscribe the account to the feed at `url`, sharing the feed's row with every other account that
+/// subscribes to the same URL, and file the subscription in `folder` in the same transaction. A feed seen
+/// for the first time is due for its first fetch at once, and so is a shared feed that's failing or not
+/// fetched yet, when this account is new to it. Subscribing again changes nothing but the folder.
+///
+/// An account new to a feed that other accounts already read starts with only the feed's last week
+/// unread: entries first seen before then are read for it, rather than years of backlog at its first
+/// sync. A state it kept from an earlier subscription to the feed stays.
+///
+/// It files the subscription through [`change`], in a savepoint, so it takes `change`'s locks in
+/// `change`'s order.
+pub async fn subscribe(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> laravel::Result<Subscribed> {
+    let (feed_id, new_feed) = shared_feed(url.as_str()).await?;
+    let now = laravel::now().timestamp();
+    let backlog_before = now - unread_backlog();
+
+    let title = db::transaction_with_attempts(DEADLOCK_ATTEMPTS, async |_| {
+        let created = db::query!(
+            "INSERT INTO subscriptions (user_id, feed_id, created_at, updated_at)
+             VALUES ({user_id}, {feed_id}, {now}, {now})
+             ON CONFLICT (user_id, feed_id) DO NOTHING
+             RETURNING id"
+        )
+        .insert_returning_id()
+        .await?
+        .is_some();
+        if created {
+            db::query!(
+                "UPDATE feeds SET next_fetch_at = LEAST(next_fetch_at, {now})
+                 WHERE id = {feed_id} AND (failure_count > 0 OR last_fetched_at IS NULL)"
+            )
+            .update()
+            .await?;
+            db::query!(
+                "INSERT INTO entry_states (user_id, entry_id, is_read, updated_at)
+                 SELECT {user_id}, id, true, {now} FROM entries
+                 WHERE feed_id = {feed_id} AND first_seen_at < {backlog_before}
+                 ON CONFLICT (user_id, entry_id) DO NOTHING"
+            )
+            .insert()
+            .await?;
+        }
+        if let Some(name) = folder {
+            let file = Change {
+                leave: None,
+                file: Some(name),
+            };
+            change(user_id, &[(feed_id, None)], &file).await?;
+        }
+
+        title(user_id, feed_id).await
+    })
+    .await?;
+
+    Ok(Subscribed {
+        feed_id,
+        title,
+        new_feed,
+    })
+}
+
+/// The title the account sees for a feed: its own for its subscription, else the feed's. It starts from
+/// the feed, which is never deleted, so another device unsubscribing at this moment leaves the feed's
+/// own title rather than no row.
+async fn title(user_id: i64, feed_id: i64) -> laravel::Result<String> {
+    let title = db::query!(
+        "SELECT COALESCE(s.title, f.title)
+         FROM feeds f LEFT JOIN subscriptions s ON s.feed_id = f.id AND s.user_id = {user_id}
+         WHERE f.id = {feed_id}"
+    )
+    .scalar::<String>()
+    .await?;
+
+    Ok(title.expect("feeds are never deleted"))
+}
+
+/// The id of the feed row for `url`, and whether this call inserted it, when no account had subscribed
+/// to the URL yet.
+///
+/// The lookup is a statement of its own because, under READ COMMITTED, a statement that waited on a
+/// concurrent insert of the same URL can't see that row in its own snapshot...
+async fn shared_feed(url: &str) -> laravel::Result<(i64, bool)> {
+    let now = laravel::now().timestamp();
+
+    let inserted = db::query!(
+        "INSERT INTO feeds (url, title, next_fetch_at, created_at, updated_at)
+         VALUES ({url}, {url}, {now}, {now}, {now})
+         ON CONFLICT (url) DO NOTHING
+         RETURNING id"
+    )
+    .insert_returning_id()
+    .await?;
+    if let Some(feed_id) = inserted {
+        return Ok((feed_id, true));
+    }
+
+    let existing = db::query!("SELECT id FROM feeds WHERE url = {url}")
+        .scalar::<i64>()
+        .await?;
+
+    Ok((
+        existing.expect("a feed with this URL exists after the conflicting insert"),
+        false,
+    ))
+}
+
+/// How far back a new subscriber's unread entries reach.
+fn unread_backlog() -> Span {
+    (7 * 24).hours()
+}
+
+/// A title an account gives its subscription: trimmed, never empty, at most
+/// `Subscription::MAX_TITLE_CHARS` characters, and without a NUL, which PostgreSQL refuses.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SubscriptionTitle(String);
+
+impl SubscriptionTitle {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let title = sql_text(raw.trim())
+            .filter(|title| !title.is_empty() && title.chars().count() <= Subscription::MAX_TITLE_CHARS)?;
+
+        Some(Self(title.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Where a change moves subscriptions: out of a folder, into a folder, or both. A subscription is in at
+/// most one folder, so filing it replaces its folder.
+#[derive(Debug)]
+pub struct Change<'a> {
+    pub leave: Option<&'a FolderName>,
+    pub file: Option<&'a FolderName>,
+}
+
+/// Apply the change to the account's subscriptions to these feeds in Google Reader's order: leave a
+/// folder, file them in a folder, created on demand, then rename each to the title paired with it. It's
+/// all or nothing: it returns `false`, changing nothing, when the account doesn't subscribe to one of
+/// the feeds.
+///
+/// It locks the subscriptions and then the folder, the reverse of deleting a folder, so the two can
+/// deadlock; PostgreSQL then aborts one, and it runs again.
+pub async fn change(
+    user_id: i64,
+    titled: &[(i64, Option<&SubscriptionTitle>)],
+    change: &Change<'_>,
+) -> laravel::Result<bool> {
+    let feed_ids: Vec<i64> = titled.iter().map(|(feed_id, _)| *feed_id).collect();
+    let distinct = feed_ids.iter().collect::<HashSet<_>>().len();
+
+    db::transaction_with_attempts(DEADLOCK_ATTEMPTS, async |_| {
+        let now = laravel::now().timestamp();
+        let subscribed = db::query!(
+            "SELECT feed_id FROM subscriptions WHERE user_id = {user_id} AND feed_id IN ({...feed_ids}) FOR UPDATE"
+        )
+        .select()
+        .await?;
+        if subscribed.len() != distinct {
+            return Ok(false);
+        }
+
+        if let Some(name) = change.leave.map(FolderName::as_str) {
+            db::query!(
+                "UPDATE subscriptions s SET folder_id = NULL, updated_at = {now}
+                 FROM folders fo
+                 WHERE s.user_id = {user_id} AND s.feed_id IN ({...feed_ids})
+                   AND fo.id = s.folder_id AND fo.name = {name}"
+            )
+            .update()
+            .await?;
+        }
+        if let Some(name) = change.file {
+            let folder_id = folders::find_or_create(user_id, name).await?;
+            db::query!(
+                "UPDATE subscriptions SET folder_id = {folder_id}, updated_at = {now}
+                 WHERE user_id = {user_id} AND feed_id IN ({...feed_ids})"
+            )
+            .update()
+            .await?;
+        }
+        for (feed_id, title) in titled {
+            if let Some(title) = title.map(SubscriptionTitle::as_str) {
+                db::query!(
+                    "UPDATE subscriptions SET title = {title}, updated_at = {now}
+                     WHERE user_id = {user_id} AND feed_id = {feed_id}"
+                )
+                .update()
+                .await?;
+            }
+        }
+
+        Ok(true)
+    })
+    .await
+}
+
+/// Remove the account's subscriptions to these feeds, ignoring feeds it doesn't subscribe to. Its read
+/// and starred states stay, so subscribing again restores them, and other accounts keep the feed.
+pub async fn unsubscribe(user_id: i64, feed_ids: &[i64]) -> laravel::Result<()> {
+    if feed_ids.is_empty() {
+        return Ok(());
+    }
+
+    db::query!("DELETE FROM subscriptions WHERE user_id = {user_id} AND feed_id IN ({...feed_ids})")
+        .delete()
+        .await?;
+
+    Ok(())
 }

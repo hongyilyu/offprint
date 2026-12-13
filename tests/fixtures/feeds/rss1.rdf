@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel rdf:about="https://rdf.example.org/">
+    <title>RDF Site</title>
+    <link>https://rdf.example.org/</link>
+    <description>An RSS 1.0 feed</description>
+    <items>
+      <rdf:Seq>
+        <rdf:li rdf:resource="https://rdf.example.org/items/2"/>
+        <rdf:li rdf:resource="https://rdf.example.org/items/1"/>
+      </rdf:Seq>
+    </items>
+  </channel>
+  <item rdf:about="https://rdf.example.org/items/1">
+    <title>RDF item</title>
+    <link>https://rdf.example.org/items/1</link>
+    <description>An item from an RDF feed.</description>
+    <dc:date>2026-11-08T09:30:00Z</dc:date>
+    <dc:creator>Bob</dc:creator>
+  </item>
+  <item rdf:about="https://rdf.example.org/items/2">
+    <title>RDF markup</title>
+    <link>https://rdf.example.org/items/2</link>
+    <description>&lt;p&gt;Debian 13 (codename &lt;q&gt;trixie&lt;/q&gt;) &amp;mdash; &lt;a href="/x"&gt;read more&lt;/a&gt;&lt;/p&gt;&lt;iframe src="https://rdf.example.org/embed"&gt;&lt;/iframe&gt;</description>
+    <dc:date>2026-11-09T09:30:00Z</dc:date>
+  </item>
+</rdf:RDF>

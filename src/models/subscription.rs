@@ -20,3 +20,9 @@ pub struct Subscription {
     #[belongs_to]
     pub folder: BelongsTo<Option<Folder>>,
 }
+
+impl Subscription {
+    /// The longest title an account may give a subscription. `title` is unbounded `text`, so this
+    /// bounds what one rename stores.
+    pub const MAX_TITLE_CHARS: usize = 255;
+}
