@@ -24,6 +24,8 @@ pub const POLLER_LOCK: i64 = 0x6f66_6670_7269_6e74;
 /// At 10 columns a row, 1,000 rows stay well under PostgreSQL's 65,535 bind parameters per statement.
 const ENTRIES_PER_INSERT: usize = 1_000;
 const MAX_ERROR_CHARS: usize = 500;
+/// The `last_error` of a feed whose refresh started and never finished.
+const INTERRUPTED: &str = "the refresh was interrupted";
 
 /// What one refresh did: `Err` holds why it failed, which the feed also keeps as `last_error`.
 #[derive(Debug)]
@@ -71,14 +73,18 @@ pub async fn refresh_feed(_lock: &PollerLock, feed_id: i64) -> laravel::Result<O
 }
 
 /// Fetch one feed and store what changed, or back it off and record why it couldn't be. It never
-/// fails, so one feed can't end the batch it's in. Everything a refresh writes commits together, so
-/// one cut short leaves the feed due and the next tick repeats it.
+/// fails, so one feed can't end the batch it's in.
+///
+/// It records the refresh as failed before it starts, and finishing overwrites that. A feed whose
+/// fetch or parse kills the process then backs off like any failure, rather than staying due and
+/// crashing the immediate tick of every restart.
 async fn refresh(feed: Feed) -> Refreshed {
-    let result = match update(&feed).await {
+    let failures = feed.failure_count.saturating_add(1);
+    let result = match update(&feed, failures).await {
         Ok(()) => Ok(()),
         Err(reason) => {
             let reason = last_error(&reason);
-            if let Err(error) = failed(feed.id, feed.failure_count, &reason).await {
+            if let Err(error) = failed(feed.id, failures, &reason).await {
                 laravel::report(error);
             }
             Err(reason)
@@ -88,7 +94,12 @@ async fn refresh(feed: Feed) -> Refreshed {
     Refreshed { url: feed.url, result }
 }
 
-async fn update(feed: &Feed) -> Result<(), String> {
+async fn update(feed: &Feed, failures: i32) -> Result<(), String> {
+    failed(feed.id, failures, INTERRUPTED).await.map_err(|error| {
+        laravel::report(error);
+        "the feed couldn't be stored".to_owned()
+    })?;
+
     let feed_url = Url::parse(&feed.url).map_err(|_| FetchError::InvalidUrl.to_string())?;
     let validators = Validators {
         etag: feed.etag.clone(),
@@ -224,13 +235,13 @@ async fn insert(tx: &mut Transaction<'_>, rows: &[EntryRow<'_>]) -> laravel::Res
     Ok(())
 }
 
+/// Record a feed's `failures`-th failure in a row and back it off.
 async fn failed(feed_id: i64, failures: i32, reason: &str) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
-    let failure_count = failures.saturating_add(1);
-    let next_fetch_at = now + backoff(failure_count);
+    let next_fetch_at = now + backoff(failures);
 
     db::query!(
-        "UPDATE feeds SET failure_count = {failure_count}, next_fetch_at = {next_fetch_at}, last_error = {reason},
+        "UPDATE feeds SET failure_count = {failures}, next_fetch_at = {next_fetch_at}, last_error = {reason},
              updated_at = {now}
          WHERE id = {feed_id}"
     )

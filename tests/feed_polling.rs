@@ -8,6 +8,7 @@ use app::models::{Entry, Feed, Subscription, User};
 use laravel::db;
 use laravel::http::client::{self, Request};
 use laravel::model::create;
+use laravel::task;
 use laravel::testing::prelude::*;
 use support::{ReaderRequest, fixture, item_refs, set_state, sign_in};
 
@@ -381,6 +382,40 @@ async fn a_feed_nested_deep_enough_to_overflow_the_parser_backs_off_instead(app:
         nested.last_error.as_deref(),
         Some("the response isn't a feed: its XML nests more than 128 elements deep")
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_feed_that_kills_the_process_mid_refresh_backs_off_instead_of_crashing_every_restart(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let (feed, _) = due_feed("https://poison.example.org/feed.xml").await;
+    let crashing = client::fake().with("poison.example.org/*", |_: &Request| -> String {
+        panic!("the process dies while refreshing this feed")
+    });
+
+    assert!(task::spawn(feeds::refresh_due_feeds()).await.is_err());
+    drop(crashing);
+
+    let http = client::fake().with("poison.example.org/*", rss(&[("a", "A")]));
+    assert_eq!(
+        refresh().await,
+        Some(0),
+        "the restart's immediate tick leaves the feed alone"
+    );
+    http.assert_nothing_sent();
+    let interrupted = reload(&feed).await;
+    assert_eq!(interrupted.failure_count, 1);
+    assert_eq!(interrupted.next_fetch_at, laravel::now().timestamp() + backoff(1));
+    assert_eq!(interrupted.last_error.as_deref(), Some("the refresh was interrupted"));
+
+    app.travel_to(interrupted.next_fetch_at);
+    assert_eq!(refresh().await, Some(1));
+    let refreshed = reload(&feed).await;
+    assert_eq!((refreshed.failure_count, refreshed.last_error.as_deref()), (0, None));
+    assert_eq!(entries_of(&feed).await.len(), 1);
 
     Ok(())
 }
