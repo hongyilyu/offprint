@@ -74,8 +74,8 @@ pub async fn refresh_feed(_lock: &PollerLock, feed_id: i64) -> laravel::Result<O
     Ok(Some(refresh(feed).await))
 }
 
-/// Fetch one feed and store what changed, or back it off and record why it couldn't be. It never
-/// fails, so one feed can't end the batch it's in.
+/// Fetch one feed and store what changed, or back it off, record why it couldn't be and log a warning
+/// saying so. It never fails, so one feed can't end the batch it's in.
 ///
 /// It records the refresh as failed before it starts, and finishing overwrites that. A feed whose
 /// refresh kills the process then backs off like any failure, rather than staying due and crashing
@@ -91,10 +91,12 @@ async fn refresh(feed: Feed) -> Refreshed {
     }
 
     let result = fetch_and_store(&feed).await.map_err(|reason| last_error(&reason));
-    if let Err(reason) = &result
-        && let Err(error) = failed(feed.id, failures, reason).await
-    {
-        laravel::report(error);
+    if let Err(reason) = &result {
+        // The id, not the URL, which can hold a password...
+        tracing::warn!(feed.id = feed.id, reason = reason.as_str(), "Feed refresh failed");
+        if let Err(error) = failed(feed.id, failures, reason).await {
+            laravel::report(error);
+        }
     }
 
     Refreshed { url: feed.url, result }
