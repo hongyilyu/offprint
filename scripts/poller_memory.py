@@ -42,10 +42,15 @@ EMAIL = "memory@example.org"
 
 def main():
     args = arguments()
-    if any(pair.split("=", 1)[0] == "DATABASE_URL" for pair in args.env):
-        sys.exit("refusing --env DATABASE_URL: the server uses OFFPRINT_DATABASE_URL, the database this script checks")
+    # The framework also writes through DB_WRITE_URL, so any DB_* name could point the server elsewhere.
+    names = [pair.split("=", 1)[0] for pair in args.env]
+    if any(name == "DATABASE_URL" or name.startswith("DB_") for name in names):
+        sys.exit("refusing --env DATABASE_URL or DB_*: the server uses OFFPRINT_DATABASE_URL, the database this script checks")
     database_url = os.environ["OFFPRINT_DATABASE_URL"]
-    database = urllib.parse.unquote(urllib.parse.urlsplit(database_url).path.strip("/"))
+    parts = urllib.parse.urlsplit(database_url)
+    if "dbname" in urllib.parse.parse_qs(parts.query):
+        sys.exit("refusing a dbname in OFFPRINT_DATABASE_URL's query: name the database in its path")
+    database = urllib.parse.unquote(parts.path.strip("/"))
     if database == "offprint":
         sys.exit("refusing to empty the development database `offprint`; use a scratch database")
     psql = shlex.split(os.environ["OFFPRINT_PSQL"])
@@ -59,6 +64,7 @@ def main():
         "LOG_LEVEL": "warn",
     }
     environment.update(dict(pair.split("=", 1) for pair in args.env))
+    # Before migrate, which writes through the URL first; seed checks again in the transaction that empties it.
     sql(psql, guard(database))
     subprocess.run([args.binary, "migrate", "--force"], env=environment, check=True, capture_output=True)
     seed(psql, database, urls)
