@@ -162,7 +162,7 @@ pub async fn subscribe(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>)
                 leave: None,
                 file: Filing::In(name),
             };
-            change(user_id, &[(feed_id, None)], &file).await?;
+            change(user_id, &[(feed_id, Retitle::Keep)], &file).await?;
         }
 
         title(user_id, feed_id).await
@@ -253,6 +253,14 @@ pub struct Change<'a> {
     pub file: Filing<'a>,
 }
 
+/// What a change does to a subscription's own title: keep it, drop it for the publisher's, or replace it.
+#[derive(Debug, Clone, Copy)]
+pub enum Retitle<'a> {
+    Keep,
+    Publishers,
+    Own(&'a SubscriptionTitle),
+}
+
 /// Where a change files subscriptions. A subscription is in at most one folder, so filing it in one takes
 /// it out of any other.
 #[derive(Debug)]
@@ -263,17 +271,13 @@ pub enum Filing<'a> {
 }
 
 /// Apply the change to the account's subscriptions to these feeds in Google Reader's order: leave a
-/// folder, file them in a folder, created on demand, then rename each to the title paired with it. It's
+/// folder, file them in a folder, created on demand, then retitle each as paired with it. It's
 /// all or nothing: it returns `false`, changing nothing, when the account doesn't subscribe to one of
 /// the feeds.
 ///
 /// It locks the subscriptions and then the folder, the reverse of deleting a folder, so the two can
 /// deadlock; PostgreSQL then aborts one, and it runs again.
-pub async fn change(
-    user_id: i64,
-    titled: &[(i64, Option<&SubscriptionTitle>)],
-    change: &Change<'_>,
-) -> laravel::Result<bool> {
+pub async fn change(user_id: i64, titled: &[(i64, Retitle<'_>)], change: &Change<'_>) -> laravel::Result<bool> {
     let feed_ids: Vec<i64> = titled.iter().map(|(feed_id, _)| *feed_id).collect();
     let distinct = feed_ids.iter().collect::<HashSet<_>>().len();
 
@@ -303,15 +307,18 @@ pub async fn change(
             Filing::Unfile => file(user_id, &feed_ids, None).await?,
             Filing::In(name) => file(user_id, &feed_ids, Some(folders::find_or_create(user_id, name).await?)).await?,
         }
-        for (feed_id, title) in titled {
-            if let Some(title) = title.map(SubscriptionTitle::as_str) {
-                db::query!(
-                    "UPDATE subscriptions SET title = {title}, updated_at = {now}
-                     WHERE user_id = {user_id} AND feed_id = {feed_id}"
-                )
-                .update()
-                .await?;
-            }
+        for (feed_id, retitle) in titled {
+            let title = match retitle {
+                Retitle::Keep => continue,
+                Retitle::Publishers => None,
+                Retitle::Own(title) => Some(title.as_str()),
+            };
+            db::query!(
+                "UPDATE subscriptions SET title = {title}, updated_at = {now}
+                 WHERE user_id = {user_id} AND feed_id = {feed_id}"
+            )
+            .update()
+            .await?;
         }
 
         Ok(true)

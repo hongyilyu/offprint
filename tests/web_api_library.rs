@@ -1094,6 +1094,17 @@ async fn a_subscription_is_renamed_refiled_and_unfiled(app: Application) -> lara
     }
     assert_eq!(subscription().await.title.as_deref(), Some("My Blog"));
 
+    app.patch(&path)
+        .acting_as(&library.alice)
+        .json(json!({ "title": null }))
+        .await
+        .assert_no_content();
+    assert_eq!(subscription().await.title, None, "back to the publisher's title");
+    app.get("/web-api/subscriptions")
+        .acting_as(&library.alice)
+        .await
+        .assert_json_path("subscriptions.0.title", "Example Blog");
+
     Ok(())
 }
 

@@ -42,12 +42,12 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_middleware(|middleware, _| {
             // Nothing sends `_method`, and SpoofMethods reads a form before the Reader API shapes its errors...
-            // A browser's empty folder name reaches its handler as text, which it refuses: only `null`
-            // unfiles, as the Reader API refuses an empty label...
+            // A browser's empty folder name or title reaches its handler as text, which it refuses: only
+            // `null` unfiles or goes back to the publisher's title, as the Reader API refuses an empty label...
             middleware
                 .remove::<HandleCors>()
                 .remove::<SpoofMethods>()
-                .replace(ConvertEmptyStringsToNull::except(["folder"]))
+                .replace(ConvertEmptyStringsToNull::except(["folder", "title"]))
                 .append(collapse_slash_runs)
                 .append(reader_api_responses)
                 .append(web_api_json);

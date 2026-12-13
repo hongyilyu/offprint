@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::{feed_url, folder_name, subscription_title};
 use crate::actions::feeds::{InRequest, Status};
-use crate::actions::subscriptions::{self, Change, Filing, Listing};
+use crate::actions::subscriptions::{self, Change, Filing, Listing, Retitle};
 use crate::actions::unread_counts;
 use crate::models::{FailureKind, User};
 
@@ -44,12 +44,12 @@ pub struct NewSubscription {
     folder: Option<String>,
 }
 
-/// A rename, a move to a folder, or a move out of any folder with `folder: null`. A field left out stays.
+/// A rename, back to the publisher's title with `title: null`, a move to a folder, or a move out of any
+/// folder with `folder: null`. A field left out stays.
 #[laravel::input]
 #[validate(authenticated)]
 pub struct SubscriptionChange {
-    #[validate(required)]
-    title: Sometimes<String>,
+    title: Sometimes<Option<String>>,
     folder: Sometimes<Option<String>>,
 }
 
@@ -143,8 +143,18 @@ pub async fn update(
     let title = input
         .title
         .present()
-        .map(|title| subscription_title("title", title))
+        .map(|title| {
+            title
+                .as_deref()
+                .map(|title| subscription_title("title", title))
+                .transpose()
+        })
         .transpose()?;
+    let retitle = match &title {
+        Some(Some(title)) => Retitle::Own(title),
+        Some(None) => Retitle::Publishers,
+        None => Retitle::Keep,
+    };
     let folder = input
         .folder
         .present()
@@ -157,7 +167,7 @@ pub async fn update(
     };
     let change = Change { leave: None, file };
 
-    let subscribed = subscriptions::change(user.id, &[(feed_id, title.as_ref())], &change).await?;
+    let subscribed = subscriptions::change(user.id, &[(feed_id, retitle)], &change).await?;
     laravel::abort_unless(subscribed, 404)?;
 
     Ok(NoContent)
