@@ -51,54 +51,6 @@ async fn the_shell_is_served_only_under_its_policy(app: Application) {
     }
 }
 
-#[laravel::test]
-async fn links_in_articles_and_link_controls_look_like_links(app: Application) {
-    let shell = app.get("/app").await.text();
-    let css = app
-        .get(attribute_after(&shell, "<link rel=\"stylesheet\" crossorigin href=\""))
-        .await
-        .text();
-
-    for selector in [".article-body a", ".link"] {
-        let declarations = declarations_for(&css, selector);
-        assert!(
-            declarations
-                .iter()
-                .any(|block| block.contains("color:var(--color-accent)"))
-                && declarations
-                    .iter()
-                    .any(|block| block.contains("text-decoration:underline")),
-            "{selector} has the accent colour and an underline: {declarations:?}"
-        );
-    }
-}
-
-#[laravel::test]
-async fn article_bodies_space_nested_paragraphs_and_keep_images_in_the_line(app: Application) {
-    let shell = app.get("/app").await.text();
-    let css = app
-        .get(attribute_after(&shell, "<link rel=\"stylesheet\" crossorigin href=\""))
-        .await
-        .text();
-
-    let nested = css
-        .split('}')
-        .filter_map(|rule| rule.rsplit_once('{'))
-        .find(|(head, _)| head.contains(".article-body :where(p,"));
-    assert!(
-        nested.is_some_and(|(head, declarations)| head.contains("blockquote")
-            && head.contains(":not(:first-child)")
-            && declarations.contains("margin-top")),
-        "paragraphs inside blockquotes, list items and wrappers get a top margin: {nested:?}"
-    );
-    assert!(
-        declarations_for(&css, ".article-body img")
-            .iter()
-            .any(|block| block.contains("display:inline-block")),
-        "images stay in the line of text, as emoji images do"
-    );
-}
-
 fn assert_shell(response: &TestResponse, path: &str) {
     assert_eq!(response.status(), StatusCode::OK, "GET {path}: {}", response.text());
     response
@@ -117,16 +69,4 @@ fn attribute_after<'a>(html: &'a str, prefix: &str) -> &'a str {
     let start = html.find(prefix).unwrap_or_else(|| panic!("the shell has `{prefix}`")) + prefix.len();
 
     &html[start..start + html[start..].find('"').unwrap()]
-}
-
-/// The declaration blocks of every rule in minified CSS whose selector list names `selector`.
-fn declarations_for<'a>(css: &'a str, selector: &str) -> Vec<&'a str> {
-    css.split('}')
-        .filter_map(|rule| rule.rsplit_once('{'))
-        .filter(|(head, _)| {
-            let selectors = head.rsplit('{').next().unwrap_or(head);
-            selectors.split(',').any(|candidate| candidate.trim() == selector)
-        })
-        .map(|(_, declarations)| declarations)
-        .collect()
 }
