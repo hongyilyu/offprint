@@ -382,6 +382,49 @@ async fn fetch_now_waits_a_minute_after_an_attempt_that_failed(app: Application)
     Ok(())
 }
 
+/// A reader's extra try at a failing feed, before the poller's next one, doesn't count as another failure
+/// in a row, so pressing "Fetch now" can't push the next try later for every account that reads the feed.
+#[laravel::test]
+async fn fetch_now_on_a_failing_feed_keeps_its_backoff(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    let path = format!("/web-api/subscriptions/{}/refresh", library.blog.id);
+    let _parser = parser();
+    let http = client::fake().with("example.org/feed.xml", client::response().status(503));
+    let now = laravel::now().timestamp();
+    db::query!("UPDATE feeds SET next_fetch_at = {now} WHERE id = {library.blog.id}")
+        .update()
+        .await?;
+    feeds::refresh_due_feeds().await?;
+    let failed = Feed::find(library.blog.id).await?.unwrap();
+    assert_eq!(failed.failure_count, 1);
+
+    for _ in 0..2 {
+        app.travel(61.seconds());
+        let pressed = app.post(&path).acting_as(&library.alice).await;
+
+        pressed.assert_ok();
+        assert_eq!(pressed.json()["status"]["retry_at"], json!(failed.next_fetch_at));
+        let feed = Feed::find(library.blog.id).await?.unwrap();
+        assert_eq!(
+            (feed.failure_count, feed.next_fetch_at),
+            (1, failed.next_fetch_at),
+            "the step and the poller's next try stay"
+        );
+    }
+    http.assert_sent_count(3);
+
+    app.travel_to(failed.next_fetch_at);
+    feeds::refresh_due_feeds().await?;
+    assert_eq!(
+        Feed::find(library.blog.id).await?.unwrap().failure_count,
+        2,
+        "the poller's own try counts"
+    );
+
+    Ok(())
+}
+
 /// Only a refresh starts the minute, so a write to the feed's row that isn't one, such as an operator's
 /// title fix, doesn't hold "Fetch now" off.
 #[laravel::test]

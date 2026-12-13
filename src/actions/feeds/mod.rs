@@ -252,8 +252,8 @@ pub async fn refresh_now(feed_id: i64) -> laravel::Result<RefreshNow> {
 /// refresh kills the process then backs off like any failure, rather than staying due and crashing
 /// the immediate tick of every restart.
 async fn refresh(feed: Feed) -> Refreshed {
-    let failures = feed.failure_count.saturating_add(1);
-    if let Err(error) = failed(feed.id, failures, &Failure::of(FailureKind::Unfinished)).await {
+    let step = Backoff::of(&feed, laravel::now().timestamp());
+    if let Err(error) = failed(feed.id, &step, &Failure::of(FailureKind::Unfinished)).await {
         laravel::report(error);
         return Refreshed {
             url: feed.url,
@@ -272,7 +272,7 @@ async fn refresh(feed: Feed) -> Refreshed {
             reason = failure.reason.as_str(),
             "Feed refresh failed"
         );
-        if let Err(error) = failed(feed.id, failures, failure).await {
+        if let Err(error) = failed(feed.id, &step, failure).await {
             laravel::report(error);
         }
     }
@@ -458,11 +458,40 @@ async fn insert(tx: &mut Transaction<'_>, rows: &[EntryRow<'_>]) -> laravel::Res
     Ok(())
 }
 
-/// Record a feed's `failures`-th failure in a row and back it off. The first failure of a run says since
-/// when the feed has been failing, which later ones keep.
-async fn failed(feed_id: i64, failures: i32, failure: &Failure) -> laravel::Result<()> {
+/// How a refresh that fails backs its feed off.
+struct Backoff {
+    failures: i32,
+    /// The latest the next try may be, for a refresh that ran before its feed was due.
+    no_later_than: Option<Timestamp>,
+}
+
+impl Backoff {
+    /// A refresh of a due feed is one more failure in a row. One before then is a reader's extra try,
+    /// which keeps the feed's step, at least 1 for its claim, and its next try, so pressing "Fetch now"
+    /// can't push the poller's next try later for every account that reads the feed.
+    fn of(feed: &Feed, now: Timestamp) -> Self {
+        if feed.next_fetch_at <= now {
+            Self {
+                failures: feed.failure_count.saturating_add(1),
+                no_later_than: None,
+            }
+        } else {
+            Self {
+                failures: feed.failure_count.max(1),
+                no_later_than: Some(feed.next_fetch_at),
+            }
+        }
+    }
+}
+
+/// Record a feed's failure and back it off. The first failure of a run says since when the feed has
+/// been failing, which later ones keep.
+async fn failed(feed_id: i64, step: &Backoff, failure: &Failure) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
-    let next_fetch_at = now + backoff(failures);
+    let failures = step.failures;
+    let next_fetch_at = step
+        .no_later_than
+        .map_or(now + backoff(failures), |latest| latest.min(now + backoff(failures)));
 
     db::query!(
         "UPDATE feeds SET failure_count = {failures}, next_fetch_at = {next_fetch_at}, last_error = {failure.reason},
