@@ -28,20 +28,31 @@ pub struct Category {
     label: String,
 }
 
+/// Quickadd's answer, whose `numResults` says which outcome it carries.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickAddAnswer {
+    num_results: u8,
+    query: String,
+    #[serde(flatten)]
+    outcome: QuickAdd,
+}
+
 #[derive(Serialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
 pub enum QuickAdd {
-    Found {
-        num_results: u8,
-        query: String,
-        stream_id: String,
-        stream_name: String,
-    },
-    NotFound {
-        num_results: u8,
-        query: String,
-        error: &'static str,
-    },
+    Found { stream_id: String, stream_name: String },
+    NotFound { error: &'static str },
+}
+
+impl QuickAddAnswer {
+    fn new(query: &str, outcome: QuickAdd) -> Json<Self> {
+        Json(Self {
+            num_results: u8::from(matches!(outcome, QuickAdd::Found { .. })),
+            query: query.to_owned(),
+            outcome,
+        })
+    }
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Subscriptions>> {
@@ -77,21 +88,17 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
         return Ok(bad_request());
     };
     let Some(url) = FeedUrl::parse(query.strip_prefix("feed/").unwrap_or(query)) else {
-        return Ok(Json(QuickAdd::NotFound {
-            num_results: 0,
-            query: query.to_owned(),
+        let refused = QuickAdd::NotFound {
             error: "not a public http or https feed URL",
-        })
-        .into_response());
+        };
+        return Ok(QuickAddAnswer::new(query, refused).into_response());
     };
 
     let subscribed = subscriptions::subscribe(user.id, &url).await?;
-
-    Ok(Json(QuickAdd::Found {
-        num_results: 1,
-        query: query.to_owned(),
+    let found = QuickAdd::Found {
         stream_id: feed_stream(subscribed.feed_id),
         stream_name: subscribed.title,
-    })
-    .into_response())
+    };
+
+    Ok(QuickAddAnswer::new(query, found).into_response())
 }
