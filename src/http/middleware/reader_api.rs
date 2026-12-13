@@ -30,6 +30,7 @@ pub async fn reader_api_responses(request: Request, next: Next) -> laravel::Resu
                 _ => unauthorized(),
             },
         },
+        status if status.is_client_error() || status.is_server_error() => plain_error(&response),
         _ => response,
     };
 
@@ -66,6 +67,20 @@ impl Area {
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
             .then_some(Self::Reader)
     }
+}
+
+/// An error as FreshRSS answers one, `<reason>!` in plain text, in place of the framework's error page,
+/// keeping headers such as a rate limit's `Retry-After`.
+fn plain_error(response: &Response) -> Response {
+    let status = response.status();
+    let mut plain = text(status, format!("{}!", status.canonical_reason().unwrap_or("Error")));
+    for (name, value) in response.headers() {
+        if name != header::CONTENT_TYPE && name != header::CONTENT_LENGTH {
+            plain.headers_mut().append(name, value.clone());
+        }
+    }
+
+    plain
 }
 
 fn unauthorized() -> Response {

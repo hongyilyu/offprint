@@ -87,10 +87,15 @@ async fn client_login_failures_are_rate_limited(app: Application) -> laravel::Re
         assert_unauthorized(&response);
     }
 
-    app.post("/accounts/ClientLogin")
+    let limited = app
+        .post("/accounts/ClientLogin")
         .form_body(format!("Email=alice%40example.org&Passwd={secret}"))
-        .await
-        .assert_too_many_requests();
+        .await;
+    limited
+        .assert_too_many_requests()
+        .assert_header("content-type", "text/plain; charset=UTF-8")
+        .assert_header_present("retry-after");
+    assert_eq!(limited.text(), "Too Many Requests!");
 
     Ok(())
 }
