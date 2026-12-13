@@ -1,11 +1,8 @@
 use laravel::db;
 
 /// Rename one of the account's folders. Returns `false`, changing nothing, when the account has no
-/// folder named `from` or already has one named `to`.
+/// folder named `from` or already has another one named `to`.
 pub async fn rename(user_id: i64, from: &str, to: &str) -> laravel::Result<bool> {
-    if from == to {
-        return Ok(true);
-    }
     let now = laravel::now().timestamp();
 
     let renamed = db::transaction(async |_| {

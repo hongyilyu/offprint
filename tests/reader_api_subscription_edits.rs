@@ -438,6 +438,7 @@ async fn rename_tag_renames_only_the_accounts_own_folder(app: Application) -> la
     for body in [
         "s=user/-/label/Empty&dest=user/-/label/Daily%20News",
         "s=user/-/label/Nope&dest=user/-/label/Other",
+        "s=user/-/label/Nope&dest=user/-/label/Nope",
         "s=user/-/label/Empty&dest=user/-/state/com.google/starred",
         "s=feed/1&dest=user/-/label/Other",
         "s=user/-/label/Empty",
