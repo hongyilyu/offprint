@@ -215,7 +215,7 @@ fn the_first_web_link_wins_even_after_links_of_other_schemes() {
 
 #[test]
 fn an_rss_item_without_a_link_links_to_its_guid_when_that_is_a_web_address() {
-    let rss = r#"<rss version="2.0"><channel><title>Guids</title><link>https://guids.example.org/</link>
+    let rss = r#"<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Guids</title><link>https://guids.example.org/</link>
         <item><title>Permalink</title><guid isPermaLink="true">https://guids.example.org/p/1</guid><description>&lt;img src="pic.png"&gt;</description></item>
         <item><title>Default</title><guid>https://guids.example.org/p/2</guid></item>
         <item><title>Linked</title><guid>https://guids.example.org/p/3</guid><link>https://guids.example.org/posts/3</link></item>
@@ -224,6 +224,9 @@ fn an_rss_item_without_a_link_links_to_its_guid_when_that_is_a_web_address() {
         <item><title>Mail</title><guid>mailto:editor@guids.example.org</guid></item>
         <item><title>Episode</title><guid isPermaLink="false">https://guids.example.org/?p=5</guid>
           <enclosure url="https://guids.example.org/ep5.mp3" type="audio/mpeg" length="1"/></item>
+        <item><title>Photo</title><guid isPermaLink="true">https://guids.example.org/p/6</guid><enclosure url="https://cdn.example.org/6.jpg" type="image/jpeg" length="1"/></item>
+        <item><title>Paper</title><guid>https://guids.example.org/p/7</guid><media:content url="https://cdn.example.org/7.pdf" type="application/pdf"/></item>
+        <item><title>Only a photo</title><media:content url="https://cdn.example.org/8.jpg" medium="image"/></item>
         </channel></rss>"#;
     let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>Ids</title>
         <entry><id>https://ids.example.org/p/1</id><title>Atom</title><updated>2026-11-10T18:00:00Z</updated></entry></feed>"#;
@@ -243,6 +246,15 @@ fn an_rss_item_without_a_link_links_to_its_guid_when_that_is_a_web_address() {
         Some("https://guids.example.org/ep5.mp3"),
         "a guid may not be a page, so an episode's file comes first"
     );
+    assert_eq!(
+        (url("Photo"), url("Paper")),
+        (
+            Some("https://guids.example.org/p/6"),
+            Some("https://guids.example.org/p/7")
+        ),
+        "a photo or a document isn't the item's page, so its guid comes first"
+    );
+    assert_eq!(url("Only a photo"), Some("https://cdn.example.org/8.jpg"));
     let permalink = feed.entries.iter().find(|entry| entry.title == "Permalink").unwrap();
     assert!(
         permalink

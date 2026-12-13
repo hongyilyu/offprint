@@ -171,15 +171,17 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
     let guid = rss.then(|| permalink(&entry.id)).flatten();
     let enclosures = enclosures(&entry, fetched_from, feed_type);
     // An episode with no page of its own opens its file, as other readers do, before its guid, which
-    // may not be a page: feed-rs drops `isPermaLink="false"`...
+    // may not be a page: feed-rs drops `isPermaLink="false"`... A photo or a document is no page
+    // either, so it comes after the guid.
+    let file = enclosures
+        .first()
+        .and_then(|enclosure| Url::parse(&enclosure.href).ok());
+    let episode = enclosures.first().is_some_and(plays);
     let url = page
         .clone()
-        .or_else(|| {
-            enclosures
-                .first()
-                .and_then(|enclosure| Url::parse(&enclosure.href).ok())
-        })
-        .or_else(|| guid.clone());
+        .or_else(|| file.clone().filter(|_| episode))
+        .or_else(|| guid.clone())
+        .or(file);
     let content_base = page.or(guid).unwrap_or_else(|| site.clone());
     let content_html = body(&entry, *rss)
         .map(|(body, is_html)| {
