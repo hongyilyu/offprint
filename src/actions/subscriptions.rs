@@ -120,7 +120,7 @@ pub async fn quickadd(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribed
 /// feed no account reads yet before it writes anything for the account, and answers `None`, having
 /// written nothing, when that fetch finds the address isn't a feed. Otherwise [`subscribe`] makes the
 /// subscription and its folder in one transaction. A reader who leaves during the fetch drops the request
-/// there, so an add they were never answered for leaves nothing.
+/// there, before it subscribes, so that add leaves nothing for the account.
 pub async fn add(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> laravel::Result<Option<Subscribed>> {
     let (feed_id, new_feed) = shared_feed(url.as_str()).await?;
     if new_feed {
