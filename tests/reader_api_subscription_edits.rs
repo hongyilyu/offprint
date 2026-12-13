@@ -310,7 +310,7 @@ async fn subscription_edit_rejects_bad_requests_and_other_accounts_feeds(app: Ap
         "ac=edit&t=x".to_owned(),
         "s=user/-/label/Tech&ac=edit&t=x".to_owned(),
         format!("s={blog}&ac=edit&t=Bad%00Title"),
-        "ac=subscribe&s=feed/".to_owned(),
+        "ac=subscribe&s=feed/https://feeds.example.org/a.xml&t=First".to_owned(),
     ] {
         assert_bad_request(&alice.post("subscription/edit", &body).await, &body);
     }
@@ -321,6 +321,7 @@ async fn subscription_edit_rejects_bad_requests_and_other_accounts_feeds(app: Ap
     assert_eq!(bobs_listing["categories"], json!([]));
     assert_eq!(categories(&alice.subscription(&blog).await.unwrap()), ["Tech"]);
     assert_ne!(alice.subscription(&blog).await.unwrap()["title"], "Bad");
+    assert_eq!(feed_count("https://feeds.example.org/a.xml").await, 0);
 
     assert_ok_body(
         &alice
@@ -389,36 +390,6 @@ async fn unsubscribing_one_account_leaves_the_other_syncing_and_keeps_its_own_st
     let categories = restored.json()["items"][0]["categories"].clone();
     assert!(categories.as_array().unwrap().contains(&json!(READ)));
     assert!(categories.as_array().unwrap().contains(&json!(STARRED)));
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn subscribe_by_url_files_and_titles_the_subscription(app: Application) -> laravel::Result<()> {
-    let alice = User::factory().create().await?;
-    let client = Client::new(&app, &alice).await;
-
-    assert_ok_body(
-        &client
-            .post(
-                "subscription/edit",
-                "ac=subscribe&s=feed/https://feeds.example.org/a.xml&t=First&s=feed/123&a=user/-/label/Reading",
-            )
-            .await,
-    );
-
-    let subscriptions = client.subscriptions().await;
-    let [listed] = subscriptions.as_array().unwrap().as_slice() else {
-        panic!("one subscription: {subscriptions}");
-    };
-    assert_eq!(listed["url"], "https://feeds.example.org/a.xml");
-    assert_eq!(listed["title"], "First");
-    assert_eq!(categories(listed), ["Reading"]);
-
-    let refused = client
-        .post("subscription/edit", "ac=subscribe&s=feed/http://127.0.0.1/feed")
-        .await;
-    assert_bad_request(&refused, "subscribe to a loopback URL");
 
     Ok(())
 }

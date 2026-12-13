@@ -1,11 +1,11 @@
 use laravel::prelude::*;
 
-use super::wire::{StreamId, feed_url, label};
+use super::wire::{StreamId, label};
 use crate::actions::subscriptions::{self, Change};
 use crate::http::reader_api::{Form, bad_request, ok, sql_text};
 use crate::models::User;
 
-/// Subscribe, unsubscribe, rename or refile subscriptions, as `ac` says, for each feed in `s`.
+/// Unsubscribe, rename or refile subscriptions, as `ac` says, for each feed in `s`.
 pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let form = Form::of(&request);
     let streams: Vec<&str> = form.all("s").map(str::trim).collect();
@@ -16,7 +16,6 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
     match form.first("ac") {
         Some("edit") => edit(&user, &streams, &form).await,
         Some("unsubscribe") => unsubscribe(&user, &streams).await,
-        Some("subscribe") => subscribe(&user, &streams, &form).await,
         _ => Ok(bad_request()),
     }
 }
@@ -51,35 +50,6 @@ async fn unsubscribe(user: &User, streams: &[&str]) -> laravel::Result<Response>
         return Ok(bad_request());
     };
     subscriptions::unsubscribe(user.id, &feed_ids).await?;
-
-    Ok(ok())
-}
-
-/// Subscribe to each `s=feed/<url>`, as quickadd does, with its `t` and the folder in `a`. FreshRSS
-/// skips `s=feed/<id>`, which names a feed that already exists.
-async fn subscribe(user: &User, streams: &[&str], form: &Form) -> laravel::Result<Response> {
-    let Some(titles) = titles(form) else {
-        return Ok(bad_request());
-    };
-    let file = label(form.first("a"), user.id);
-
-    for (index, stream) in streams.iter().enumerate() {
-        let target = stream.strip_prefix("feed/").unwrap_or(stream);
-        if !target.is_empty() && target.bytes().all(|byte| byte.is_ascii_digit()) {
-            continue;
-        }
-        let Some(url) = feed_url(target) else {
-            return Ok(bad_request());
-        };
-
-        let subscribed = subscriptions::subscribe(user.id, url).await?;
-        let change = Change {
-            leave: None,
-            file: file.as_deref(),
-            title: titles.get(index).copied(),
-        };
-        subscriptions::change(user.id, subscribed.feed_id, &change).await?;
-    }
 
     Ok(ok())
 }
