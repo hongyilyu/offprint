@@ -334,6 +334,49 @@ async fn subscription_edit_rejects_bad_requests_and_other_accounts_feeds(app: Ap
 }
 
 #[laravel::test]
+async fn an_edit_naming_one_feed_the_account_lacks_changes_none_of_them(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let own = Feed::factory().create().await?;
+    create!(Subscription {
+        user: &lib.alice,
+        feed: &own
+    })
+    .await?;
+    let alice = Client::new(&app, &lib.alice).await;
+    let blog = format!("feed/{}", lib.blog.id);
+    let bobs = format!("feed/{}", lib.bob_feed.id);
+
+    for body in [
+        format!("s={blog}&s={bobs}&ac=edit&t=Mine&t=Stolen&a=user/-/label/Moved"),
+        format!(
+            "s={blog}&s=feed/{}&s=feed/999999999&ac=edit&r=user/-/label/Tech",
+            own.id
+        ),
+    ] {
+        assert_bad_request(&alice.post("subscription/edit", &body).await, &body);
+    }
+
+    let listed = alice.subscription(&blog).await.unwrap();
+    assert_eq!(
+        (listed["title"].as_str(), categories(&listed)),
+        (Some("Example Blog"), vec!["Tech".to_owned()])
+    );
+    assert_eq!(alice.folders().await, ["user/-/label/Empty", "user/-/label/Tech"]);
+
+    let both = format!("s={blog}&s=feed/{}&ac=edit&t=One&t=Two&a=user/-/label/Both", own.id);
+    assert_ok_body(&alice.post("subscription/edit", &both).await);
+    for (stream, title) in [(blog.clone(), "One"), (format!("feed/{}", own.id), "Two")] {
+        let listed = alice.subscription(&stream).await.unwrap();
+        assert_eq!(
+            (listed["title"].as_str(), categories(&listed)),
+            (Some(title), vec!["Both".to_owned()])
+        );
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn unsubscribing_one_account_leaves_the_other_syncing_and_keeps_its_own_state(
     app: Application,
 ) -> laravel::Result<()> {

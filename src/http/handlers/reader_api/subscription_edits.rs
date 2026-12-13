@@ -20,24 +20,27 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
     }
 }
 
-/// Leave the folder in `r`, file in the folder in `a`, and rename to the `t` paired with each `s`. A
-/// feed the account doesn't subscribe to is a bad request, as in FreshRSS and Miniflux.
+/// Leave the folder in `r`, file in the folder in `a`, and rename to the `t` paired with each `s`, for
+/// every feed or none. A feed the account doesn't subscribe to is a bad request, as in FreshRSS and
+/// Miniflux.
 async fn edit(user: &User, streams: &[&str], form: &Form) -> laravel::Result<Response> {
     let (Some(feed_ids), Some(titles)) = (feeds(streams, user.id), titles(form)) else {
         return Ok(bad_request());
     };
     let leave = label(form.first("r"), user.id);
     let file = label(form.first("a"), user.id);
+    let titled: Vec<(i64, Option<&str>)> = feed_ids
+        .into_iter()
+        .enumerate()
+        .map(|(index, feed_id)| (feed_id, titles.get(index).copied()))
+        .collect();
+    let change = Change {
+        leave: leave.as_deref(),
+        file: file.as_deref(),
+    };
 
-    for (index, feed_id) in feed_ids.into_iter().enumerate() {
-        let change = Change {
-            leave: leave.as_deref(),
-            file: file.as_deref(),
-            title: titles.get(index).copied(),
-        };
-        if !subscriptions::change(user.id, feed_id, &change).await? {
-            return Ok(bad_request());
-        }
+    if !subscriptions::change(user.id, &titled, &change).await? {
+        return Ok(bad_request());
     }
 
     Ok(ok())

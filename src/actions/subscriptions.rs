@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use laravel::db;
 use url::Url;
 
@@ -107,26 +109,29 @@ async fn shared_feed(url: &str) -> laravel::Result<i64> {
     Ok(existing.expect("a feed with this URL exists after the conflicting insert"))
 }
 
-/// A change to one subscription, applied in Google Reader's order: leave a folder, file it in a folder,
-/// then rename it. A subscription is in at most one folder, so filing it replaces its folder.
+/// A change to subscriptions, applied in Google Reader's order: leave a folder, file them in a folder,
+/// then rename each. A subscription is in at most one folder, so filing it replaces its folder.
 #[derive(Debug)]
 pub struct Change<'a> {
     pub leave: Option<&'a str>,
     pub file: Option<&'a str>,
-    pub title: Option<&'a str>,
 }
 
-/// Apply the change to the account's subscription to the feed, creating the folder it's filed in on
-/// demand. Returns `false`, changing nothing, when the account doesn't subscribe to the feed.
-pub async fn change(user_id: i64, feed_id: i64, change: &Change<'_>) -> laravel::Result<bool> {
+/// Apply the change to the account's subscriptions to these feeds, renaming each to the title paired
+/// with it, and create the folder they're filed in on demand. It's all or nothing: it returns `false`,
+/// changing nothing, when the account doesn't subscribe to one of the feeds.
+pub async fn change(user_id: i64, titled: &[(i64, Option<&str>)], change: &Change<'_>) -> laravel::Result<bool> {
+    let feed_ids: Vec<i64> = titled.iter().map(|(feed_id, _)| *feed_id).collect();
+    let distinct = feed_ids.iter().collect::<HashSet<_>>().len();
+
     db::transaction(async |_| {
         let now = laravel::now().timestamp();
-        let subscribed =
-            db::query!("SELECT 1 FROM subscriptions WHERE user_id = {user_id} AND feed_id = {feed_id} FOR UPDATE")
-                .select_one()
-                .await?
-                .is_some();
-        if !subscribed {
+        let subscribed = db::query!(
+            "SELECT feed_id FROM subscriptions WHERE user_id = {user_id} AND feed_id IN ({...feed_ids}) FOR UPDATE"
+        )
+        .select()
+        .await?;
+        if subscribed.len() != distinct {
             return Ok(false);
         }
 
@@ -134,7 +139,7 @@ pub async fn change(user_id: i64, feed_id: i64, change: &Change<'_>) -> laravel:
             db::query!(
                 "UPDATE subscriptions s SET folder_id = NULL, updated_at = {now}
                  FROM folders fo
-                 WHERE s.user_id = {user_id} AND s.feed_id = {feed_id}
+                 WHERE s.user_id = {user_id} AND s.feed_id IN ({...feed_ids})
                    AND fo.id = s.folder_id AND fo.name = {name}"
             )
             .update()
@@ -144,18 +149,20 @@ pub async fn change(user_id: i64, feed_id: i64, change: &Change<'_>) -> laravel:
             let folder_id = folder(user_id, name).await?;
             db::query!(
                 "UPDATE subscriptions SET folder_id = {folder_id}, updated_at = {now}
-                 WHERE user_id = {user_id} AND feed_id = {feed_id}"
+                 WHERE user_id = {user_id} AND feed_id IN ({...feed_ids})"
             )
             .update()
             .await?;
         }
-        if let Some(title) = change.title.filter(|title| !title.is_empty()) {
-            db::query!(
-                "UPDATE subscriptions SET title = {title}, updated_at = {now}
-                 WHERE user_id = {user_id} AND feed_id = {feed_id}"
-            )
-            .update()
-            .await?;
+        for (feed_id, title) in titled {
+            if let Some(title) = title.filter(|title| !title.is_empty()) {
+                db::query!(
+                    "UPDATE subscriptions SET title = {title}, updated_at = {now}
+                     WHERE user_id = {user_id} AND feed_id = {feed_id}"
+                )
+                .update()
+                .await?;
+            }
         }
 
         Ok(true)
