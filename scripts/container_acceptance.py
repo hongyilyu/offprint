@@ -10,8 +10,9 @@
      check the outbound guard refuses it, by address and by name; mark one article read and starred
      natively and star another in the browser.
   4. Replace the app container: the browser session, the native token, the articles and their state survive.
-  5. Start two app containers at once with every feed overdue and one feed slow to answer: the PostgreSQL
-     statement log, pg_locks and the app logs show one container polling while the other skips.
+  5. Start two app containers at once with every feed overdue and one feed slow to answer: pg_locks shows
+     one container holding the poller lock, and the PostgreSQL statement log shows it held across the other's
+     attempt and across its own refresh, with every due-feeds query and feed write its own; only it logs a poll.
   6. Stop the database: `/up` still answers 200, because it checks only that the application booted, while
      the browser session, which lives in PostgreSQL, answers a bare 500.
 
@@ -54,7 +55,9 @@ CONTAINER_PORT = 8080
 NETWORK, VOLUME, DB, FIXTURE = f"{PREFIX}net", f"{PREFIX}pgdata", f"{PREFIX}db", f"{PREFIX}fixture"
 READ = "user/-/state/com.google/read"
 STARRED = "user/-/state/com.google/starred"
-POLLER_LOCK = 0x6F66_6670_7269_6E74
+SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "actions", "feeds", "mod.rs")
+with open(SOURCE) as source:
+    POLLER_LOCK = int(re.search(r"pub const POLLER_LOCK: i64 = (0x[0-9a-fA-F_]+);", source.read()).group(1), 0)
 TEMPORARY = []
 # What this run created, as (kind, id), so teardown removes those and never another run's resources.
 CREATED = []
@@ -127,7 +130,6 @@ def run():
     status, session = browser.json("GET", "/web-api/session")
     check(status == 200 and session["user"]["email"] == "alice@example.org", "the signed-in session answers 200")
     native = Native(app_password)
-    check(native.auth != "", "ClientLogin issues a token")
 
     step("subscribe to a public feed, which its first subscription fetches at once")
     feed = native.subscribe(FEED)
@@ -181,8 +183,9 @@ def run():
     psql("SELECT pg_reload_conf()")
     since = docker("exec", DB, "date", "-u", "+%Y-%m-%dT%H:%M:%SZ").strip()
     with ThreadPoolExecutor(2) as pool:
-        pool.submit(docker, "start", name("app-2"))
-        pool.submit(serve_detached, env, "app-3")
+        starts = [pool.submit(docker, "start", name("app-2")), pool.submit(serve_detached, env, "app-3")]
+    for started in starts:
+        started.result()
     holders = sample_lock_holders(seconds=15)
     psql("ALTER SYSTEM RESET log_statement")
     psql("SELECT pg_reload_conf()")
@@ -274,7 +277,7 @@ def report_pollers(since, holders):
     log = docker_logs(DB, since)
     # A multi-line statement continues on lines without the log prefix.
     records = re.split(r"\n(?=\d{4}-\d\d-\d\d )", log)
-    attempts, due_queries, ends = [], [], {}
+    attempts, due_queries, feed_writes, ends = [], [], [], {}
     for record in records:
         match = re.match(r"(\S+ \S+) UTC \[(\d+)\] (\S+) LOG:\s+(?:statement|execute [^:]*): (.*)", record, re.S)
         if not match:
@@ -285,29 +288,38 @@ def report_pollers(since, holders):
             attempts.append((at, who, pid))
         elif re.search(r'\bfrom "?feeds"?\s.*next_fetch_at"?\s*<=', statement, re.I | re.S):
             due_queries.append((at, who, pid))
+        elif re.match(r'\s*update "?feeds"?\s', statement, re.I):
+            feed_writes.append((at, who, pid))
         elif statement.strip() in ("ROLLBACK", "COMMIT") and any(pid == tried for _, _, tried in attempts):
             ends.setdefault(pid, at)
     for at, who, pid in attempts:
         print(f"  {at} {who} tries the poller lock (backend {pid}); its lock transaction ends at {ends.get(pid)}")
     for at, who, pid in due_queries:
         print(f"  {at} {who} selects the due feeds (backend {pid})")
-    held = sorted({row for _, rows in holders for row in rows})
-    for at, rows in holders:
-        if rows:
-            print(f"  {at} pg_locks: held by {', '.join(addresses.get(row, row) for row in rows)}")
-            break
+    print(f"  feed writes: {[(at, who) for at, who, _ in feed_writes]}")
     span = [at for at, rows in holders if rows]
-    print(f"  pg_locks samples: lock held in {len(span)} of {len(holders)} samples, by {held}")
-    check(all(len(rows) <= 1 for _, rows in holders), "never more than one holder")
+    held = {addresses.get(row, row) for _, rows in holders for row in rows}
+    print(f"  pg_locks samples: lock {POLLER_LOCK:#x} held in {len(span)} of {len(holders)} samples, by {sorted(held)}")
+
+    check(span and len(held) == 1, f"pg_locks shows one container holding the poller lock: {sorted(held)}")
+    winner = held.pop()
     check({who for _, who, _ in attempts} == set(addresses.values()), "both containers tried the lock")
-    first_round = [who for _, who, _ in due_queries[:1]]
-    skipped = set(addresses.values()) - set(first_round)
-    check(len(first_round) == 1 and len(skipped) == 1, f"{first_round} polled; {skipped} skipped")
+    loser = (set(addresses.values()) - {winner}).pop()
+    won_at, _, won_pid = next(attempt for attempt in attempts if attempt[1] == winner)
+    lost_at = next(at for at, who, _ in attempts if who == loser)
+    # No end in the log yet means the lock is still held, which outlasts everything the log shows...
+    held_until = ends.get(won_pid, "9999")
+    check(won_at < lost_at < held_until,
+          f"{winner} held the lock from {won_at} to {ends.get(won_pid)}, across {loser}'s attempt at {lost_at}")
+    check(due_queries and {who for _, who, _ in due_queries} == {winner},
+          f"every due-feeds query came from {winner}: {[(at, who) for at, who, _ in due_queries]}")
+    check(feed_writes and all(who == winner and won_at < at < held_until for at, who, _ in feed_writes),
+          f"every feed write came from {winner} while it held the lock ({len(feed_writes)} writes)")
     logged = wait_for(lambda: {who: lines for who in addresses.values() if (lines := polled(who, since))} or None,
                       "the polling container to log its poll", timeout=90)
     for who, lines in logged.items():
         print(f"  {who} logs: {lines[-1]}")
-    check(list(logged) == first_round, f"only {first_round[0]} logs a poll")
+    check(list(logged) == [winner], f"only {winner} logs a poll")
 
 
 def database_counts():
@@ -361,8 +373,7 @@ class Native:
     def __init__(self, app_password):
         status, _, body = http("POST", "/accounts/ClientLogin",
                                form=[("Email", "alice@example.org"), ("Passwd", app_password)])
-        if status != 200:
-            sys.exit(f"FAILED: ClientLogin answered {status}: {body[:200]!r}")
+        check(status == 200, f"ClientLogin with the app password issues a token (answered {status})")
         self.auth = re.search(r"^Auth=(\S+)$", body.decode(), re.M).group(1)
         self.token = self.call("GET", "/reader/api/0/token").decode().strip()
 
