@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import { httpUrl } from './links';
+import { bodyLinkUrl, httpUrl } from './links';
 
 describe('httpUrl', () => {
     it('keeps absolute http and https links', () => {
@@ -24,6 +24,16 @@ describe('httpUrl', () => {
             undefined,
         ]) {
             expect(httpUrl(raw), String(raw)).toBeNull();
+        }
+    });
+});
+
+describe('bodyLinkUrl', () => {
+    it('keeps web and mail links and drops every other scheme', () => {
+        expect(bodyLinkUrl('mailto:someone@example.org')).toBe('mailto:someone@example.org');
+        expect(bodyLinkUrl('https://example.org/a')).toBe('https://example.org/a');
+        for (const raw of ['ftp://example.org/f', 'tel:+15551234', 'javascript:alert(1)', '/relative', null]) {
+            expect(bodyLinkUrl(raw), String(raw)).toBeNull();
         }
     });
 });
