@@ -1,7 +1,9 @@
 #![allow(dead_code)]
 
 use app::actions::app_passwords;
-use app::models::User;
+use app::models::{Entry, Feed, Folder, Subscription, User};
+use laravel::db;
+use laravel::model::create;
 use laravel::testing::TestRequest;
 use laravel::testing::prelude::*;
 
@@ -55,4 +57,124 @@ impl ReaderRequest for TestRequest {
     fn form_body(self, body: impl Into<String>) -> Self {
         self.header("content-type", FORM).body(body.into())
     }
+}
+
+/// The fixture of CONTRACT.md section 9: Alice reads "Example Blog" in folder Tech, with items 1-5
+/// crawled at the same instant, item 3 read and item 5 starred, plus an empty folder; Bob has a
+/// feed of his own with three items.
+pub struct Library {
+    pub alice: User,
+    pub bob: User,
+    pub blog: Feed,
+    pub items: Vec<Entry>,
+    pub bob_feed: Feed,
+    pub bob_items: Vec<Entry>,
+}
+
+pub async fn library() -> Library {
+    let alice = create!(User::factory() { name: "Alice", email: "alice@example.org" })
+        .await
+        .unwrap();
+    let bob = create!(User::factory() { name: "Bob", email: "bob@example.org" })
+        .await
+        .unwrap();
+    let tech = create!(Folder {
+        user: &alice,
+        name: "Tech"
+    })
+    .await
+    .unwrap();
+    create!(Folder {
+        user: &alice,
+        name: "Empty"
+    })
+    .await
+    .unwrap();
+    let blog = create!(Feed::factory() {
+        url: "https://example.org/feed.xml",
+        title: "Example Blog",
+        site_url: "https://example.org/",
+    })
+    .await
+    .unwrap();
+    create!(Subscription {
+        user: &alice,
+        feed: &blog,
+        folder: &tech
+    })
+    .await
+    .unwrap();
+    let items = entries(&blog, 5).await;
+    set_state(&alice, &items[2], Some(true), None).await;
+    set_state(&alice, &items[4], None, Some(true)).await;
+
+    let bob_feed = Feed::factory().create().await.unwrap();
+    create!(Subscription {
+        user: &bob,
+        feed: &bob_feed
+    })
+    .await
+    .unwrap();
+    let bob_items = entries(&bob_feed, 3).await;
+
+    Library {
+        alice,
+        bob,
+        blog,
+        items,
+        bob_feed,
+        bob_items,
+    }
+}
+
+/// Entries of a feed that all arrived at the same instant, oldest id first.
+pub async fn entries(feed: &Feed, count: usize) -> Vec<Entry> {
+    let now = laravel::now();
+
+    Entry::factory()
+        .for_(Entry::feed, feed)
+        .count(count)
+        .sequence(move |entry, _, index| {
+            entry
+                .first_seen_at(now.clone())
+                .title(format!("Item {}", index + 1))
+                .url(format!("https://example.org/posts/{}", index + 1))
+        })
+        .create()
+        .await
+        .unwrap()
+}
+
+/// Write an account's state for an entry directly, leaving a field unchanged when it's `None`.
+pub async fn set_state(user: &User, entry: &Entry, read: Option<bool>, starred: Option<bool>) {
+    let (user_id, entry_id, now) = (user.id, entry.id, laravel::now().timestamp());
+
+    db::query!(
+        "INSERT INTO entry_states (user_id, entry_id, is_read, is_starred, updated_at)
+         VALUES ({user_id}, {entry_id}, COALESCE({read}::boolean, false), COALESCE({starred}::boolean, false), {now})
+         ON CONFLICT (user_id, entry_id) DO UPDATE SET
+             is_read = COALESCE({read}::boolean, entry_states.is_read),
+             is_starred = COALESCE({starred}::boolean, entry_states.is_starred),
+             updated_at = {now}"
+    )
+    .insert()
+    .await
+    .unwrap();
+}
+
+pub fn ids(entries: &[Entry]) -> Vec<String> {
+    entries.iter().map(|entry| entry.id.to_string()).collect()
+}
+
+pub fn long_id(entry: &Entry) -> String {
+    format!("tag:google.com,2005:reader/item/{:016x}", entry.id)
+}
+
+pub fn item_refs(response: &laravel::testing::TestResponse) -> Vec<String> {
+    response.json()["itemRefs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_owned())
+        .collect()
 }
