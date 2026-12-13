@@ -3,6 +3,7 @@ import { useRouteContext, useRouter, useSearch } from '@tanstack/react-router';
 import { type FormEvent, useState } from 'react';
 
 import { ApiError, api, errorMessage } from '../api';
+import { useDocumentTitle } from '../document-title';
 
 export function LoginPage() {
     const { redirect } = useSearch({ from: '/login' });
@@ -11,6 +12,7 @@ export function LoginPage() {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [remember, setRemember] = useState(true);
+    useDocumentTitle('Sign in');
 
     const signIn = useMutation({
         mutationFn: api.signIn,

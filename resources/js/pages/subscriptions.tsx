@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { type FormEvent, type MouseEvent, useEffect, useRef, useState } from 'react';
 
 import { ApiError, type Folder, type Subscription, type SubscriptionChange, api, errorMessage } from '../api';
+import { useDocumentTitle } from '../document-title';
 import { FeedStatusLine } from '../feed-status';
 import { foldersQuery, subscriptionsQuery, useLibraryChange } from '../queries';
 
@@ -11,6 +12,7 @@ export function SubscriptionsPage() {
     const folders = useQuery(foldersQuery);
     const heading = useRef<HTMLHeadingElement>(null);
     const [announcement, setAnnouncement] = useState('');
+    useDocumentTitle('Manage feeds');
 
     useEffect(() => {
         heading.current?.focus();

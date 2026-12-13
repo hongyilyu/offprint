@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { type Entry, type Stream, type Subscription, entryDate, entryTitle } from '../api';
 import { formatDate } from '../dates';
+import { useDocumentTitle } from '../document-title';
 import { FeedStatusLine } from '../feed-status';
 import { entriesQuery, subscriptionsQuery, useMarkStreamRead } from '../queries';
 import type { StreamSearch } from '../router';
@@ -33,6 +34,8 @@ export function StreamPage({ stream }: { stream: Stream }) {
             : undefined;
     const title = streamTitle(stream, subscription);
     const selected = search.entry;
+    const opened = loaded.find((entry) => entry.id === selected);
+    useDocumentTitle(opened ? entryTitle(opened) : title);
 
     useEffect(() => {
         if (focused === null) heading.current?.focus();
