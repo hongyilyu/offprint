@@ -112,7 +112,7 @@ async fn listing_app_passwords_never_shows_secrets(app: Application) -> laravel:
 }
 
 #[laravel::test]
-async fn revoking_an_app_password_deletes_it_and_its_tokens(app: Application) -> laravel::Result<()> {
+async fn revoking_an_app_password_deletes_it_and_invalidates_its_token(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() { email: "alice@example.org" }).await?;
     let secret = app_passwords::issue(&user, "phone").await?;
     let token = app_passwords::sign_in("alice@example.org", &secret).await?.unwrap();
@@ -122,7 +122,6 @@ async fn revoking_an_app_password_deletes_it_and_its_tokens(app: Application) ->
         .assert_successful();
 
     app.assert_database_empty("app_passwords").await;
-    app.assert_database_empty("api_tokens").await;
     assert!(app_passwords::user_for_token(&token).await?.is_none());
 
     app.command("app-password:revoke alice@example.org phone")

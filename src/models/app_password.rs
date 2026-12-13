@@ -10,6 +10,8 @@ pub struct AppPassword {
     pub label: String,
     #[serde(skip)]
     pub secret_hash: String,
+    #[serde(skip)]
+    pub token_hash: String,
     pub last_used_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

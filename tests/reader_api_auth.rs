@@ -105,15 +105,27 @@ async fn client_login_failures_are_rate_limited(app: Application) -> laravel::Re
 }
 
 #[laravel::test]
-async fn a_new_login_leaves_earlier_tokens_working(app: Application) -> laravel::Result<()> {
-    let user = User::factory().create().await?;
+async fn every_device_signing_in_with_an_app_password_gets_the_same_working_token(
+    app: Application,
+) -> laravel::Result<()> {
+    let user = create!(User::factory() { email: "alice@example.org" }).await?;
+    let secret = app_passwords::issue(&user, "phone").await?;
+    let login = async || {
+        let response = app
+            .post("/accounts/ClientLogin")
+            .form_body(format!("Email=alice%40example.org&Passwd={secret}"))
+            .await;
+        response.assert_ok();
+        response.text()
+    };
 
-    let first = sign_in(&app, &user).await;
-    let second = sign_in(&app, &user).await;
+    let first = login().await;
+    let second = login().await;
 
-    assert_ne!(first, second);
-    app.get("/reader/api/0/token").reader(&first).await.assert_ok();
-    app.get("/reader/api/0/token").reader(&second).await.assert_ok();
+    assert_eq!(first, second);
+    let auth = first.strip_prefix("SID=").unwrap().split('\n').next().unwrap();
+    app.get("/reader/api/0/token").reader(auth).await.assert_ok();
+    app.assert_database_count("app_passwords", 1).await;
 
     Ok(())
 }
@@ -183,7 +195,7 @@ async fn the_action_token_is_57_letters_and_digits_and_stable(app: Application) 
 }
 
 #[laravel::test]
-async fn a_revoked_app_password_stops_its_tokens_working(app: Application) -> laravel::Result<()> {
+async fn a_revoked_app_password_stops_its_token_working(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() { email: "alice@example.org" }).await?;
     let secret = app_passwords::issue(&user, "phone").await?;
     let auth = app_passwords::sign_in("alice@example.org", &secret).await?.unwrap();
