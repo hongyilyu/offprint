@@ -60,6 +60,7 @@ fn assert_shell(response: &TestResponse, path: &str) {
         .assert_header_contains("content-security-policy", "connect-src 'self';")
         .assert_header_contains("content-security-policy", "frame-ancestors 'none'")
         .assert_header("referrer-policy", "no-referrer")
+        .assert_header("cache-control", "no-store")
         .assert_see_html("<div id=\"app\"></div>");
     assert!(!response.text().contains("<script>"), "GET {path} has no inline script");
 }
