@@ -4,93 +4,11 @@ use app::models::{Feed, Folder, Subscription, User};
 use laravel::db;
 use laravel::model::create;
 use laravel::prelude::*;
-use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-use support::{READ, ReaderRequest, STARRED, action_token, library, long_id, set_state, sign_in};
-
-struct Client<'a> {
-    app: &'a Application,
-    auth: String,
-    t: String,
-}
-
-impl<'a> Client<'a> {
-    async fn new(app: &'a Application, user: &User) -> Self {
-        let auth = sign_in(app, user).await;
-        let t = action_token(app, &auth).await;
-
-        Self { app, auth, t }
-    }
-
-    async fn post(&self, path: &str, body: impl AsRef<str>) -> TestResponse {
-        self.app
-            .post(format!("/reader/api/0/{path}"))
-            .reader(&self.auth)
-            .form_body(format!("T={}&{}", self.t, body.as_ref()))
-            .await
-    }
-
-    async fn quickadd(&self, encoded_url: &str) -> Value {
-        let response = self
-            .post("subscription/quickadd", format!("quickadd={encoded_url}"))
-            .await;
-        response
-            .assert_ok()
-            .assert_header("content-type", "application/json; charset=UTF-8");
-
-        response.json()
-    }
-
-    async fn subscriptions(&self) -> Value {
-        let response = self
-            .app
-            .get("/reader/api/0/subscription/list?output=json")
-            .reader(&self.auth)
-            .await;
-        response.assert_ok();
-
-        response.json()["subscriptions"].clone()
-    }
-
-    async fn folders(&self) -> Vec<String> {
-        let response = self
-            .app
-            .get("/reader/api/0/tag/list?output=json")
-            .reader(&self.auth)
-            .await;
-
-        response.json()["tags"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|tag| tag["type"] == "folder")
-            .map(|tag| tag["id"].as_str().unwrap().to_owned())
-            .collect()
-    }
-
-    async fn subscription(&self, stream: &str) -> Option<Value> {
-        self.subscriptions()
-            .await
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|subscription| subscription["id"] == stream)
-            .cloned()
-    }
-}
-
-fn assert_ok_body(response: &TestResponse) {
-    response
-        .assert_ok()
-        .assert_header("content-type", "text/plain; charset=UTF-8");
-    assert_eq!(response.text().as_bytes(), b"OK");
-}
-
-fn assert_bad_request(response: &TestResponse, request: &str) {
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{request}");
-    assert_eq!(response.text(), "Bad Request!", "{request}");
-}
+use support::{
+    Client, READ, ReaderRequest, STARRED, assert_bad_request, assert_ok_body, library, long_id, set_state, sign_in,
+};
 
 fn keys(object: &Value) -> Vec<&str> {
     let mut keys: Vec<&str> = object.as_object().unwrap().keys().map(String::as_str).collect();
@@ -367,10 +285,10 @@ async fn subscription_edit_rejects_bad_requests_and_other_accounts_feeds(app: Ap
 
     let bob = Client::new(&app, &lib.bob).await;
     let bobs_listing = bob.subscription(&bobs).await.unwrap();
-    assert_ne!(bobs_listing["title"], "Stolen");
+    assert_eq!(bobs_listing["title"], lib.bob_feed.title.as_str());
     assert_eq!(bobs_listing["categories"], json!([]));
     assert_eq!(categories(&alice.subscription(&blog).await.unwrap()), ["Tech"]);
-    assert_ne!(alice.subscription(&blog).await.unwrap()["title"], "Bad");
+    assert_eq!(alice.subscription(&blog).await.unwrap()["title"], "Example Blog");
     assert_eq!(feed_count("https://feeds.example.org/a.xml").await, 0);
 
     Ok(())

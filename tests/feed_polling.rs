@@ -9,11 +9,7 @@ use laravel::db;
 use laravel::http::client::{self, Request};
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use support::{ReaderRequest, item_refs, set_state, sign_in};
-
-fn fixture(name: &str) -> String {
-    std::fs::read_to_string(format!("{}/tests/fixtures/feeds/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
-}
+use support::{ReaderRequest, fixture, item_refs, set_state, sign_in};
 
 fn rss(items: &[(&str, &str)]) -> String {
     let items: String = items
@@ -68,7 +64,7 @@ async fn refresh() -> Option<usize> {
 }
 
 #[laravel::test]
-async fn the_first_tick_fetches_a_feed_that_was_due_before_startup(app: Application) -> laravel::Result<()> {
+async fn the_refresh_tick_fetches_an_overdue_feed_and_stores_its_entries(app: Application) -> laravel::Result<()> {
     app.freeze_second();
     let (feed, _) = due_feed("https://blog.example.org/feed.xml").await;
     let http = client::fake().with(

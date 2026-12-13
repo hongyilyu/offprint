@@ -4,10 +4,11 @@ use app::models::{Entry, Feed, Subscription, User};
 use laravel::db;
 use laravel::model::create;
 use laravel::task;
-use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
-use support::{READ, ReaderRequest, STARRED, action_token, entries, library, long_id, set_state, sign_in};
+use support::{
+    READ, ReaderRequest, STARRED, action_token, assert_ok_body, entries, library, long_id, set_state, sign_in,
+};
 
 #[derive(Debug, PartialEq, Eq, db::FromRow)]
 struct State {
@@ -28,13 +29,6 @@ async fn starred_at(user: &User, entry: &Entry) -> Option<Timestamp> {
         .await
         .unwrap()
         .flatten()
-}
-
-fn assert_ok_body(response: &TestResponse) {
-    response
-        .assert_ok()
-        .assert_header("content-type", "text/plain; charset=UTF-8");
-    assert_eq!(response.text().as_bytes(), b"OK");
 }
 
 const fn stored_state(is_read: bool, is_starred: bool) -> Option<State> {

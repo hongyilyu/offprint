@@ -1,11 +1,10 @@
+mod support;
+
 use app::actions::feeds::parse::{ParsedFeed, parse};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
+use support::fixture;
 use url::Url;
-
-fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(format!("{}/tests/fixtures/feeds/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
-}
 
 fn now() -> Timestamp {
     "2026-12-13T12:00:00Z".parse().unwrap()
@@ -14,7 +13,7 @@ fn now() -> Timestamp {
 fn parsed(name: &str, url: &str) -> ParsedFeed {
     let url = Url::parse(url).unwrap();
 
-    parse(&fixture(name), &url, &url, now()).unwrap()
+    parse(fixture(name).as_bytes(), &url, &url, now()).unwrap()
 }
 
 fn at(time: &str) -> Option<Timestamp> {

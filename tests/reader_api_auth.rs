@@ -6,7 +6,7 @@ use laravel::db;
 use laravel::http::Method;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use support::{ReaderRequest, auth_of, client_login, sign_in};
+use support::{POLICY, ReaderRequest, assert_bad_request, auth_of, client_login, sign_in};
 
 #[laravel::test]
 async fn client_login_returns_sid_lsid_and_auth_lines(app: Application) -> laravel::Result<()> {
@@ -288,14 +288,6 @@ async fn a_failing_token_lookup_on_an_unknown_path_is_a_plain_server_error(app: 
     Ok(())
 }
 
-fn assert_bad_request(response: &laravel::testing::TestResponse, request: &str) {
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{request}");
-    response
-        .assert_header("content-type", "text/plain; charset=UTF-8")
-        .assert_header("content-security-policy", POLICY);
-    assert_eq!(response.text(), "Bad Request!", "{request}");
-}
-
 #[laravel::test]
 async fn other_unknown_paths_keep_the_web_not_found_page(app: Application) {
     for row in [
@@ -405,8 +397,6 @@ fn assert_unauthorized(response: &laravel::testing::TestResponse, request: &str)
         .assert_header("x-reader-google-bad-token", "true");
     assert_eq!(response.text(), "Unauthorized!", "{request}");
 }
-
-const POLICY: &str = "default-src 'none'; frame-ancestors 'none'; sandbox";
 
 /// The ways a client may spell a path, all of which route alike: as is, after a base URL ending in `/`, and
 /// with one or two trailing slashes.
