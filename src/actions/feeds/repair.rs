@@ -2,6 +2,7 @@
 //! reads it. Like the parse itself, this runs only in a parser child, whose limits bound it.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
@@ -56,12 +57,14 @@ fn declares_utf8(body: &[u8]) -> bool {
         .is_none_or(|name| name.eq_ignore_ascii_case(b"utf-8") || name.eq_ignore_ascii_case(b"utf8"))
 }
 
-/// The document with each `&` that starts no reference written `&amp;`, and each `&` inside an Atom
-/// text construct of `type="xhtml"` escaped once more, or `None` when nothing changes.
+/// The document with each `&` that starts no reference written `&amp;`, and inside an Atom text
+/// construct of `type="xhtml"` each `&` escaped once more and each CDATA section written as text
+/// escaped twice, or `None` when nothing changes.
 ///
-/// feed-rs rebuilds such a construct's markup from what it decoded, so its `&lt;code&gt;` would
-/// become a live `<code>` and an escaped `&quot;` would end an attribute early. Escaped once more,
-/// the rebuilt markup holds the references as written.
+/// feed-rs rebuilds such a construct's markup from what it decoded, and from a CDATA section's text
+/// as it stands, so its `&lt;code&gt;` would become a live `<code>`, an escaped `&quot;` would end an
+/// attribute early, and CDATA's `<b>` would turn bold. Escaped once more, the rebuilt markup holds
+/// the references as written, and the CDATA's text as text.
 ///
 /// It reads the document with quick-xml as feed-rs does, but with lone `&`s allowed, so it escapes
 /// exactly the `&`s of the text and tags feed-rs reads, and none in a comment, CDATA, a processing
@@ -87,6 +90,10 @@ fn escaped(xml: &[u8]) -> Option<Vec<u8>> {
                     escape(&mut edits, xml, ampersand, xhtml.is_some());
                 }
             }
+            Ok(Event::CData(_)) if xhtml.is_some() => {
+                let text = &xml[start + b"<![CDATA[".len()..end - b"]]>".len()];
+                edits.replace(start..end, &escaped_twice(text));
+            }
             Ok(Event::Eof) => break,
             Err(_) if end == start => break,
             Ok(_) | Err(_) => {}
@@ -107,7 +114,21 @@ fn escape(edits: &mut Edits, xml: &[u8], at: usize, in_xhtml: bool) {
         (false, true) => b"&amp;amp;",
     };
 
-    edits.replace(at, with);
+    edits.replace(at..at + 1, with);
+}
+
+fn escaped_twice(text: &[u8]) -> Vec<u8> {
+    let mut escaped = Vec::with_capacity(text.len());
+    for &byte in text {
+        match byte {
+            b'&' => escaped.extend_from_slice(b"&amp;amp;"),
+            b'<' => escaped.extend_from_slice(b"&amp;lt;"),
+            b'>' => escaped.extend_from_slice(b"&amp;gt;"),
+            _ => escaped.push(byte),
+        }
+    }
+
+    escaped
 }
 
 /// The Atom text construct of `type="xhtml"` a reading is inside: its element's name, and how many
@@ -212,11 +233,11 @@ impl<'a> Edits<'a> {
         }
     }
 
-    /// Write `with` in place of the byte at `at`, which follows every byte replaced so far.
-    fn replace(&mut self, at: usize, with: &[u8]) {
-        self.output.extend_from_slice(&self.input[self.copied..at]);
+    /// Write `with` in place of the bytes in `range`, which follow every byte replaced so far.
+    fn replace(&mut self, range: Range<usize>, with: &[u8]) {
+        self.output.extend_from_slice(&self.input[self.copied..range.start]);
         self.output.extend_from_slice(with);
-        self.copied = at + 1;
+        self.copied = range.end;
     }
 
     /// The edited document, or `None` when nothing changed.

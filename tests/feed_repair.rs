@@ -54,6 +54,30 @@ fn atom_xhtml_keeps_escaped_markup_as_text() {
 }
 
 #[test]
+fn cdata_in_atom_xhtml_stays_text() {
+    let body = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>CDATA</title>
+        <entry><id>1</id><title>One</title><updated>2026-11-10T18:00:00Z</updated>
+        <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>Literally <![CDATA[<b>b</b> & <script>x</script>]]> here</p></div></content></entry>
+        <entry><id>2</id><title>Two</title><updated>2026-11-11T18:00:00Z</updated>
+        <content type="html"><![CDATA[<p>a <b>b</b> &amp; c</p>]]></content></entry>
+        </feed>"#;
+
+    let feed = parsed_body(body, "https://cdata.example.org/feed.atom");
+    let [one, two] = &feed.entries[..] else {
+        panic!("{feed:?}")
+    };
+
+    assert_eq!(
+        one.content_html,
+        "<div><p>Literally &lt;b&gt;b&lt;/b&gt; &amp; &lt;script&gt;x&lt;/script&gt; here</p></div>"
+    );
+    assert_eq!(
+        two.content_html, "<p>a <b>b</b> &amp; c</p>",
+        "CDATA outside xhtml is left as written"
+    );
+}
+
+#[test]
 fn xml_with_bare_ampersands_or_stray_bytes_reads_as_other_readers_read_it() {
     let rss = b"<?xml version=\"1.0\"?>\n<rss version=\"2.0\"><channel><title>Ben & Jerry</title><link>https://amp.example.org/?a=1&b=2</link>
         <item><guid>https://amp.example.org/?p=1&lang=en</guid><title>AT&T</title><link>https://amp.example.org/?p=1&lang=en</link>
