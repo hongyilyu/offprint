@@ -3,6 +3,7 @@ mod support;
 use app::models::{Feed, Folder, Subscription, User};
 use laravel::db;
 use laravel::model::create;
+use laravel::prelude::*;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::Value;
@@ -182,6 +183,52 @@ async fn two_accounts_quickadding_one_url_share_one_feed(app: Application) -> la
     let existing = bob.quickadd("https:%2F%2Fexample.org%2Ffeed.xml").await;
     assert_eq!(existing["streamId"], format!("feed/{}", lib.blog.id));
     assert_eq!(existing["streamName"], "Example Blog");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_new_subscriber_brings_a_failing_shared_feed_forward_but_not_a_healthy_one(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let now = laravel::now().timestamp();
+    let later = now + 2.hours();
+    let failing = create!(Feed::factory() {
+        url: "https://failing.example.org/feed.xml",
+        next_fetch_at: later,
+        last_fetched_at: now - 1.hour(),
+        failure_count: 3,
+    })
+    .await?;
+    let healthy = create!(Feed::factory() {
+        url: "https://healthy.example.org/feed.xml",
+        next_fetch_at: later,
+        last_fetched_at: now - 1.hour(),
+    })
+    .await?;
+    let bob = User::factory().create().await?;
+    for feed in [&failing, &healthy] {
+        create!(Subscription { user: &bob, feed: feed }).await?;
+    }
+    let alice = Client::new(&app, &User::factory().create().await?).await;
+    let bob = Client::new(&app, &bob).await;
+    let next_fetch = async |feed: &Feed| Feed::find(feed.id).await.unwrap().unwrap().next_fetch_at;
+
+    alice.quickadd("https:%2F%2Ffailing.example.org%2Ffeed.xml").await;
+    alice.quickadd("https:%2F%2Fhealthy.example.org%2Ffeed.xml").await;
+    assert_eq!(
+        next_fetch(&failing).await,
+        now,
+        "the new subscriber's feed is due at once"
+    );
+    assert_eq!(next_fetch(&healthy).await, later);
+
+    db::query!("UPDATE feeds SET next_fetch_at = {later} WHERE id = {failing.id}")
+        .update()
+        .await?;
+    bob.quickadd("https:%2F%2Ffailing.example.org%2Ffeed.xml").await;
+    assert_eq!(next_fetch(&failing).await, later, "subscribing again changes nothing");
 
     Ok(())
 }

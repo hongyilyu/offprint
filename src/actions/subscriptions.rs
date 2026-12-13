@@ -59,31 +59,45 @@ pub struct Subscribed {
 }
 
 /// Subscribe the account to the feed at `url`, sharing the feed's row with every other account that
-/// subscribes to the same URL. A feed seen for the first time is due for its first fetch at once.
-/// Subscribing again changes nothing.
+/// subscribes to the same URL. A feed seen for the first time is due for its first fetch at once, and so
+/// is a shared feed that's failing or not fetched yet, when this account is new to it. Subscribing again
+/// changes nothing.
 pub async fn subscribe(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribed> {
     let feed_id = shared_feed(url.as_str()).await?;
     let now = laravel::now().timestamp();
 
-    db::query!(
-        "INSERT INTO subscriptions (user_id, feed_id, created_at, updated_at)
-         VALUES ({user_id}, {feed_id}, {now}, {now})
-         ON CONFLICT (user_id, feed_id) DO NOTHING"
-    )
-    .insert()
-    .await?;
+    db::transaction(async |_| {
+        let created = db::query!(
+            "INSERT INTO subscriptions (user_id, feed_id, created_at, updated_at)
+             VALUES ({user_id}, {feed_id}, {now}, {now})
+             ON CONFLICT (user_id, feed_id) DO NOTHING
+             RETURNING id"
+        )
+        .insert_returning_id()
+        .await?
+        .is_some();
+        if created {
+            db::query!(
+                "UPDATE feeds SET next_fetch_at = LEAST(next_fetch_at, {now})
+                 WHERE id = {feed_id} AND (failure_count > 0 OR last_fetched_at IS NULL)"
+            )
+            .update()
+            .await?;
+        }
 
-    // The answer starts from the feed, which is never deleted, so another device unsubscribing at
-    // this moment leaves the feed's own title rather than no row.
-    let subscribed = db::query!(
-        "SELECT f.id AS feed_id, COALESCE(s.title, f.title) AS title
-         FROM feeds f LEFT JOIN subscriptions s ON s.feed_id = f.id AND s.user_id = {user_id}
-         WHERE f.id = {feed_id}"
-    )
-    .select_one_as()
-    .await?;
+        // The answer starts from the feed, which is never deleted, so another device unsubscribing at
+        // this moment leaves the feed's own title rather than no row.
+        let subscribed = db::query!(
+            "SELECT f.id AS feed_id, COALESCE(s.title, f.title) AS title
+             FROM feeds f LEFT JOIN subscriptions s ON s.feed_id = f.id AND s.user_id = {user_id}
+             WHERE f.id = {feed_id}"
+        )
+        .select_one_as()
+        .await?;
 
-    Ok(subscribed.expect("feeds are never deleted"))
+        Ok(subscribed.expect("feeds are never deleted"))
+    })
+    .await
 }
 
 /// The id of the feed row for `url`, inserting it when no account has subscribed to it yet.
