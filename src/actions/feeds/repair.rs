@@ -29,8 +29,8 @@ pub fn body<'a>(body: &'a [u8], charset: Option<&str>) -> Cow<'a, [u8]> {
 ///
 /// The bytes are read as feed readers do, in the first of these that applies: the encoding the
 /// document declares, which quick-xml lets override a byte order mark; a UTF-8 byte order mark; UTF-8
-/// when the bytes are valid UTF-8; the `charset` the response named; and else UTF-8 with U+FFFD for
-/// each byte that isn't. It repairs only what feed-rs would misread or refuse, so a document that
+/// when the bytes are valid UTF-8, unless `needs_its_charset` says they are UTF-16 or ISO-2022-JP
+/// text; the `charset` the response named; and else UTF-8 with U+FFFD for each byte that isn't. It repairs only what feed-rs would misread or refuse, so a document that
 /// declares an encoding other than UTF-8 is left for feed-rs to read.
 fn well_formed<'a>(body: &'a [u8], charset: Option<&str>) -> Cow<'a, [u8]> {
     let named = charset
@@ -55,9 +55,11 @@ fn well_formed<'a>(body: &'a [u8], charset: Option<&str>) -> Cow<'a, [u8]> {
 
 /// Whether bytes that are valid UTF-8 are still text in `encoding`: ASCII text in UTF-16 is valid UTF-8,
 /// and so is all of ISO-2022-JP, which is seven-bit, but only encodings that aren't ASCII-compatible
-/// write NUL or ESC into a document.
+/// write NUL or ESC into a document, and a UTF-8 body with a stray ESC doesn't decode in them.
 fn needs_its_charset(body: &[u8], encoding: &'static Encoding) -> bool {
-    !encoding.is_ascii_compatible() && body.iter().any(|byte| matches!(byte, 0 | 0x1b))
+    !encoding.is_ascii_compatible()
+        && body.iter().any(|byte| matches!(byte, 0 | 0x1b))
+        && !encoding.decode_without_bom_handling(body).1
 }
 
 /// The encoding an XML document declares, as quick-xml, which feed-rs reads with, finds it: the

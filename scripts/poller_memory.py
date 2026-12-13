@@ -48,7 +48,7 @@ def main():
         sys.exit("refusing --env DATABASE_URL or DB_*: the server uses OFFPRINT_DATABASE_URL, the database this script checks")
     database_url = os.environ["OFFPRINT_DATABASE_URL"]
     parts = urllib.parse.urlsplit(database_url)
-    if "dbname" in urllib.parse.parse_qs(parts.query):
+    if "dbname" in urllib.parse.parse_qs(parts.query, keep_blank_values=True):
         sys.exit("refusing a dbname in OFFPRINT_DATABASE_URL's query: name the database in its path")
     database = urllib.parse.unquote(parts.path.strip("/"))
     if database == "offprint":

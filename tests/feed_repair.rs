@@ -196,6 +196,7 @@ fn a_body_that_declares_no_encoding_is_read_as_utf8_when_it_is_utf8_text_else_in
             "iso-2022-jp",
             "日本",
         ),
+        (rss("", "Café \u{1b}(B".as_bytes()), "iso-2022-jp", "Café \u{1b}(B"),
     ] {
         assert_eq!(title(&body, Some(charset)).as_deref(), Some(read), "under {charset}");
     }
