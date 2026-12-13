@@ -24,6 +24,9 @@ pub const POLLER_LOCK: i64 = 0x6f66_6670_7269_6e74;
 /// At 10 columns a row, 1,000 rows stay well under PostgreSQL's 65,535 bind parameters per statement.
 const ENTRIES_PER_INSERT: usize = 1_000;
 const MAX_ERROR_CHARS: usize = 500;
+/// How long a refresh waits for its feed to parse. The slowest real feed parses in about 0.1 s; a
+/// parse given up on still runs to its end on its own thread, which parse's tag budget keeps short.
+const PARSE_SECONDS: i64 = 10;
 /// The `last_error` of a feed whose refresh started and never finished.
 const INTERRUPTED: &str = "the refresh was interrupted";
 
@@ -112,9 +115,12 @@ async fn fetch_and_store(feed: &Feed) -> Result<(), String> {
         Fetched::NotModified(validators) => (ParsedFeed::default(), validators),
         Fetched::Feed { body, url, validators } => {
             let now = laravel::now().timestamp();
-            let parsed = task::spawn_blocking(move || parse::parse(&body, &feed_url, &url, now))
-                .await
-                .map_err(|_| "the response isn't a feed: the parser crashed on it".to_owned())??;
+            let parsing = task::spawn_blocking(move || parse::parse(&body, &feed_url, &url, now));
+            let parsed = match task::timeout(PARSE_SECONDS.seconds(), parsing).await {
+                Ok(Ok(parsed)) => parsed?,
+                Ok(Err(_)) => return Err("the response isn't a feed: the parser crashed on it".to_owned()),
+                Err(_) => return Err(format!("the feed took more than {PARSE_SECONDS} seconds to parse")),
+            };
             (parsed, validators)
         }
     };

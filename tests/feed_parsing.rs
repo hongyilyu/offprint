@@ -458,3 +458,24 @@ fn relative_xml_base_on_the_feed_and_its_entries_is_honored() {
         feed.entries[0].content_html
     );
 }
+
+#[test]
+fn html_with_more_tags_than_can_be_cleaned_quickly_is_kept_as_text() {
+    let deep = "<span>".repeat(10_001) + &"</i>".repeat(10_000);
+    let body = format!(
+        r#"<rss version="2.0"><channel><title>t</title><item><guid>1</guid>
+        <title><![CDATA[{deep}</b>]]></title><description><![CDATA[{deep}]]></description></item></channel></rss>"#
+    );
+    let url = Url::parse("https://deep.example.org/feed.xml").unwrap();
+
+    let feed = parse(body.as_bytes(), &url, &url, now()).unwrap();
+
+    let entry = &feed.entries[0];
+    let start = |text: &str| text.chars().take(40).collect::<String>();
+    assert!(entry.title.starts_with("<span><span>"), "{}", start(&entry.title));
+    assert!(
+        entry.content_html.starts_with("<p>&lt;span&gt;&lt;span&gt;"),
+        "{}",
+        start(&entry.content_html)
+    );
+}

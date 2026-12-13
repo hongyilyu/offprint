@@ -19,6 +19,11 @@ const MAX_KEY_BYTES: usize = 512;
 /// `<itunes:category>` overflow a 2 MiB stack and abort the process; real feeds nest about 10 deep.
 const MAX_XML_DEPTH: usize = 128;
 
+/// The most tags one piece of feed HTML may hold and still be cleaned as HTML. html5ever's work per
+/// tag grows with how many elements are open, so 20,000 tags take up to 0.6 s and 220,000 take a
+/// minute; the longest real entries hold about 8,500.
+const MAX_HTML_TAGS: usize = 20_000;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedFeed {
     pub title: Option<String>,
@@ -146,8 +151,8 @@ fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
         .and_then(|url| Url::parse(url).ok())
         .unwrap_or_else(|| site.clone());
     let content_html = match body {
-        Some((html, true)) => sanitize(&html, &content_base),
-        Some((text, false)) => sanitize(&paragraphs(&text), &content_base),
+        Some((html, true)) if !too_many_tags(&html) => sanitize(&html, &content_base),
+        Some((text, _)) => sanitize(&paragraphs(&text), &content_base),
         None => String::new(),
     };
     // A date more than a day ahead is dropped rather than capped, so it can't move with the clock.
@@ -313,7 +318,7 @@ fn paragraphs(text: &str) -> String {
 /// only when it holds a character reference or an end tag, as SimplePie decides. `Vec<T>` and `AT&T`
 /// stay as written, at the cost of an RSS title whose only markup is a start tag.
 fn plain_text(text: &Text, rss: bool) -> String {
-    let html = is_html(&text.content_type) || (rss && reads_as_html(&text.content));
+    let html = (is_html(&text.content_type) || (rss && reads_as_html(&text.content))) && !too_many_tags(&text.content);
     let text = if html {
         // With no tags allowed, the cleaner's output is text whose only escapes are these four...
         ammonia::Builder::empty()
@@ -328,6 +333,16 @@ fn plain_text(text: &Text, rss: bool) -> String {
     };
 
     without_nul(text.split_whitespace().collect::<Vec<_>>().join(" ").as_str())
+}
+
+/// Whether HTML holds more start and end tags than it may to be cleaned as HTML.
+fn too_many_tags(html: &str) -> bool {
+    let tags = html
+        .as_bytes()
+        .windows(2)
+        .filter(|pair| pair[0] == b'<' && (pair[1] == b'/' || pair[1].is_ascii_alphabetic()));
+
+    tags.take(MAX_HTML_TAGS + 1).count() > MAX_HTML_TAGS
 }
 
 /// Whether text holds a character reference (`&amp;`, `&#8217;`, `&#x2019;`) or an end tag (`</b>`).
