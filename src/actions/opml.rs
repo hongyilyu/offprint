@@ -6,7 +6,8 @@ use std::fmt::Write;
 use quick_xml::XmlVersion;
 use quick_xml::encoding::Decoder;
 use quick_xml::escape::escape;
-use quick_xml::events::{BytesStart, Event};
+use quick_xml::events::Event;
+use quick_xml::events::attributes::Attribute;
 use quick_xml::reader::Reader;
 
 use crate::actions::folders::FolderName;
@@ -28,7 +29,8 @@ pub struct Listed {
 /// The feeds an OPML document lists, each filed in the folder its top outline names, since a Google
 /// Reader folder holds no folders. A feed whose URL the account can't subscribe to is skipped, and a
 /// folder name that can't be a folder's leaves its feeds unfiled. Returns `None` for a document that
-/// isn't well-formed OPML or lists more than `MAX_FEEDS` feeds.
+/// isn't one well-formed OPML document or lists more than `MAX_FEEDS` feeds, so an import refused
+/// anywhere changes nothing.
 ///
 /// The reader streams the document and expands only XML's own entities and character references, so
 /// a document can't make it read a file or grow a value past the document's size. It reads no text, so
@@ -38,7 +40,8 @@ pub fn feeds(document: &[u8]) -> Option<Vec<Listed>> {
     reader.config_mut().allow_dangling_amp = true;
     let mut feeds = Vec::new();
     let mut listed = 0;
-    let mut in_opml = false;
+    let mut read_root = false;
+    let mut open = 0_usize;
     let mut opened_outlines = 0_usize;
     let mut folder = None;
 
@@ -46,18 +49,28 @@ pub fn feeds(document: &[u8]) -> Option<Vec<Listed>> {
         let (element, empty) = match reader.read_event().ok()? {
             Event::Start(element) => (element, false),
             Event::Empty(element) => (element, true),
-            Event::End(element) if element.local_name().as_ref() == b"outline" => {
-                opened_outlines -= 1;
+            Event::End(element) => {
+                open -= 1;
+                if element.local_name().as_ref() == b"outline" {
+                    opened_outlines -= 1;
+                }
                 continue;
             }
+            Event::Text(text) if open == 0 && !text.iter().all(u8::is_ascii_whitespace) => return None,
+            Event::CData(_) | Event::GeneralRef(_) if open == 0 => return None,
             Event::Eof => break,
             _ => continue,
         };
-        if !in_opml {
-            if element.local_name().as_ref() != b"opml" {
+        let attributes: Vec<Attribute> = element.attributes().with_checks(false).collect::<Result<_, _>>().ok()?;
+        let is_root = open == 0;
+        if !empty {
+            open += 1;
+        }
+        if is_root {
+            if read_root || element.local_name().as_ref() != b"opml" {
                 return None;
             }
-            in_opml = true;
+            read_root = true;
             continue;
         }
         if element.local_name().as_ref() != b"outline" {
@@ -65,13 +78,13 @@ pub fn feeds(document: &[u8]) -> Option<Vec<Listed>> {
         }
 
         let decoder = reader.decoder();
-        let xml_url = attribute(&element, "xmlUrl", decoder);
+        let xml_url = attribute(&attributes, "xmlUrl", decoder);
         if opened_outlines == 0 {
             folder = match xml_url {
                 Some(_) => None,
-                None => attribute(&element, "text", decoder)
+                None => attribute(&attributes, "text", decoder)
                     .filter(|text| !text.trim().is_empty())
-                    .or_else(|| attribute(&element, "title", decoder))
+                    .or_else(|| attribute(&attributes, "title", decoder))
                     .and_then(|name| FolderName::parse(&name)),
             };
         }
@@ -92,16 +105,14 @@ pub fn feeds(document: &[u8]) -> Option<Vec<Listed>> {
         }
     }
 
-    in_opml.then_some(feeds)
+    (read_root && open == 0).then_some(feeds)
 }
 
 /// An element's attribute, matched without regard to case as readers write `xmlUrl` both ways, the
 /// first one when a name repeats. A value that doesn't decode, such as one holding an entity the
 /// document declares, reads as empty, which no URL or folder name parses from.
-fn attribute(element: &BytesStart<'_>, name: &str, decoder: Decoder) -> Option<String> {
-    // quick-xml compares each repeat of a name with every name before it, so checking a tag of
-    // tens of thousands of repeats would take minutes...
-    let attribute = element.attributes().with_checks(false).flatten().find(|attribute| {
+fn attribute(attributes: &[Attribute<'_>], name: &str, decoder: Decoder) -> Option<String> {
+    let attribute = attributes.iter().find(|attribute| {
         attribute
             .key
             .local_name()

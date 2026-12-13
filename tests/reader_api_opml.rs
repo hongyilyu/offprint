@@ -195,11 +195,30 @@ async fn import_refuses_what_isnt_an_opml_document_of_at_most_1000_feeds_and_10_
             r#"<opml><body><outline xmlUrl="https://a.example.org/feed"></body></opml>"#.to_owned(),
             "mismatched tags",
         ),
+        (
+            r#"<opml><body><outline text="News"><outline xmlUrl="https://a.example.org/feed"/>"#.to_owned(),
+            "an unclosed document",
+        ),
+        (
+            r#"<opml/><outline text="News"><outline xmlUrl="https://a.example.org/feed"/></outline>"#.to_owned(),
+            "an outline after the root",
+        ),
+        (format!("{}<opml/>", opml(&feeds(1))), "a second root"),
+        (format!("{} and more", opml(&feeds(1))), "text after the root"),
+        (
+            opml(r#"<outline text="News"><outline type=rss xmlUrl="https://a.example.org/feed"/></outline>"#),
+            "an unquoted attribute",
+        ),
+        (
+            opml(r#"<outline text="News"><outline xmlUrl="https://a.example.org/feed" type/></outline>"#),
+            "an attribute without a value",
+        ),
         (opml(&feeds(1_001)), "1,001 feeds"),
     ] {
         assert_bad_request(&import(&app, &auth, document).await, case);
     }
     app.assert_database_empty("subscriptions").await;
+    app.assert_database_empty("folders").await;
     let fetched = app.get("/reader/api/0/subscription/import").reader(&auth).await;
     assert_bad_request(&fetched, "import by GET");
     app.post("/reader/api/0/subscription/import")
