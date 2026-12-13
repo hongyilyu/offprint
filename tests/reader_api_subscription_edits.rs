@@ -2,12 +2,14 @@ mod support;
 
 use app::models::{Entry, Feed, Folder, Subscription, User};
 use laravel::db;
+use laravel::http::client;
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 use support::{
-    Client, READ, ReaderRequest, STARRED, assert_bad_request, assert_ok_body, library, long_id, set_state, sign_in,
+    Client, READ, ReaderRequest, STARRED, assert_bad_request, assert_ok_body, library, long_id, parser, rss, set_state,
+    sign_in,
 };
 
 fn keys(object: &Value) -> Vec<&str> {
@@ -38,6 +40,8 @@ async fn quickadd_subscribes_at_once_and_answers_the_stream_the_list_shows(app: 
     let alice = User::factory().create().await?;
     let client = Client::new(&app, &alice).await;
     app.freeze_second();
+    let _parser = parser();
+    let _http = client::fake().with("feeds.example.org/*", rss(&[("a", "A")]));
 
     let added = client
         .quickadd("https:%2F%2Ffeeds.example.org%2Fnew.xml%3Fformat%3Drss")
@@ -48,7 +52,10 @@ async fn quickadd_subscribes_at_once_and_answers_the_stream_the_list_shows(app: 
     assert_eq!(added["query"], "https://feeds.example.org/new.xml?format=rss");
     let stream = added["streamId"].as_str().unwrap().to_owned();
     assert!(stream.strip_prefix("feed/").unwrap().parse::<i64>().unwrap() > 0);
-    assert_eq!(added["streamName"], "https://feeds.example.org/new.xml?format=rss");
+    assert_eq!(
+        added["streamName"], "Fixture",
+        "the feed's own title, fetched during the request"
+    );
 
     let listed = client.subscription(&stream).await.unwrap();
     assert_eq!(listed["url"], "https://feeds.example.org/new.xml?format=rss");
@@ -57,8 +64,7 @@ async fn quickadd_subscribes_at_once_and_answers_the_stream_the_list_shows(app: 
     let feed = Feed::first_where(Feed::url.eq("https://feeds.example.org/new.xml?format=rss"))
         .await?
         .unwrap();
-    assert_eq!(feed.next_fetch_at, laravel::now().timestamp());
-    assert_eq!(feed.last_fetched_at, None);
+    assert_eq!(feed.last_fetched_at, Some(laravel::now().timestamp()));
 
     let again = client
         .quickadd("https%3A%2F%2Ffeeds.example.org%2Fnew.xml%3Fformat%3Drss")
@@ -80,14 +86,21 @@ async fn quickadd_subscribes_at_once_and_answers_the_stream_the_list_shows(app: 
 }
 
 #[laravel::test]
-async fn two_accounts_quickadding_one_url_share_one_feed(app: Application) -> laravel::Result<()> {
+async fn two_accounts_quickadding_one_url_share_one_feed_fetched_once(app: Application) -> laravel::Result<()> {
     let lib = library().await;
     let alice = Client::new(&app, &lib.alice).await;
     let bob = Client::new(&app, &lib.bob).await;
+    let _parser = parser();
+    let http = client::fake().with("shared.example.org/*", rss(&[("a", "A")]));
 
     let by_alice = alice.quickadd("https:%2F%2Fshared.example.org%2Ffeed").await;
     let by_bob = bob.quickadd("https:%2F%2Fshared.example.org%2Ffeed").await;
 
+    http.assert_sent_count(1);
+    assert_eq!(
+        (&by_alice["streamName"], &by_bob["streamName"]),
+        (&json!("Fixture"), &json!("Fixture"))
+    );
     assert_eq!(by_alice["streamId"], by_bob["streamId"]);
     assert_eq!(feed_count("https://shared.example.org/feed").await, 1);
     let feed_id: i64 = by_bob["streamId"].as_str().unwrap()[5..].parse().unwrap();
@@ -265,6 +278,8 @@ async fn quickadd_refuses_urls_that_are_not_public_web_feeds(app: Application) -
 async fn netnewswire_files_a_new_subscription_right_after_quickadd(app: Application) -> laravel::Result<()> {
     let alice = User::factory().create().await?;
     let client = Client::new(&app, &alice).await;
+    let _parser = parser();
+    let _http = client::fake().with("feeds.example.org/*", rss(&[("a", "A")]));
     let stream = client.quickadd("https:%2F%2Ffeeds.example.org%2Fnew.xml").await["streamId"]
         .as_str()
         .unwrap()

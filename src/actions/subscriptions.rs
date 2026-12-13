@@ -51,11 +51,13 @@ impl FeedUrl {
     }
 }
 
-/// The account's subscription to a feed, as quickadd reports it.
-#[derive(Debug, db::FromRow)]
+/// The account's subscription to a feed, as quickadd reports it. `new_feed` says the subscribe created
+/// the feed: no account had subscribed to its URL before.
+#[derive(Debug)]
 pub struct Subscribed {
     pub feed_id: i64,
     pub title: String,
+    pub new_feed: bool,
 }
 
 /// Subscribe the account to the feed at `url`, sharing the feed's row with every other account that
@@ -67,11 +69,11 @@ pub struct Subscribed {
 /// unread: entries first seen before then are read for it, rather than years of backlog at its first
 /// sync. A state it kept from an earlier subscription to the feed stays.
 pub async fn subscribe(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribed> {
-    let feed_id = shared_feed(url.as_str()).await?;
+    let (feed_id, new_feed) = shared_feed(url.as_str()).await?;
     let now = laravel::now().timestamp();
     let backlog_before = now - unread_backlog();
 
-    db::transaction(async |_| {
+    let title = db::transaction(async |_| {
         let created = db::query!(
             "INSERT INTO subscriptions (user_id, feed_id, created_at, updated_at)
              VALUES ({user_id}, {feed_id}, {now}, {now})
@@ -98,26 +100,38 @@ pub async fn subscribe(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribe
             .await?;
         }
 
-        // The answer starts from the feed, which is never deleted, so another device unsubscribing at
-        // this moment leaves the feed's own title rather than no row.
-        let subscribed = db::query!(
-            "SELECT f.id AS feed_id, COALESCE(s.title, f.title) AS title
-             FROM feeds f LEFT JOIN subscriptions s ON s.feed_id = f.id AND s.user_id = {user_id}
-             WHERE f.id = {feed_id}"
-        )
-        .select_one_as()
-        .await?;
-
-        Ok(subscribed.expect("feeds are never deleted"))
+        title(user_id, feed_id).await
     })
-    .await
+    .await?;
+
+    Ok(Subscribed {
+        feed_id,
+        title,
+        new_feed,
+    })
 }
 
-/// The id of the feed row for `url`, inserting it when no account has subscribed to it yet.
+/// The title the account sees for a feed: its own for its subscription, else the feed's. It starts from
+/// the feed, which is never deleted, so another device unsubscribing at this moment leaves the feed's
+/// own title rather than no row.
+pub async fn title(user_id: i64, feed_id: i64) -> laravel::Result<String> {
+    let title = db::query!(
+        "SELECT COALESCE(s.title, f.title)
+         FROM feeds f LEFT JOIN subscriptions s ON s.feed_id = f.id AND s.user_id = {user_id}
+         WHERE f.id = {feed_id}"
+    )
+    .scalar::<String>()
+    .await?;
+
+    Ok(title.expect("feeds are never deleted"))
+}
+
+/// The id of the feed row for `url`, and whether this call inserted it, when no account had subscribed
+/// to the URL yet.
 ///
 /// The lookup is a statement of its own because, under READ COMMITTED, a statement that waited on a
 /// concurrent insert of the same URL can't see that row in its own snapshot...
-async fn shared_feed(url: &str) -> laravel::Result<i64> {
+async fn shared_feed(url: &str) -> laravel::Result<(i64, bool)> {
     let now = laravel::now().timestamp();
 
     let inserted = db::query!(
@@ -129,14 +143,17 @@ async fn shared_feed(url: &str) -> laravel::Result<i64> {
     .insert_returning_id()
     .await?;
     if let Some(feed_id) = inserted {
-        return Ok(feed_id);
+        return Ok((feed_id, true));
     }
 
     let existing = db::query!("SELECT id FROM feeds WHERE url = {url}")
         .scalar::<i64>()
         .await?;
 
-    Ok(existing.expect("a feed with this URL exists after the conflicting insert"))
+    Ok((
+        existing.expect("a feed with this URL exists after the conflicting insert"),
+        false,
+    ))
 }
 
 /// How far back a new subscriber's unread entries reach.

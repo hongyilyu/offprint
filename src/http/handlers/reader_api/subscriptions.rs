@@ -2,6 +2,7 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use super::wire::{feed_stream, label_stream};
+use crate::actions::feeds;
 use crate::actions::subscriptions::{self, FeedUrl};
 use crate::http::reader_api::{Form, bad_request};
 use crate::models::User;
@@ -80,8 +81,9 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 }
 
 /// Subscribe to a feed URL, as NetNewsWire's quickadd does, answering with the feed's stream id so the
-/// client finds it in the next subscription list. Subscribing again answers with the same feed. The
-/// feed is fetched by the next poll, not during the request.
+/// client finds it in the next subscription list. Subscribing again answers with the same feed. A feed
+/// no account had subscribed to is fetched during the request when it can be, so the answer names it by
+/// its own title and the client's first sync, which follows at once, finds its entries.
 pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let form = Form::of(&request);
     let Some(query) = form.first("quickadd") else {
@@ -94,7 +96,10 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
         return Ok(QuickAddAnswer::new(query, refused).into_response());
     };
 
-    let subscribed = subscriptions::subscribe(user.id, &url).await?;
+    let mut subscribed = subscriptions::subscribe(user.id, &url).await?;
+    if subscribed.new_feed && feeds::refresh_new_feed(subscribed.feed_id).await {
+        subscribed.title = subscriptions::title(user.id, subscribed.feed_id).await?;
+    }
     let found = QuickAdd::Found {
         stream_id: feed_stream(subscribed.feed_id),
         stream_name: subscribed.title,

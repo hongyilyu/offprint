@@ -434,33 +434,35 @@ async fn a_feed_title_never_renames_an_accounts_own_title(app: Application) -> l
 }
 
 #[laravel::test]
-async fn a_quickadded_feed_is_fetched_by_the_next_tick(app: Application) -> laravel::Result<()> {
-    let alice = User::factory().create().await?;
-    let auth = sign_in(&app, &alice).await;
+async fn quickadd_leaves_a_new_feed_due_for_the_tick_while_another_refresh_holds_the_lock(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let auth = sign_in(&app, &User::factory().create().await?).await;
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+    let acquired = db::query!("SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
+        .scalar::<bool>()
+        .await?;
+    assert_eq!(acquired, Some(true), "the test session takes the lock first");
+
     let added = app
         .post("/reader/api/0/subscription/quickadd")
         .reader(&auth)
         .form_body("quickadd=https:%2F%2Fblog.example.org%2Ffeed.xml")
         .await;
-    let stream = added.json()["streamId"].as_str().unwrap().to_owned();
-    let since = laravel::now().timestamp().as_second() - 1;
-    let _parser = parser();
-    let _http = client::fake().with("blog.example.org/*", fixture("rss2.xml"));
 
-    app.tick("refresh-due-feeds").await?;
-
-    let ids = app
-        .get(format!(
-            "/reader/api/0/stream/items/ids?n=1000&output=json&ot={since}&s={stream}"
-        ))
-        .reader(&auth)
-        .await;
-    assert_eq!(item_refs(&ids).len(), 2);
-    let list = app
-        .get("/reader/api/0/subscription/list?output=json")
-        .reader(&auth)
-        .await;
-    assert_eq!(list.json()["subscriptions"][0]["title"], "Example & Co");
+    http.assert_nothing_sent();
+    added.assert_nothing_reported();
+    assert_eq!(added.json()["streamName"], "https://blog.example.org/feed.xml");
+    let feed = Feed::first_where(Feed::url.eq("https://blog.example.org/feed.xml"))
+        .await?
+        .unwrap();
+    assert_eq!(
+        (feed.next_fetch_at, feed.last_fetched_at, feed.failure_count),
+        (laravel::now().timestamp(), None, 0),
+        "the feed is due at once"
+    );
 
     Ok(())
 }
