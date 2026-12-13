@@ -13,6 +13,11 @@ import {
 } from './queries';
 import { Button, BUTTON, Destructive, FIELD, FolderInput, FormError, LABEL, Modal, PRIMARY } from './ui';
 
+/** The failure of whichever of a dialog's requests was made last. */
+function latestFailure(...requests: { error: Error | null; submittedAt: number }[]): Error | null {
+    return requests.filter(({ error }) => error).toSorted((a, b) => b.submittedAt - a.submittedAt)[0]?.error ?? null;
+}
+
 export function SubscribeDialog({
     folders,
     onClose,
@@ -103,7 +108,7 @@ export function FeedSettingsDialog({
         changes.folder = folderNamed(folders, folder);
     }
     const savable = Object.keys(changes).length > 0 && changes.title !== '' && !change.isPending;
-    const failure = change.error ?? refresh.error ?? unsubscribe.error;
+    const failure = latestFailure(change, refresh, unsubscribe);
 
     function save(event: FormEvent) {
         event.preventDefault();
@@ -191,7 +196,7 @@ export function FolderSettingsDialog({
     const [to, setTo] = useState(name);
     const field = useRef<HTMLInputElement>(null);
     const renamable = to.trim() !== '' && to.trim() !== name && !rename.isPending;
-    const failure = rename.error ?? remove.error;
+    const failure = latestFailure(rename, remove);
     const kept = feedCount === 1 ? 'Its feed stays' : `Its ${feedCount} feeds stay`;
 
     function save(event: FormEvent) {

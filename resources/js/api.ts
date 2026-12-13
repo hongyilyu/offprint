@@ -1,6 +1,6 @@
 /** Shapes follow `src/http/handlers/web_api/`. */
 
-import { type Stream, streamSelection } from './stream';
+import { type Stream, streamScope, streamSelection } from './stream';
 
 type User = { id: number; name: string; email: string };
 
@@ -59,6 +59,20 @@ export class ApiError extends Error {
     }
 }
 
+// The account this page is drawn for, or null while nobody is signed in. A browser's tabs share one cookie, so
+// signing in from another tab changes who this page's requests are from. Every request names the account it
+// is made for, and the server refuses one that arrives as another.
+let drawnFor: number | null = null;
+
+export function drawFor(userId: number | null) {
+    drawnFor = userId;
+}
+
+/** Whether a request was refused because another account is signed in than the one the page is drawn for. */
+export function isOtherAccount(error: unknown): boolean {
+    return error instanceof ApiError && error.status === 409;
+}
+
 /** Whether a request failed because nobody is signed in. */
 export function isSignedOut(error: unknown): boolean {
     return error instanceof ApiError && error.status === 401;
@@ -99,7 +113,7 @@ export const api = {
     },
     changeState: (entryId: number, change: StateChange) => request<Entry>('PATCH', `/entries/${entryId}/state`, change),
     markStreamRead: (stream: Stream, cutoff: string) =>
-        send('POST', '/stream-reads', { ...streamSelection(stream), cutoff }),
+        send('POST', '/stream-reads', { ...streamScope(stream), cutoff }),
 };
 
 /** A request whose 2xx answer is JSON. The server and this file ship in one binary, so the shape is trusted
@@ -118,6 +132,7 @@ async function call(method: string, path: string, body?: unknown): Promise<Respo
     const headers: Record<string, string> = { Accept: 'application/json' };
     const token = xsrfToken(document.cookie);
     if (token) headers['X-XSRF-TOKEN'] = token;
+    if (drawnFor !== null) headers['X-Offprint-Account'] = String(drawnFor);
     if (body !== undefined) headers['Content-Type'] = 'application/json';
 
     const response = await fetch(`/web-api${path}`, {

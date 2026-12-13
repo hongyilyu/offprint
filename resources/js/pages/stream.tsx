@@ -2,10 +2,11 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
-import { type Entry, entryLink, errorMessage, type Subscription } from '../api';
+import { entryLink, errorMessage, type Subscription } from '../api';
 import { FeedSettingsDialog, FolderSettingsDialog } from '../dialogs';
+import type { ShownEntry } from '../entry-changes';
 import { ago, byDay, describeStatus } from '../format';
-import { type Library, streamView, type StreamView } from '../library';
+import { isFailing, type Library, streamView, type StreamView } from '../library';
 import { focusArticles, StreamLink, useOpenStream } from '../links';
 import { Star } from '../marks';
 import {
@@ -62,7 +63,7 @@ function Articles({ library, stream, view }: { library: Library; stream: Stream;
     const [settingsOpen, setSettingsOpen] = useState(false);
 
     const shown = useShownEntries(entries.data?.pages);
-    const unread = view.unread ?? shown.filter((entry) => !entry.is_read).length;
+    const unread = view.unread ?? shown.filter(({ entry }) => !entry.is_read).length;
     const cutoff = entries.data?.pages[0]?.as_of;
     const canMarkRead = cutoff !== undefined && unread > 0 && !markRead.isPending && !articleChanging;
     const folderNames = library.folders.map((folder) => folder.name);
@@ -106,6 +107,21 @@ function Articles({ library, stream, view }: { library: Library; stream: Stream;
                 </Button>
             </div>
 
+            {entries.isRefetchError && (
+                <p role="alert" className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-alert">
+                    <span className="min-w-0 flex-1 basis-56">
+                        This list may be out of date. {errorMessage(entries.error)}
+                    </span>
+                    <Button
+                        className={BUTTON}
+                        unavailable={entries.isRefetching}
+                        onClick={() => void entries.refetch()}
+                    >
+                        Read it again
+                    </Button>
+                </p>
+            )}
+
             <div className="-mx-3 mt-2">
                 {entries.data === undefined ? (
                     entries.isError ? (
@@ -131,12 +147,12 @@ function Articles({ library, stream, view }: { library: Library; stream: Stream;
                     <p className="px-3 py-8 text-muted">{unreadOnly ? 'Everything here is read.' : view.empty}</p>
                 ) : (
                     <>
-                        {byDay(shown, (entry) => entry.first_seen_at).map(({ day, items }) => (
+                        {byDay(shown, ({ entry }) => entry.first_seen_at).map(({ day, items }) => (
                             <section key={day}>
                                 <h2 className="px-3 pt-4 pb-1.5 text-[12px] font-medium text-muted">{day}</h2>
                                 <ul className="border-t border-rule">
-                                    {items.map((entry) => (
-                                        <ArticleRow key={entry.id} entry={entry} namesFeed={view.namesFeeds} />
+                                    {items.map((article) => (
+                                        <ArticleRow key={article.entry.id} {...article} namesFeed={view.namesFeeds} />
                                     ))}
                                 </ul>
                             </section>
@@ -146,7 +162,12 @@ function Articles({ library, stream, view }: { library: Library; stream: Stream;
                                 <Button
                                     className={BUTTON}
                                     unavailable={entries.isFetchingNextPage}
-                                    onClick={() => void entries.fetchNextPage()}
+                                    // When the last articles arrive this button goes, and the keyboard with it.
+                                    onClick={() =>
+                                        void entries.fetchNextPage().then(({ hasNextPage }) => {
+                                            if (!hasNextPage) focusArticles();
+                                        })
+                                    }
                                 >
                                     {entries.isFetchingNextPage ? 'Loading older articles' : 'Show older articles'}
                                 </Button>
@@ -217,7 +238,13 @@ function FailingFeed({ feed }: { feed: Subscription }) {
                 className={BUTTON}
                 aria-label={`Try ${feed.title} again`}
                 unavailable={refresh.isPending}
-                onClick={() => refresh.mutate()}
+                // A feed that is fetched leaves this list, and its button with it.
+                onClick={() =>
+                    void refresh.mutateAsync().then(
+                        (row) => !isFailing(row) && focusArticles(),
+                        () => {},
+                    )
+                }
             >
                 {refresh.isPending ? 'Fetching' : 'Try again'}
             </Button>
@@ -226,8 +253,8 @@ function FailingFeed({ feed }: { feed: Subscription }) {
 }
 
 /** One article, as `useShownEntries` gives it. */
-function ArticleRow({ entry: shown, namesFeed }: { entry: Entry; namesFeed: boolean }) {
-    const change = useChangeEntryState(shown);
+function ArticleRow({ entry: shown, settled, namesFeed }: ShownEntry & { namesFeed: boolean }) {
+    const change = useChangeEntryState(settled);
     const streamChanging = useStreamChanging();
     const title = shown.title || 'Untitled article';
     const link = entryLink(shown);
@@ -240,7 +267,7 @@ function ArticleRow({ entry: shown, namesFeed }: { entry: Entry; namesFeed: bool
                 aria-label={`${shown.is_read ? 'Mark unread' : 'Mark read'}: ${title}`}
                 title={shown.is_read ? 'Mark unread' : 'Mark read'}
                 disabled={streamChanging}
-                onClick={() => change.mutate({ read: !shown.is_read })}
+                onClick={() => change({ read: !shown.is_read })}
                 className="-mt-0.5 grid size-7 shrink-0 place-items-center"
             >
                 <span
@@ -266,7 +293,7 @@ function ArticleRow({ entry: shown, namesFeed }: { entry: Entry; namesFeed: bool
                 title={shown.is_starred ? 'Remove star' : 'Star'}
                 aria-pressed={shown.is_starred}
                 disabled={streamChanging}
-                onClick={() => change.mutate({ starred: !shown.is_starred })}
+                onClick={() => change({ starred: !shown.is_starred })}
                 className={`-mt-0.5 grid size-7 shrink-0 place-items-center ${
                     shown.is_starred ? 'text-ink' : 'text-muted/45 hover:text-ink'
                 }`}

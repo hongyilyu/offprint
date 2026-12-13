@@ -8,14 +8,7 @@ import { SetupDialog, SubscribeDialog } from '../dialogs';
 import { feedGroups, isFailing, type Library, streamView } from '../library';
 import { ARTICLES_ID, focusArticles, StreamLink, useOpenStream } from '../links';
 import { Chevron, Wordmark } from '../marks';
-import {
-    LoadedLibrary,
-    sessionQuery,
-    useAccountCheckOnReturn,
-    useFailedChange,
-    useLibrary,
-    useSignOut,
-} from '../queries';
+import { LoadedLibrary, sessionQuery, useFailedChange, useLibrary, useSignOut } from '../queries';
 import { ALL, STARRED, type Stream } from '../stream';
 import { Button, BUTTON, PRIMARY, QUIET } from '../ui';
 
@@ -24,7 +17,6 @@ type Dialog = 'subscribe' | 'setup' | null;
 export function ReaderLayout() {
     const { library, error, retry } = useLibrary();
     const session = useQuery(sessionQuery);
-    useAccountCheckOnReturn();
     const signOut = useSignOut();
     const failed = useFailedChange();
     const navigate = useNavigate();

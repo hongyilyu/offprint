@@ -9,8 +9,8 @@ import {
     redirect,
     type RouterHistory,
     useRouter,
+    useRouterState,
 } from '@tanstack/react-router';
-import { useState } from 'react';
 
 import { errorMessage, isSignedOut } from './api';
 import { LoginPage } from './pages/login';
@@ -112,22 +112,16 @@ function NotFound() {
 
 function Failed({ error }: ErrorComponentProps) {
     const router = useRouter();
-    const [trying, setTrying] = useState(false);
+    // This page is drawn afresh each time the load is tried, so the router says whether it is trying, and the
+    // button takes the keyboard back each time.
+    const trying = useRouterState({ select: (state) => state.isLoading });
 
     return (
         <PageMessage
             title="offprint couldn't load"
             action={
-                <Button
-                    className={BUTTON}
-                    unavailable={trying}
-                    onClick={() => {
-                        setTrying(true);
-                        // The check that failed ran before the page, so the page has to be loaded again, not
-                        // redrawn.
-                        void router.invalidate().finally(() => setTrying(false));
-                    }}
-                >
+                // The check that failed ran before the page, so the page has to be loaded again, not redrawn.
+                <Button autoFocus className={BUTTON} unavailable={trying} onClick={() => void router.invalidate()}>
                     {trying ? 'Trying again' : 'Try again'}
                 </Button>
             }

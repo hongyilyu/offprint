@@ -24,6 +24,33 @@ function unreadOf(feeds: Subscription[]): number {
     return feeds.reduce((sum, feed) => sum + feed.unread, 0);
 }
 
+/** One feed's unread count going up or down, by a change to one of its articles. */
+export type UnreadMove = { feedId: number; by: number };
+
+/** The library with those moves made. No feed's count goes below zero, and each folder's count moves by as
+ * much as its feeds' did. */
+export function withUnreadMoved(library: Library, moves: UnreadMove[]): Library {
+    const byFeed = new Map<number, number>();
+    for (const { feedId, by } of moves) byFeed.set(feedId, (byFeed.get(feedId) ?? 0) + by);
+    const subscriptions = library.subscriptions.map((feed) => ({
+        ...feed,
+        unread: Math.max(0, feed.unread + (byFeed.get(feed.feed_id) ?? 0)),
+    }));
+    const byFolder = new Map<string, number>();
+    library.subscriptions.forEach((feed, index) => {
+        if (feed.folder === null) return;
+        byFolder.set(feed.folder, (byFolder.get(feed.folder) ?? 0) + subscriptions[index].unread - feed.unread);
+    });
+
+    return {
+        subscriptions,
+        folders: library.folders.map((folder) => ({
+            ...folder,
+            unread: Math.max(0, folder.unread + (byFolder.get(folder.name) ?? 0)),
+        })),
+    };
+}
+
 /** The feeds with no folder first, then each folder with its feeds. An empty folder is kept. */
 export function feedGroups(library: Library): { folder: Folder | null; feeds: Subscription[] }[] {
     const unfiled = feedsIn(library, null);
@@ -36,13 +63,20 @@ export function isFailing(feed: Subscription): boolean {
     return feed.status.state === 'failing';
 }
 
-/** The folder a typed name means: the account's folder of that name, in whatever case it was typed, or a new
- * one. null for no folder. */
+// Folder names are matched as the folder field's list matches them: whatever the case or the accents.
+const names = new Intl.Collator(undefined, { usage: 'search', sensitivity: 'base' });
+
+export function sameFolderName(a: string, b: string): boolean {
+    return names.compare(a.trim(), b.trim()) === 0;
+}
+
+/** The folder a typed name means: the account's folder of that name, however its case and accents were
+ * typed, or a new one. null for no folder. */
 export function folderNamed(folders: string[], typed: string): string | null {
     const name = typed.trim();
     if (folders.includes(name)) return name;
 
-    return folders.find((folder) => folder.toLowerCase() === name.toLowerCase()) ?? (name || null);
+    return folders.find((folder) => sameFolderName(folder, name)) ?? (name || null);
 }
 
 /** What a stream's page says about it. The sidebar's All articles and Starred lines say the same. */

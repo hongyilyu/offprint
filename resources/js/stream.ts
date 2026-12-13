@@ -39,6 +39,12 @@ export function streamSelection(stream: Stream): StreamSelection {
     }
 }
 
+/** A stream as "mark read" names it. The whole account is named too, so a request that lost its stream can't
+ * be taken for one that meant everything. */
+export function streamScope(stream: Stream): StreamSelection | { all: true } {
+    return stream.kind === 'all' ? { all: true } : streamSelection(stream);
+}
+
 export function parseFeedId(raw: string): number | null {
     return /^[1-9]\d*$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : null;
 }

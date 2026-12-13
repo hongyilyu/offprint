@@ -29,6 +29,7 @@ test('a signed-out visit asks for a sign-in, refuses a wrong password, then open
         'textContent',
         'These credentials do not match our records.',
     );
+    expect(screen.getByLabelText('Email').getAttribute('aria-invalid')).toBe('true');
 
     await user.clear(screen.getByLabelText('Password'));
     await user.type(screen.getByLabelText('Password'), 'password');
@@ -73,66 +74,60 @@ test('a write refused for a stale token asks who is signed in, and goes to sign-
     expect(await screen.findByLabelText('Email')).toBeTruthy();
 });
 
-test('when another account signs in from another tab, the page starts over on returning to it', async () => {
+test('every request names the account the page is drawn for, and signing in names none', async () => {
+    const server = fakeServer({ signedIn: false });
+    const { user } = openApp('/feeds/1');
+    await user.type(await screen.findByLabelText('Email'), 'alice@example.org');
+    await user.type(screen.getByLabelText('Password'), 'password');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await user.click(await star());
+    await waitFor(() => expect(server.state.entries[0].is_starred).toBe(true));
+
+    const signIn = server.requests.findIndex((request) => request.method === 'POST' && request.path === '/session');
+    expect(new Set(server.requests.slice(0, signIn + 1).map((request) => request.madeFor))).toEqual(new Set([null]));
+    expect(new Set(server.requests.slice(signIn + 1).map((request) => request.madeFor))).toEqual(new Set(['1']));
+});
+
+test('when another account signs in from another tab, the page starts over when it is shown again', async () => {
     const server = fakeServer();
     const { reload } = openApp('/feeds/1');
     expect(await screen.findByText(PLANNER)).toBeTruthy();
 
-    window.dispatchEvent(new Event('blur'));
-    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('visibilitychange'));
     await waitFor(() => expect(server.requests.filter((request) => request.path === '/session')).toHaveLength(2));
     expect(reload).not.toHaveBeenCalled();
 
-    window.dispatchEvent(new Event('blur'));
     server.state.user = BOB;
-    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('visibilitychange'));
 
-    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    await waitFor(() => expect(reload).toHaveBeenCalled());
 });
 
-test('a change still waiting to be sent when another account signs in is never sent', async () => {
+test('a change made after another account signed in is refused, and the page starts over', async () => {
+    const server = fakeServer();
+    const { user, reload } = openApp('/feeds/1');
+    await star();
+    server.state.user = BOB;
+
+    await user.click(await star());
+
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+    expect(server.state.entries[0].is_starred).toBe(false);
+});
+
+test('once another account is found signed in, a change still waiting to be sent is never sent', async () => {
     const server = fakeServer();
     const { user, reload } = openApp('/feeds/1');
     const release = server.hold();
     await user.click(await star());
     await user.click(await star());
-
-    window.dispatchEvent(new Event('blur'));
     server.state.user = BOB;
-    window.dispatchEvent(new Event('focus'));
-    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
     release();
 
-    await waitFor(() => expect(server.state.entries[0].is_starred).toBe(true));
+    await waitFor(() => expect(reload).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(server.writes()).toMatchObject([{ body: { starred: true } }]);
-});
-
-test('a change made from a window without the keyboard asks who is signed in first, and is sent for the same account', async () => {
-    const server = fakeServer();
-    const { user, reload } = openApp('/feeds/1');
-    await star();
-
-    window.dispatchEvent(new Event('blur'));
-    await user.click(await star());
-
-    await waitFor(() => expect(server.state.entries[0].is_starred).toBe(true));
-    const sent = server.requests.map((request) => request.path);
-    expect(sent[sent.indexOf('/entries/90/state') - 1]).toBe('/session');
-    expect(reload).not.toHaveBeenCalled();
-});
-
-test('a change made from a window without the keyboard is not sent once another account is signed in', async () => {
-    const server = fakeServer();
-    const { user, reload } = openApp('/feeds/1');
-    await star();
-
-    window.dispatchEvent(new Event('blur'));
-    server.state.user = BOB;
-    await user.click(await star());
-
-    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
-    expect(server.writes()).toEqual([]);
+    expect(server.writes()).toHaveLength(1);
+    expect(server.state.entries[0].is_starred).toBe(false);
 });
 
 test('a failure to load at all offers a retry that loads the page', async () => {
@@ -142,7 +137,12 @@ test('a failure to load at all offers a retry that loads the page', async () => 
     expect(await heading("offprint couldn't load")).toBeTruthy();
 
     allow();
+    const answer = server.hold('GET /session');
     await user.click(screen.getByRole('button', { name: 'Try again' }));
+    const trying = await screen.findByRole('button', { name: 'Trying again' });
+    expect(trying.getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(trying);
+    answer();
 
     expect(await heading('All articles')).toBeTruthy();
 });
@@ -216,6 +216,7 @@ test('older articles load on request and join the list', async () => {
     expect(await screen.findByText(EXPLAIN)).toBeTruthy();
     expect(screen.getByText(PLANNER)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Show older articles' })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('main')));
 });
 
 test('when older articles fail to load, the ones already shown stay and the failure is said', async () => {
@@ -259,6 +260,44 @@ test('marking all read while older articles load keeps them, and the whole list 
 
     expect(await screen.findByText(EXPLAIN)).toBeTruthy();
     expect(await screen.findByRole('button', { name: `Mark unread: ${PLANNER}` })).toBeTruthy();
+});
+
+test('when older articles fail to load after marking all read, the list is read again and shows read', async () => {
+    const server = fakeServer({ pageSize: 1 });
+    const { user } = openApp('/feeds/1');
+    await screen.findByText(PLANNER);
+    const release = server.hold('GET /entries');
+
+    await user.click(screen.getByRole('button', { name: 'Show older articles' }));
+    await user.click(screen.getByRole('button', { name: 'Mark all read' }));
+    await waitFor(() => expect(server.state.entries[0].is_read).toBe(true));
+    server.refuse('GET /entries', 400, 1);
+    release();
+
+    expect(await screen.findByRole('button', { name: `Mark unread: ${PLANNER}` })).toBeTruthy();
+});
+
+test('a list that keeps failing after marking all read is asked for once more, not forever', async () => {
+    const server = fakeServer({ pageSize: 1 });
+    const { user } = openApp('/feeds/1');
+    await screen.findByText(PLANNER);
+    const release = server.hold('GET /entries');
+
+    await user.click(screen.getByRole('button', { name: 'Show older articles' }));
+    await user.click(screen.getByRole('button', { name: 'Mark all read' }));
+    await waitFor(() => expect(server.state.entries[0].is_read).toBe(true));
+    const before = server.requests.length;
+    server.refuse('GET /entries', 400);
+    release();
+
+    expect(await screen.findByText(/This list may be out of date\. Refused with 400\./)).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(server.requests.slice(before).filter((request) => request.path.startsWith('/entries'))).toHaveLength(1);
+
+    server.refuse('GET /entries', 400, 0);
+    await user.click(screen.getByRole('button', { name: 'Read it again' }));
+    expect(await screen.findByRole('button', { name: `Mark unread: ${PLANNER}` })).toBeTruthy();
+    expect(screen.queryByText(/This list may be out of date\./)).toBeNull();
 });
 
 test('the unread list says so when everything is read', async () => {
@@ -348,11 +387,13 @@ test('marking an article read lowers its feed, folder and library counts at once
     await waitFor(() => expect(server.state.entries[0].is_read).toBe(true));
 });
 
-test('a count lowered by a change still on its way is not put back by a re-read of the feeds', async () => {
+test('a count moved by a change still on its way is not moved again by a re-read of the feeds', async () => {
     const server = fakeServer();
     const { user } = openApp('/feeds/1');
-    const release = server.hold('PATCH /entries/:id/state');
-    await user.click(await screen.findByRole('button', { name: `Mark read: ${PLANNER}` }));
+    // The server has made the change, and its answer is still on the way.
+    const release = server.hold('PATCH /entries/:id/state', { seen: true });
+    await user.click(await screen.findByRole('button', { name: `Mark unread: ${EXPLAIN}` }));
+    await waitFor(() => expect(server.state.entries[2].is_read).toBe(false));
 
     await user.click(screen.getByRole('button', { name: 'Feed settings' }));
     const form = await dialog('Feed settings');
@@ -360,13 +401,50 @@ test('a count lowered by a change still on its way is not put back by a re-read 
     await user.click(form.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
-    expect(await sidebar().findByRole('link', { name: 'Planner Hints notes' })).toBeTruthy();
+    // The rename shows the feeds were read again. The counts are the point: 2, not 3, on the feed and its folder.
+    expect(await sidebar().findByRole('link', { name: 'Planner Hints notes, 2 unread' })).toBeTruthy();
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(sidebar().getByRole('link', { name: 'Planner Hints notes' })).toBeTruthy();
+    expect(sidebar().getByRole('link', { name: 'Planner Hints notes, 2 unread' })).toBeTruthy();
+    expect(sidebar().getByRole('link', { name: 'Systems, 2 unread' })).toBeTruthy();
     release();
-    await waitFor(() => expect(server.state.entries[0].is_read).toBe(true));
     await waitFor(() => expect(server.requests.at(-1)?.path).toMatch(/^\/(subscriptions|folders)$/));
-    expect(sidebar().getByRole('link', { name: 'Planner Hints notes' })).toBeTruthy();
+    expect(sidebar().getByRole('link', { name: 'Planner Hints notes, 2 unread' })).toBeTruthy();
+});
+
+test("a fetch now made while a change is on its way doesn't count the change twice", async () => {
+    const server = fakeServer();
+    const { user } = openApp('/feeds/1');
+    // The server has made the change, and its answer is still on the way.
+    const release = server.hold('PATCH /entries/:id/state', { seen: true });
+    await user.click(await screen.findByRole('button', { name: `Mark unread: ${EXPLAIN}` }));
+    await waitFor(() => expect(server.state.entries[2].is_read).toBe(false));
+
+    await user.click(screen.getByRole('button', { name: 'Feed settings' }));
+    const form = await dialog('Feed settings');
+    await user.click(form.getByRole('button', { name: 'Fetch now' }));
+    await waitFor(() => expect(server.writes().at(-1)?.path).toBe('/subscriptions/1/refresh'));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(sidebar().getByRole('link', { name: 'Planner Hints, 2 unread' })).toBeTruthy();
+    release();
+});
+
+test("a confirmed change keeps its count while the server's counts are read again", async () => {
+    const server = fakeServer();
+    const { user } = openApp('/feeds/1');
+    await star();
+    const feeds = server.hold('GET /subscriptions');
+    const folders = server.hold('GET /folders');
+
+    await user.click(screen.getByRole('button', { name: `Mark read: ${PLANNER}` }));
+    await waitFor(() => expect(server.requests.at(-1)?.method).toBe('GET'));
+
+    expect(sidebar().getByRole('link', { name: 'Planner Hints' })).toBeTruthy();
+    expect(sidebar().getByRole('link', { name: 'Systems' })).toBeTruthy();
+    feeds();
+    folders();
 });
 
 test('marking an article unread raises its counts', async () => {
@@ -396,6 +474,33 @@ test('an article marked read shows read on a page that was asked for before the 
     expect(screen.getByRole('button', { name: `Mark unread: ${PLANNER}` })).toBeTruthy();
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(screen.getByRole('button', { name: `Mark unread: ${PLANNER}` })).toBeTruthy();
+});
+
+test('an article starred on one page is on the starred page when it is opened again', async () => {
+    const server = fakeServer();
+    const { user } = openApp('/starred');
+    expect(await screen.findByText(RYE)).toBeTruthy();
+    await user.click(sidebar().getByRole('link', { name: 'Planner Hints, 1 unread' }));
+
+    await user.click(await star());
+    await waitFor(() => expect(server.state.entries[0].is_starred).toBe(true));
+    await user.click(sidebar().getByRole('link', { name: 'Starred' }));
+
+    expect(await screen.findByText(PLANNER)).toBeTruthy();
+});
+
+test('a list read after a change was confirmed shows what the server holds now', async () => {
+    const server = fakeServer();
+    const { user } = openApp('/feeds/1');
+    await user.click(await screen.findByRole('button', { name: `Mark read: ${PLANNER}` }));
+    await waitFor(() => expect(server.state.entries[0].is_read).toBe(true));
+    await screen.findByRole('button', { name: `Mark unread: ${PLANNER}` });
+
+    // Marked unread again in a native reader.
+    server.state.entries[0].is_read = false;
+    await user.click(screen.getByRole('button', { name: 'Unread' }));
+
+    expect(await screen.findByRole('button', { name: `Mark read: ${PLANNER}` })).toBeTruthy();
 });
 
 test("the starred page's unread count follows a change at once", async () => {
@@ -440,6 +545,56 @@ test('a change the server refuses is said in the page, and the row and the count
     expect(await screen.findByRole('button', { name: `Mark read: ${PLANNER}` })).toBeTruthy();
     expect(await sidebar().findByRole('link', { name: 'Planner Hints, 1 unread' })).toBeTruthy();
     expect(sidebar().getByRole('link', { name: 'Systems, 1 unread' })).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText(/That change wasn't saved\./)).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('main'));
+});
+
+test('two overlapping changes the server refuses leave the counts where they were', async () => {
+    const server = fakeServer();
+    for (const entry of server.state.entries) entry.is_read = true;
+    const { user } = openApp('/feeds/1');
+    await star();
+    const release = server.hold();
+    server.refuse('PATCH /entries/:id/state', 500);
+    server.refuse('GET /subscriptions', 400);
+    server.refuse('GET /folders', 400);
+
+    await user.click(screen.getByRole('button', { name: `Mark unread: ${PLANNER}` }));
+    expect(await sidebar().findByRole('link', { name: 'Planner Hints, 1 unread' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: `Mark read: ${PLANNER}` }));
+    expect(await sidebar().findByRole('link', { name: 'Planner Hints' })).toBeTruthy();
+    release();
+
+    await waitFor(() => expect(server.writes()).toHaveLength(2));
+    expect(await screen.findByRole('button', { name: `Mark unread: ${PLANNER}` })).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(sidebar().getByRole('link', { name: 'Planner Hints' })).toBeTruthy();
+    expect(sidebar().getByRole('link', { name: 'Systems' })).toBeTruthy();
+    expect(sidebar().getByRole('link', { name: 'All articles' })).toBeTruthy();
+});
+
+test('when the first of two overlapping changes is refused and the second accepted, the counts match the server', async () => {
+    const server = fakeServer();
+    const { user } = openApp('/feeds/1');
+    await star();
+    const release = server.hold();
+    server.refuse('PATCH /entries/:id/state', 500, 1);
+    server.refuse('GET /subscriptions', 400);
+    server.refuse('GET /folders', 400);
+
+    await user.click(screen.getByRole('button', { name: `Mark unread: ${EXPLAIN}` }));
+    expect(await sidebar().findByRole('link', { name: 'Planner Hints, 2 unread' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: `Mark read: ${EXPLAIN}` }));
+    expect(await sidebar().findByRole('link', { name: 'Planner Hints, 1 unread' })).toBeTruthy();
+    release();
+
+    await waitFor(() => expect(server.writes()).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(server.state.entries[2].is_read).toBe(true);
+    expect(sidebar().getByRole('link', { name: 'Planner Hints, 1 unread' })).toBeTruthy();
+    expect(sidebar().getByRole('link', { name: 'Systems, 1 unread' })).toBeTruthy();
 });
 
 test('marking a folder read sends the moment its list was read, and its articles show as read', async () => {
@@ -454,6 +609,18 @@ test('marking a folder read sends the moment its list was read, and its articles
     );
     expect(await screen.findByRole('button', { name: `Mark unread: ${PLANNER}` })).toBeTruthy();
     expect(unavailable('Mark all read')).toBe(true);
+});
+
+test('marking all articles read names the whole account', async () => {
+    const server = fakeServer();
+    const { user } = openApp('/');
+
+    await user.click(await screen.findByRole('button', { name: 'Mark all read' }));
+
+    await waitFor(() =>
+        expect(server.writes()).toMatchObject([{ path: '/stream-reads', body: { all: true, cutoff: AS_OF } }]),
+    );
+    expect(await screen.findByRole('button', { name: `Mark unread: ${RYE}` })).toBeTruthy();
 });
 
 test('a star clicked right after marking all read does not bring the unread articles back', async () => {
@@ -612,6 +779,21 @@ test('fetching now updates the status, and a name the fetch changed is shown and
     expect(server.writes()[1].body).not.toHaveProperty('title');
 });
 
+test('a button pressed again while its request is on its way sends nothing more', async () => {
+    const server = fakeServer();
+    const { user } = openApp('/feeds/1');
+    await user.click(await screen.findByRole('button', { name: 'Feed settings' }));
+    const form = await dialog('Feed settings');
+    const release = server.hold();
+
+    await user.click(form.getByRole('button', { name: 'Fetch now' }));
+    await user.click(form.getByRole('button', { name: 'Fetch now' }));
+    release();
+
+    expect(await form.findByText(/^Fetched /)).toBeTruthy();
+    expect(server.writes()).toHaveLength(1);
+});
+
 test('a fetch the server puts off is said in its words, and the button can be pressed again', async () => {
     const server = fakeServer();
     const { user } = openApp('/feeds/1');
@@ -627,6 +809,22 @@ test('a fetch the server puts off is said in its words, and the button can be pr
 
     await waitFor(() => expect(form.getByRole('alert')).toHaveProperty('textContent', ''));
     expect(server.writes()).toHaveLength(2);
+});
+
+test("a dialog says the failure of the request made last, not an earlier one's", async () => {
+    const server = fakeServer();
+    const { user } = openApp('/feeds/1');
+    await user.click(await screen.findByRole('button', { name: 'Feed settings' }));
+    const form = await dialog('Feed settings');
+    server.refuse('PATCH /subscriptions/:id', 500);
+    server.refuse('POST /subscriptions/:id/refresh', 429);
+
+    await user.type(form.getByLabelText('Name'), ' notes');
+    await user.click(form.getByRole('button', { name: 'Save changes' }));
+    expect(await form.findByText('Refused with 500.')).toBeTruthy();
+    await user.click(form.getByRole('button', { name: 'Fetch now' }));
+
+    expect(await form.findByText('Refused with 429.')).toBeTruthy();
 });
 
 test('unsubscribing asks first, cannot be closed while it is sent, then returns to all articles', async () => {
@@ -700,6 +898,26 @@ test('removing a folder asks first and keeps its feeds, without a folder', async
     expect(server.state.feeds.map((feed) => feed.folder)).toEqual([null, null, null]);
 });
 
+test('while a folder removal is asked or on its way, Enter in the name field and Cancel do nothing', async () => {
+    const server = fakeServer();
+    const { user } = openApp('/folders/Systems');
+    await user.click(await screen.findByRole('button', { name: 'Folder settings' }));
+    const form = await dialog('Folder settings');
+
+    await user.click(form.getByRole('button', { name: 'Remove folder' }));
+    await user.type(form.getByLabelText('Name'), ' two{Enter}');
+    expect(server.writes()).toEqual([]);
+
+    const release = server.hold();
+    await user.click(form.getByRole('button', { name: 'Remove folder' }));
+    await user.click(form.getByRole('button', { name: 'Cancel' }));
+    expect(form.getByText(/^Remove this folder\?/)).toBeTruthy();
+    release();
+
+    expect(await heading('All articles')).toBeTruthy();
+    expect(server.writes()).toMatchObject([{ method: 'DELETE', path: '/folders/Systems' }]);
+});
+
 test('a failing feed is named on the front page with its reason, and can be fetched again from there', async () => {
     const server = fakeServer();
     const { user } = openApp('/');
@@ -710,6 +928,7 @@ test('a failing feed is named on the front page with its reason, and can be fetc
 
     await waitFor(() => expect(server.writes()).toMatchObject([{ path: '/subscriptions/3/refresh' }]));
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Failing feeds' })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('main')));
 });
 
 // Around the edges
@@ -758,7 +977,6 @@ test('an accent chosen in a browser that refuses storage is worn for the visit',
 
     expect(document.documentElement.dataset.theme).toBe('green');
     expect(screen.getByRole('button', { name: 'Green accent' }).getAttribute('aria-pressed')).toBe('true');
-    vi.restoreAllMocks();
 });
 
 test('a browser that refuses storage still gets the default accent', () => {
@@ -769,7 +987,6 @@ test('a browser that refuses storage still gets the default accent', () => {
     applyStoredAccent();
 
     expect(document.documentElement.dataset.theme).toBe('blue');
-    vi.restoreAllMocks();
 });
 
 test('following a sidebar link moves the keyboard to the articles', async () => {

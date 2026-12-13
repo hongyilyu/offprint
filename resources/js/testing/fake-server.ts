@@ -6,7 +6,8 @@ import type { Entry, FeedStatus, Subscription } from '../api';
  * do, for one account at a time. */
 
 type Feed = Omit<Subscription, 'unread'>;
-type Sent = { method: string; path: string; body: Record<string, unknown> };
+/** `madeFor` is the account the request names, as the page's `X-Offprint-Account` header gives it. */
+type Sent = { method: string; path: string; body: Record<string, unknown>; madeFor: string | null };
 type Answer = [status: number, body?: unknown];
 
 export const AS_OF = '2026-12-13T12:00:00Z';
@@ -66,7 +67,7 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
         ],
     };
     const requests: Sent[] = [];
-    const refused = new Map<string, number>();
+    const refused = new Map<string, { status: number; times: number }>();
     /** A request waits at a gate before the server sees it, or once `seen`, on its way back. */
     type Gate = { route: string | null; seen: boolean; open: Promise<void> };
     const gates = new Set<Gate>();
@@ -96,12 +97,20 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
         if (!state.folders.includes(name)) state.folders.push(name);
     };
 
-    function answer(route: string, id: string, url: URL, body: Record<string, unknown>): Answer {
+    function answer(
+        route: string,
+        id: string,
+        url: URL,
+        body: Record<string, unknown>,
+        madeFor: string | null,
+    ): Answer {
         if (route === 'POST /session') {
             if (body.password !== 'password') return refusal('email', 'These credentials do not match our records.');
             state.signedIn = true;
         } else if (!state.signedIn) {
             return [401, { message: 'Unauthenticated.' }];
+        } else if (madeFor !== null && Number(madeFor) !== state.user.id) {
+            return [409, { message: 'Another account is signed in.' }];
         }
 
         switch (route) {
@@ -217,12 +226,16 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
         const body = typeof init.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};
         const [, resource, id = '', action] = url.pathname.replace('/web-api', '').split('/');
         const route = `${method} /${resource}${id ? '/:id' : ''}${action ? `/${action}` : ''}`;
-        requests.push({ method, path: url.pathname.replace('/web-api', '') + url.search, body });
+        const madeFor = new Headers(init.headers).get('X-Offprint-Account');
+        requests.push({ method, path: url.pathname.replace('/web-api', '') + url.search, body, madeFor });
         const waits = [...gates].filter((gate) => (gate.route === null ? method !== 'GET' : gate.route === route));
         await Promise.all(waits.filter((gate) => !gate.seen).map((gate) => gate.open));
 
-        const status = refused.get(route);
-        const [code, json] = status ? [status, { message: `Refused with ${status}.` }] : answer(route, id, url, body);
+        const refusal = refused.get(route);
+        if (refusal && (refusal.times -= 1) === 0) refused.delete(route);
+        const [code, json] = refusal
+            ? [refusal.status, { message: `Refused with ${refusal.status}.` }]
+            : answer(route, id, url, body, madeFor);
         await Promise.all(waits.filter((gate) => gate.seen).map((gate) => gate.open));
         return new Response(json === undefined ? null : JSON.stringify(json), { status: code });
     });
@@ -248,10 +261,11 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
                 release();
             };
         },
-        /** Answer a route such as "PATCH /entries/:id/state" with `status` until the returned function is
-         * called. */
-        refuse(route: string, status: number) {
-            refused.set(route, status);
+        /** Answer a route such as "PATCH /entries/:id/state" with `status`, `times` times or until the
+         * returned function is called. */
+        refuse(route: string, status: number, times = Infinity) {
+            if (times > 0) refused.set(route, { status, times });
+            else refused.delete(route);
             return () => void refused.delete(route);
         },
     };
