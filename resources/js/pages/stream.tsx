@@ -2,9 +2,9 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useRef } from 'react';
 
-import type { Entry, Stream, Subscription } from '../api';
-import { describeFeedStatus } from '../feed-status';
-import { formatDate } from '../links';
+import { type Entry, type Stream, type Subscription, entryDate, entryTitle } from '../api';
+import { formatDate } from '../dates';
+import { FeedStatusLine } from '../feed-status';
 import { entriesQuery, subscriptionsQuery, useMarkStreamRead } from '../queries';
 import type { StreamSearch } from '../router';
 import { useShortcuts } from '../shortcuts';
@@ -37,7 +37,7 @@ export function StreamPage({ stream }: { stream: Stream }) {
     function open(entryId: number | undefined, fromKeyboard = false) {
         void navigate({
             to: '.',
-            search: (previous: StreamSearch): StreamSearch => ({ ...previous, entry: entryId }),
+            search: withSearch({ entry: entryId }),
             replace: fromKeyboard,
         });
         if (fromKeyboard && entryId !== undefined) {
@@ -80,10 +80,7 @@ export function StreamPage({ stream }: { stream: Stream }) {
                         {stream.kind !== 'starred' && (
                             <Link
                                 to="."
-                                search={(previous: StreamSearch): StreamSearch => ({
-                                    ...previous,
-                                    all: unreadOnly ? true : undefined,
-                                })}
+                                search={withSearch({ all: unreadOnly ? true : undefined })}
                                 className="button-quiet"
                                 aria-pressed={!unreadOnly}
                             >
@@ -101,7 +98,9 @@ export function StreamPage({ stream }: { stream: Stream }) {
                             Mark all as read
                         </button>
                     </div>
-                    {subscription && <FeedStatus subscription={subscription} />}
+                    {subscription && subscription.status.state !== 'fetched' && (
+                        <FeedStatusLine status={subscription.status} className="mt-3 text-sm" />
+                    )}
                     {markRead.isError && (
                         <p role="alert" className="mt-2 text-sm text-danger">
                             Marking everything read didn't work: {markRead.error.message}
@@ -168,7 +167,7 @@ function EntryRow({ entry, selected }: { entry: Entry; selected: boolean }) {
         <li>
             <Link
                 to="."
-                search={(previous: StreamSearch): StreamSearch => ({ ...previous, entry: entry.id })}
+                search={withSearch({ entry: entry.id })}
                 data-entry-id={entry.id}
                 aria-current={selected ? 'true' : undefined}
                 className={`entry-row ${selected ? 'entry-row-selected' : ''}`}
@@ -180,12 +179,12 @@ function EntryRow({ entry, selected }: { entry: Entry; selected: boolean }) {
                     />
                     <span className="min-w-0 flex-1">
                         <span className={`block ${entry.is_read ? 'text-muted' : 'font-semibold text-ink'}`}>
-                            {entry.title || 'Untitled article'}
+                            {entryTitle(entry)}
                         </span>
                         <span className="mt-1 flex gap-3 text-xs text-muted">
                             <span className="truncate">{entry.feed_title}</span>
-                            <time dateTime={entry.published_at ?? entry.first_seen_at} className="shrink-0">
-                                {formatDate(entry.published_at ?? entry.first_seen_at)}
+                            <time dateTime={entryDate(entry)} className="shrink-0">
+                                {formatDate(entryDate(entry))}
                             </time>
                         </span>
                     </span>
@@ -201,27 +200,12 @@ function EntryRow({ entry, selected }: { entry: Entry; selected: boolean }) {
     );
 }
 
-function FeedStatus({ subscription }: { subscription: Subscription }) {
-    const { status } = subscription;
-    if (status.state === 'fetched') return null;
-
-    return (
-        <p className={`mt-3 text-sm ${status.state === 'failing' ? 'text-danger' : 'text-muted'}`}>
-            {describeFeedStatus(status)}
-        </p>
-    );
-}
-
 function EmptyStream({ stream, unreadOnly }: { stream: Stream; unreadOnly: boolean }) {
     if (unreadOnly) {
         return (
             <div className="px-4 py-12 text-center">
                 <p className="text-ink">You've read everything here.</p>
-                <Link
-                    to="."
-                    search={(previous: StreamSearch): StreamSearch => ({ ...previous, all: true })}
-                    className="link mt-2 inline-block text-sm"
-                >
+                <Link to="." search={withSearch({ all: true })} className="link mt-2 inline-block text-sm">
                     Show read articles
                 </Link>
             </div>
@@ -258,4 +242,9 @@ function streamTitle(stream: Stream, subscription: Subscription | undefined): st
         case 'folder':
             return stream.name;
     }
+}
+
+/** The page's search with these fields changed, for a link or a navigation that keeps the rest. */
+function withSearch(patch: StreamSearch) {
+    return (previous: StreamSearch): StreamSearch => ({ ...previous, ...patch });
 }

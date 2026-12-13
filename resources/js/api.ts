@@ -36,6 +36,15 @@ export type Entry = {
 
 export type Article = Entry & { content_html: string; site_url: string | null; folder: string | null };
 
+export function entryTitle(entry: Entry): string {
+    return entry.title || 'Untitled article';
+}
+
+/** When the entry was published, or when offprint first saw it if the feed doesn't say. */
+export function entryDate(entry: Entry): string {
+    return entry.published_at ?? entry.first_seen_at;
+}
+
 export type EntryPage = { entries: Entry[]; next: number | null; as_of: string };
 
 /** Which entries a reader page lists. */
@@ -46,6 +55,9 @@ export type Stream =
     | { kind: 'folder'; name: string };
 
 export type StateChange = { read?: boolean; starred?: boolean };
+
+/** A rename, a move to a folder, or a move out of any folder with `folder: null`. A field left out stays. */
+export type SubscriptionChange = { title?: string; folder?: string | null };
 
 /** A response other than 2xx, with the server's message and, for a 422, each field's errors. */
 export class ApiError extends Error {
@@ -58,7 +70,6 @@ export class ApiError extends Error {
         super(message);
     }
 
-    /** The first error for a field, or the message when the field has none. */
     field(name: string): string | undefined {
         return this.errors[name]?.[0];
     }
@@ -68,19 +79,18 @@ export const api = {
     session: () => request<{ user: User }>('GET', '/session'),
     signIn: (credentials: { email: string; password: string; remember: boolean }) =>
         request<{ user: User }>('POST', '/session', credentials),
-    signOut: () => request<void>('DELETE', '/session'),
+    signOut: () => send('DELETE', '/session'),
 
     subscriptions: () => request<{ subscriptions: Subscription[] }>('GET', '/subscriptions'),
     subscribe: (input: { url: string; folder: string | null }) =>
         request<{ feed_id: number; title: string }>('POST', '/subscriptions', input),
-    changeSubscription: (feedId: number, change: { title?: string; folder?: string | null }) =>
-        request<void>('PATCH', `/subscriptions/${feedId}`, change),
-    unsubscribe: (feedId: number) => request<void>('DELETE', `/subscriptions/${feedId}`),
+    changeSubscription: (feedId: number, change: SubscriptionChange) =>
+        send('PATCH', `/subscriptions/${feedId}`, change),
+    unsubscribe: (feedId: number) => send('DELETE', `/subscriptions/${feedId}`),
 
     folders: () => request<{ folders: Folder[] }>('GET', '/folders'),
-    renameFolder: (name: string, to: string) =>
-        request<void>('PATCH', `/folders/${encodeURIComponent(name)}`, { name: to }),
-    deleteFolder: (name: string) => request<void>('DELETE', `/folders/${encodeURIComponent(name)}`),
+    renameFolder: (name: string, to: string) => send('PATCH', `/folders/${encodeURIComponent(name)}`, { name: to }),
+    deleteFolder: (name: string) => send('DELETE', `/folders/${encodeURIComponent(name)}`),
 
     entries: (stream: Stream, unreadOnly: boolean, after: number | null) => {
         const query = new URLSearchParams(streamFields(stream));
@@ -91,7 +101,7 @@ export const api = {
     article: (id: number) => request<Article>('GET', `/entries/${id}`),
     changeState: (id: number, change: StateChange) => request<Entry>('PATCH', `/entries/${id}/state`, change),
     markStreamRead: (stream: Stream, cutoff: string) =>
-        request<void>('POST', '/stream-reads', { ...streamFields(stream), cutoff }),
+        send('POST', '/stream-reads', { ...streamFields(stream), cutoff }),
 };
 
 function streamFields(stream: Stream): Record<string, string> {
@@ -107,7 +117,19 @@ function streamFields(stream: Stream): Record<string, string> {
     }
 }
 
+/** A request whose 2xx answer is JSON. */
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const response = await call(method, path, body);
+
+    return (await response.json()) as T;
+}
+
+/** A request whose 2xx answer has no body worth reading. */
+async function send(method: string, path: string, body?: unknown): Promise<void> {
+    await call(method, path, body);
+}
+
+async function call(method: string, path: string, body?: unknown): Promise<Response> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     const token = xsrfToken(document.cookie);
     if (token) headers['X-XSRF-TOKEN'] = token;
@@ -117,27 +139,38 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
-        credentials: 'same-origin',
     });
+    if (!response.ok) throw await apiError(response);
 
-    if (response.status === 204) return undefined as T;
-    const json: unknown = await response.json().catch(() => null);
-    if (!response.ok) throw apiError(response, json);
-
-    return json as T;
+    return response;
 }
 
-function apiError(response: Response, json: unknown): ApiError {
-    const body = (json ?? {}) as { message?: unknown; errors?: unknown };
-    const message = typeof body.message === 'string' ? body.message : `The server answered ${response.status}.`;
-    const errors =
-        typeof body.errors === 'object' && body.errors !== null ? (body.errors as Record<string, string[]>) : {};
+async function apiError(response: Response): Promise<ApiError> {
+    const json: unknown = await response.json().catch(() => null);
+    const body = typeof json === 'object' && json !== null ? json : {};
+    const message =
+        'message' in body && typeof body.message === 'string'
+            ? body.message
+            : `The server answered ${response.status}.`;
+    const errors = 'errors' in body ? fieldErrors(body.errors) : {};
     const retryAfter = Number(response.headers.get('retry-after')) || null;
 
     return new ApiError(response.status, message, errors, retryAfter);
 }
 
-/** What went wrong, in the server's words: the first error on one of the fields, or its message. */
+function fieldErrors(errors: unknown): Record<string, string[]> {
+    if (typeof errors !== 'object' || errors === null) return {};
+
+    return Object.fromEntries(
+        Object.entries(errors).filter(
+            (entry): entry is [string, string[]] =>
+                Array.isArray(entry[1]) && entry[1].every((message) => typeof message === 'string'),
+        ),
+    );
+}
+
+/** What went wrong: the first error on one of the fields, the server's message, or a sentence saying the
+ * server couldn't be reached. */
 export function errorMessage(error: Error, ...fields: string[]): string {
     if (!(error instanceof ApiError)) return "The server couldn't be reached. Check your connection and try again.";
     for (const field of fields) {

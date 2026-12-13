@@ -7,8 +7,6 @@
 @source not '../../target';
 @source not '../../dist';
 
-/* A cool, quiet page for long reading: blue-grey paper, a white sheet for the article, ink-blue marks for
-   what's unread and focused, and amber for stars. */
 @theme {
     --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
     --font-serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
@@ -53,10 +51,8 @@
 }
 
 @layer components {
+    .link,
     .link {
-        color: var(--color-accent);
-        text-decoration: underline;
-        text-underline-offset: 0.15em;
         cursor: pointer;
     }
 
@@ -167,7 +163,6 @@
         top: 0.75rem;
     }
 
-    /* Feed HTML, styled as a printed page after the reset: serif text at a comfortable measure. */
     .article-body {
         font-family: var(--font-serif);
         font-size: 1.125rem;
@@ -193,12 +188,6 @@
 
     .article-body h3 {
         font-size: 1.2em;
-    }
-
-    .article-body a {
-        color: var(--color-accent);
-        text-decoration: underline;
-        text-underline-offset: 0.15em;
     }
 
     .article-body :is(ul, ol) {

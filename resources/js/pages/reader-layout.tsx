@@ -1,10 +1,12 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
 import { type Folder, type Subscription, api } from '../api';
 import { describeFeedStatus } from '../feed-status';
 import { foldersQuery, sessionQuery, subscriptionsQuery } from '../queries';
+
+const activeNavItem = { 'aria-current': 'page', className: 'nav-item-active' } as const;
 
 /** The signed-in reader: feeds and folders beside the page, in a panel of their own on narrow screens. */
 export function ReaderLayout() {
@@ -97,7 +99,7 @@ function FolderGroup({ folder, subscriptions }: { folder: Folder; subscriptions:
                 to="/folders/$name"
                 params={{ name: folder.name }}
                 className="nav-item font-semibold"
-                activeProps={{ 'aria-current': 'page', className: 'nav-item-active' }}
+                activeProps={activeNavItem}
             >
                 <span className="truncate">{folder.name}</span>
                 <Count unread={folder.unread} />
@@ -121,7 +123,7 @@ function FeedItem({ subscription }: { subscription: Subscription }) {
             to="/feeds/$feedId"
             params={{ feedId: subscription.feed_id }}
             className="nav-item"
-            activeProps={{ 'aria-current': 'page', className: 'nav-item-active' }}
+            activeProps={activeNavItem}
             title={subscription.status.state === 'failing' ? describeFeedStatus(subscription.status) : undefined}
         >
             <span className="truncate">{subscription.title}</span>
@@ -151,7 +153,7 @@ function NavItem({
             to={to}
             className="nav-item"
             activeOptions={{ exact: !!exact, includeSearch: false }}
-            activeProps={{ 'aria-current': 'page', className: 'nav-item-active' }}
+            activeProps={activeNavItem}
         >
             <span>{label}</span>
             {unread !== undefined && <Count unread={unread} />}
@@ -174,17 +176,13 @@ function Account() {
     const session = useQuery(sessionQuery);
     const queryClient = useQueryClient();
     const navigate = useNavigate();
-    const [signingOut, setSigningOut] = useState(false);
-
-    async function signOut() {
-        setSigningOut(true);
-        try {
-            await api.signOut();
-        } finally {
+    const signOut = useMutation({
+        mutationFn: api.signOut,
+        onSettled: async () => {
             queryClient.clear();
             await navigate({ to: '/login' });
-        }
-    }
+        },
+    });
 
     return (
         <div className="space-y-2 border-t border-rule px-5 py-4 text-sm">
@@ -192,7 +190,7 @@ function Account() {
                 Manage feeds
             </Link>
             <p className="truncate text-muted">{session.data?.user.email}</p>
-            <button type="button" className="link" onClick={() => void signOut()} disabled={signingOut}>
+            <button type="button" className="link" onClick={() => signOut.mutate()} disabled={signOut.isPending}>
                 Sign out
             </button>
         </div>

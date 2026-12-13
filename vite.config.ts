@@ -8,7 +8,7 @@ const base = '/vendor/reader/';
 
 // In development, Vite serves the reader and forwards everything else to the Rust server on its .env port...
 const env = loadEnv('development', process.cwd(), 'SERVER_');
-const toServer = { target: `http://127.0.0.1:${env.SERVER_PORT ?? '8000'}`, changeOrigin: false };
+const toServer = { target: `http://127.0.0.1:${env.SERVER_PORT ?? '8000'}` };
 
 export default defineConfig({
     base,

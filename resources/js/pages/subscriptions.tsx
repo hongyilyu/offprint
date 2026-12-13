@@ -2,11 +2,10 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 
-import { ApiError, type Folder, type Subscription, api, errorMessage } from '../api';
-import { describeFeedStatus } from '../feed-status';
+import { ApiError, type Folder, type Subscription, type SubscriptionChange, api, errorMessage } from '../api';
+import { FeedStatusLine } from '../feed-status';
 import { foldersQuery, subscriptionsQuery, useLibraryChange } from '../queries';
 
-/** Add feeds by address, rename and refile them, unsubscribe, and rename or delete folders. */
 export function SubscriptionsPage() {
     const subscriptions = useQuery(subscriptionsQuery);
     const folders = useQuery(foldersQuery);
@@ -44,7 +43,11 @@ export function SubscriptionsPage() {
                 )}
                 <ul className="mt-4 divide-y divide-rule border-y border-rule">
                     {subscriptions.data?.map((subscription) => (
-                        <SubscriptionRow key={subscription.feed_id} subscription={subscription} />
+                        // Keyed on the saved title and folder too, so its inputs start over when they change...
+                        <SubscriptionRow
+                            key={`${subscription.feed_id}\n${subscription.title}\n${subscription.folder}`}
+                            subscription={subscription}
+                        />
                     ))}
                 </ul>
             </section>
@@ -141,21 +144,14 @@ function AddFeed() {
 function SubscriptionRow({ subscription }: { subscription: Subscription }) {
     const [title, setTitle] = useState(subscription.title);
     const [folder, setFolder] = useState(subscription.folder ?? '');
-    const change = useLibraryChange((input: { title?: string; folder?: string | null }) =>
-        api.changeSubscription(subscription.feed_id, input),
-    );
+    const change = useLibraryChange((input: SubscriptionChange) => api.changeSubscription(subscription.feed_id, input));
     const unsubscribe = useLibraryChange(() => api.unsubscribe(subscription.feed_id));
     const error = change.error ?? unsubscribe.error;
     const id = `feed-${subscription.feed_id}`;
 
-    useEffect(() => {
-        setTitle(subscription.title);
-        setFolder(subscription.folder ?? '');
-    }, [subscription.title, subscription.folder]);
-
     function save(event: FormEvent) {
         event.preventDefault();
-        const input: { title?: string; folder?: string | null } = {};
+        const input: SubscriptionChange = {};
         if (title.trim() && title.trim() !== subscription.title) input.title = title.trim();
         if ((folder.trim() || null) !== subscription.folder) input.folder = folder.trim() || null;
         if (Object.keys(input).length > 0) change.mutate(input);
@@ -213,9 +209,7 @@ function SubscriptionRow({ subscription }: { subscription: Subscription }) {
                 </div>
             </form>
             <p className="mt-2 break-all text-xs text-muted">{subscription.url}</p>
-            <p className={`mt-1 text-xs ${subscription.status.state === 'failing' ? 'text-danger' : 'text-muted'}`}>
-                {describeFeedStatus(subscription.status)}
-            </p>
+            <FeedStatusLine status={subscription.status} className="mt-1 text-xs" />
             {error && (
                 <p role="alert" className="mt-2 text-sm text-danger">
                     {errorMessage(error, 'title', 'folder')}

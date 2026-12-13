@@ -1,5 +1,5 @@
 import type { FeedStatus } from './api';
-import { formatRelative } from './links';
+import { formatRelative } from './dates';
 
 /** A sentence saying where a feed's polling stands. Only a failed refresh reads as a problem. */
 export function describeFeedStatus(status: FeedStatus, now = Date.now()): string {
@@ -15,4 +15,13 @@ export function describeFeedStatus(status: FeedStatus, now = Date.now()): string
         case 'fetched':
             return `Fetched ${formatRelative(status.at, now)}.`;
     }
+}
+
+/** The status sentence as a line of its own, in the danger colour only when the last fetch failed. */
+export function FeedStatusLine({ status, className }: { status: FeedStatus; className: string }) {
+    return (
+        <p className={`${className} ${status.state === 'failing' ? 'text-danger' : 'text-muted'}`}>
+            {describeFeedStatus(status)}
+        </p>
+    );
 }

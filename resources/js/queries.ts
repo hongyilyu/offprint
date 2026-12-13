@@ -34,7 +34,7 @@ export function entriesQuery(stream: Stream, unreadOnly: boolean) {
         queryKey: ['entries', stream, unreadOnly],
         queryFn: ({ pageParam }) => api.entries(stream, unreadOnly, pageParam),
         initialPageParam: null as number | null,
-        getNextPageParam: (page: EntryPage) => page.next,
+        getNextPageParam: (page) => page.next,
     });
 }
 

@@ -2,8 +2,10 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { useEffect, useRef } from 'react';
 
+import { entryDate, entryTitle } from '../api';
 import { ArticleBody } from '../article-body';
-import { formatDateTime, httpUrl } from '../links';
+import { formatDateTime } from '../dates';
+import { httpUrl } from '../links';
 import { articleQuery, useEntryState } from '../queries';
 import { useShortcuts } from '../shortcuts';
 
@@ -39,10 +41,9 @@ export function ArticleView({ id, focusOnOpen = false }: { id: number; focusOnOp
         if (focusOnOpen && entry) heading.current?.focus();
     }, [focusOnOpen, entry?.id]);
 
-    useShortcuts({
-        m: () => entry && state.mutate({ id: entry.id, change: { read: !entry.is_read } }),
-        s: () => entry && state.mutate({ id: entry.id, change: { starred: !entry.is_starred } }),
-    });
+    const toggleRead = () => entry && state.mutate({ id: entry.id, change: { read: !entry.is_read } });
+    const toggleStar = () => entry && state.mutate({ id: entry.id, change: { starred: !entry.is_starred } });
+    useShortcuts({ m: toggleRead, s: toggleStar });
 
     if (article.isPending) {
         return (
@@ -64,7 +65,9 @@ export function ArticleView({ id, focusOnOpen = false }: { id: number; focusOnOp
 
     const original = httpUrl(article.data.url);
     const site = httpUrl(article.data.site_url);
-    const { title, feed_title, author, published_at, first_seen_at, is_read, is_starred, content_html } = article.data;
+    const { feed_title, author, is_read, is_starred, content_html } = article.data;
+    const title = entryTitle(article.data);
+    const date = entryDate(article.data);
 
     return (
         <article aria-labelledby={`article-${id}`} className="mx-auto max-w-[38rem] py-8">
@@ -86,26 +89,19 @@ export function ArticleView({ id, focusOnOpen = false }: { id: number; focusOnOp
                 >
                     {original ? (
                         <a href={original} target="_blank" rel="noopener noreferrer" className="hover:underline">
-                            {title || 'Untitled article'}
+                            {title}
                         </a>
                     ) : (
-                        title || 'Untitled article'
+                        title
                     )}
                 </h2>
                 <p className="mt-3 text-sm text-muted">
                     {author && <span>{author}, </span>}
-                    <time dateTime={published_at ?? first_seen_at}>
-                        {formatDateTime(published_at ?? first_seen_at)}
-                    </time>
+                    <time dateTime={date}>{formatDateTime(date)}</time>
                 </p>
                 <div className="mt-5 h-0.5 w-12 bg-accent" />
                 <div role="toolbar" aria-label="Article" className="mt-5 flex flex-wrap gap-2">
-                    <button
-                        type="button"
-                        className="button-quiet"
-                        aria-keyshortcuts="m"
-                        onClick={() => state.mutate({ id, change: { read: !is_read } })}
-                    >
+                    <button type="button" className="button-quiet" aria-keyshortcuts="m" onClick={toggleRead}>
                         {is_read ? 'Mark unread' : 'Mark read'}
                     </button>
                     <button
@@ -113,7 +109,7 @@ export function ArticleView({ id, focusOnOpen = false }: { id: number; focusOnOp
                         className="button-quiet"
                         aria-pressed={is_starred}
                         aria-keyshortcuts="s"
-                        onClick={() => state.mutate({ id, change: { starred: !is_starred } })}
+                        onClick={toggleStar}
                     >
                         <span aria-hidden="true" className={is_starred ? 'text-star' : 'text-muted'}>
                             ★
