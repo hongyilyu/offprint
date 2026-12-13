@@ -325,6 +325,31 @@ async fn reader_api_responses_forbid_sniffing_and_rendering(app: Application) ->
 }
 
 #[laravel::test]
+async fn a_form_over_the_field_limit_gets_the_reader_api_413_not_html(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let auth = sign_in(&app, &user).await;
+    let fields: Vec<String> = (1..=2_001).map(|id| format!("i={id}")).collect();
+    let body = fields.join("&");
+
+    for response in [
+        app.post("/reader/api/0/edit-tag")
+            .reader(&auth)
+            .form_body(body.clone())
+            .await,
+        app.post("/accounts/ClientLogin").form_body(body.clone()).await,
+    ] {
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        response
+            .assert_header("content-type", "text/plain; charset=UTF-8")
+            .assert_header("content-security-policy", POLICY)
+            .assert_header("x-content-type-options", "nosniff");
+        assert_eq!(response.text(), "Payload Too Large!");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_base_url_ending_in_a_slash_still_routes_without_a_redirect(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() { email: "alice@example.org" }).await?;
     let secret = app_passwords::issue(&user, "newsboat").await?;

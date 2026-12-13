@@ -1,5 +1,5 @@
 use laravel::foundation::ApplicationBuilder;
-use laravel::http::middleware::HandleCors;
+use laravel::http::middleware::{HandleCors, SpoofMethods};
 use laravel::{Application, model};
 
 use crate::http::middleware::{collapse_leading_slashes, reader_api_responses};
@@ -27,8 +27,10 @@ pub fn configure() -> ApplicationBuilder {
                 .health("/up");
         })
         .with_middleware(|middleware, _| {
+            // Nothing sends `_method`, and SpoofMethods reads a form before the Reader API shapes its errors...
             middleware
                 .remove::<HandleCors>()
+                .remove::<SpoofMethods>()
                 .append(collapse_leading_slashes)
                 .append(reader_api_responses);
         })
