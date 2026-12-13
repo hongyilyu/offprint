@@ -129,6 +129,38 @@ async fn replaying_a_feed_keeps_ids_arrival_times_and_reading_state(app: Applica
 }
 
 #[laravel::test]
+async fn a_feed_too_large_for_one_insert_stores_every_entry_oldest_first(app: Application) -> laravel::Result<()> {
+    let (feed, _) = due_feed("https://podcast.example.org/feed.xml").await;
+    let _parser = parser();
+    let paragraph = "<p>Show notes.</p>".repeat(1_500);
+    let items: String = (0..40)
+        .rev()
+        .map(|n| {
+            let notes = if n == 20 { paragraph.repeat(12) } else { paragraph.clone() };
+            format!("<item><guid>episode-{n}</guid><title>Episode {n}</title><description><![CDATA[{notes}]]></description></item>")
+        })
+        .collect();
+    let _http = client::fake().with(
+        "podcast.example.org/*",
+        format!(r#"<rss version="2.0"><channel><title>Podcast</title>{items}</channel></rss>"#),
+    );
+
+    refresh().await;
+    let stored = entries_of(&feed).await;
+    let keys: Vec<String> = stored.iter().map(|entry| entry.source_item_key.clone()).collect();
+    let expected: Vec<String> = (0..40).map(|n| format!("episode-{n}")).collect();
+    assert_eq!(keys, expected);
+    assert_eq!(stored[20].content_html.len(), 12 * paragraph.len());
+
+    app.travel(31.minutes());
+    refresh().await;
+    let replayed: Vec<i64> = entries_of(&feed).await.iter().map(|entry| entry.id).collect();
+    assert_eq!(replayed, stored.iter().map(|entry| entry.id).collect::<Vec<_>>());
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn replaying_a_future_dated_entry_without_a_guid_or_link_keeps_one_unchanged_row(
     app: Application,
 ) -> laravel::Result<()> {

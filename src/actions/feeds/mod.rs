@@ -29,6 +29,9 @@ const FIRST_REFRESH_SECONDS: i64 = 10;
 pub const POLLER_LOCK: i64 = 0x6f66_6670_7269_6e74;
 /// At 11 columns a row, 1,000 rows stay well under PostgreSQL's 65,535 bind parameters per statement.
 const ENTRIES_PER_INSERT: usize = 1_000;
+/// The most entry text one INSERT carries, unless a single entry holds more. Each pooled connection
+/// keeps buffers as large as the largest statement it has sent for as long as it stays open.
+const INSERT_BYTES: usize = 256 * 1024;
 const MAX_ERROR_CHARS: usize = 500;
 /// The `last_error` a refresh claims its feed with, which reads true both while the refresh runs and
 /// after a crash cut it off.
@@ -237,8 +240,11 @@ async fn store(feed_id: i64, parsed: &ParsedFeed, validators: &Validators) -> la
     let next_fetch_at = now + refresh_interval();
 
     db::transaction(async |tx| {
-        for chunk in parsed.entries.chunks(ENTRIES_PER_INSERT) {
+        let mut rest = &parsed.entries[..];
+        while !rest.is_empty() {
+            let (chunk, tail) = rest.split_at(insert_len(rest));
             insert(tx, &rows(feed_id, chunk, now)).await?;
+            rest = tail;
         }
 
         db::query!(
@@ -255,6 +261,25 @@ async fn store(feed_id: i64, parsed: &ParsedFeed, validators: &Validators) -> la
         Ok(())
     })
     .await
+}
+
+/// How many of `entries` the next INSERT takes: as many as fit both its limits, and at least one.
+fn insert_len(entries: &[ParsedEntry]) -> usize {
+    let mut bytes = 0;
+    let fitting = entries
+        .iter()
+        .take(ENTRIES_PER_INSERT)
+        .take_while(|entry| {
+            bytes += entry.source_item_key.len()
+                + entry.url.as_ref().map_or(0, String::len)
+                + entry.title.len()
+                + entry.author.as_ref().map_or(0, String::len)
+                + entry.content_html.len();
+            bytes <= INSERT_BYTES
+        })
+        .count();
+
+    fitting.max(1)
 }
 
 fn rows(feed_id: i64, entries: &[ParsedEntry], now: Timestamp) -> Vec<EntryRow<'_>> {
