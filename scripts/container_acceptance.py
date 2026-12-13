@@ -44,6 +44,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 IMAGE = os.environ.get("OFFPRINT_IMAGE", "offprint:latest")
 PREFIX = os.environ.get("OFFPRINT_PREFIX") or f"offprint-acceptance-{secrets.token_hex(3)}-"
@@ -295,8 +296,10 @@ def report_pollers(since, holders):
             feed_writes.append((at, who, pid))
         elif statement.strip() in ("ROLLBACK", "COMMIT") and any(pid == tried for _, _, tried in attempts):
             ends.setdefault(pid, at)
+    lasted = {pid: f"{seconds(at, ends[pid]):.3f}s" if pid in ends else "still open" for at, _, pid in attempts}
     for at, who, pid in attempts:
-        print(f"  {at} {who} tries the poller lock (backend {pid}); its lock transaction ends at {ends.get(pid)}")
+        print(f"  {at} {who} tries the poller lock (backend {pid}); its lock transaction ends at {ends.get(pid)}, "
+              f"after {lasted[pid]}")
     for at, who, pid in due_queries:
         print(f"  {at} {who} selects the due feeds (backend {pid})")
     print(f"  feed writes: {[(at, who) for at, who, _ in feed_writes]}")
@@ -304,25 +307,33 @@ def report_pollers(since, holders):
     held = {addresses.get(row, row) for _, rows in holders for row in rows}
     print(f"  pg_locks samples: lock {POLLER_LOCK:#x} held in {len(span)} of {len(holders)} samples, by {sorted(held)}")
 
-    check(span and len(held) == 1, f"pg_locks shows one container holding the poller lock: {sorted(held)}")
+    # A lock held for less than the sampling interval can slip between samples...
+    check(span and len(held) == 1, f"pg_locks shows one container holding the poller lock: {sorted(held)} "
+          f"(lock transactions: {[(who, lasted[pid]) for _, who, pid in attempts]})")
     winner = held.pop()
     check({who for _, who, _ in attempts} == set(addresses.values()), "both containers tried the lock")
     loser = (set(addresses.values()) - {winner}).pop()
     won_at, _, won_pid = next(attempt for attempt in attempts if attempt[1] == winner)
     lost_at = next(at for at, who, _ in attempts if who == loser)
-    # No end in the log yet means the lock is still held, which outlasts everything the log shows...
+    # No end in the log yet means the lock is still held, which outlasts everything the log shows. The log
+    # counts milliseconds, and both containers often try within the same one, so equal times are in order...
     held_until = ends.get(won_pid, "9999")
-    check(won_at < lost_at < held_until,
+    check(won_at <= lost_at <= held_until,
           f"{winner} held the lock from {won_at} to {ends.get(won_pid)}, across {loser}'s attempt at {lost_at}")
     check(due_queries and {who for _, who, _ in due_queries} == {winner},
           f"every due-feeds query came from {winner}: {[(at, who) for at, who, _ in due_queries]}")
-    check(feed_writes and all(who == winner and won_at < at < held_until for at, who, _ in feed_writes),
+    check(feed_writes and all(who == winner and won_at <= at <= held_until for at, who, _ in feed_writes),
           f"every feed write came from {winner} while it held the lock ({len(feed_writes)} writes)")
     logged = wait_for(lambda: {who: lines for who in addresses.values() if (lines := polled(who, since))} or None,
                       "the polling container to log its poll", timeout=90)
     for who, lines in logged.items():
         print(f"  {who} logs: {lines[-1]}")
     check(list(logged) == [winner], f"only {winner} logs a poll")
+
+
+def seconds(start, end):
+    """Seconds between two of PostgreSQL's log timestamps."""
+    return (datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds()
 
 
 def database_counts():
