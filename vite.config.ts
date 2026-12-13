@@ -24,7 +24,7 @@ export default defineConfig({
     },
     publicDir: false,
     plugins: lazyPlugins(() => [react(), tailwindcss(), readerPages(), shellApart()]),
-    // The page's policy allows fonts and images only from this server, so none is inlined as a data: address.
+    // The page's policy has no `data:` source for fonts or images, so nothing is inlined.
     build: { outDir: 'dist', assetsDir: 'reader/assets', assetsInlineLimit: 0 },
     test: {
         include: ['resources/js/**/*.test.{ts,tsx}'],

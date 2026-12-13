@@ -8,15 +8,16 @@ import {
     Outlet,
     redirect,
     type RouterHistory,
+    useRouter,
 } from '@tanstack/react-router';
 
-import { ApiError } from './api';
+import { ApiError, errorMessage } from './api';
 import { LoginPage } from './pages/login';
 import { ReaderLayout } from './pages/reader-layout';
 import { StreamPage } from './pages/stream';
 import { sessionQuery } from './queries';
-import { ALL, parseFeedId } from './stream';
-import { BUTTON } from './ui';
+import { ALL, parseFeedId, STARRED } from './stream';
+import { BUTTON, PageMessage } from './ui';
 
 /** Whether an account is signed in. Any failure other than "signed out" is left to the error page. */
 async function signedIn(client: QueryClient): Promise<boolean> {
@@ -72,7 +73,7 @@ const allRoute = createRoute({
 const starredRoute = createRoute({
     getParentRoute: () => readerRoute,
     path: '/starred',
-    component: () => <StreamPage stream={{ kind: 'starred' }} />,
+    component: () => <StreamPage stream={STARRED} />,
 });
 
 const feedRoute = createRoute({
@@ -95,29 +96,34 @@ const folderRoute = createRoute({
 
 function NotFound() {
     return (
-        <div className="mx-auto max-w-[46rem] px-5 pt-8 font-ui text-[14px] text-ink">
-            <h1 className="text-[24px] leading-tight font-semibold tracking-[-0.015em]">There's no page here</h1>
-            <p className="mt-1 mb-5 text-muted">The address may be mistyped, or the feed or folder may be gone.</p>
-            <Link to="/" className={BUTTON}>
-                Go to all articles
-            </Link>
-        </div>
+        <PageMessage
+            title="There's no page here"
+            action={
+                <Link to="/" className={BUTTON}>
+                    Go to all articles
+                </Link>
+            }
+        >
+            The address may be mistyped, or the feed or folder may be gone.
+        </PageMessage>
     );
 }
 
-function Failed({ error, reset }: ErrorComponentProps) {
+function Failed({ error }: ErrorComponentProps) {
+    const router = useRouter();
+
     return (
-        <div className="mx-auto max-w-[46rem] px-5 pt-8 font-ui text-[14px] text-ink">
-            <h1 className="text-[24px] leading-tight font-semibold tracking-[-0.015em]">offprint couldn't load</h1>
-            <p role="alert" className="mt-1 mb-5 text-muted">
-                {error instanceof ApiError
-                    ? error.message
-                    : "The server couldn't be reached. Check your connection and try again."}
-            </p>
-            <button type="button" className={BUTTON} onClick={reset}>
-                Try again
-            </button>
-        </div>
+        <PageMessage
+            title="offprint couldn't load"
+            action={
+                // The check that failed ran before the page, so the page has to be loaded again, not redrawn.
+                <button type="button" className={BUTTON} onClick={() => void router.invalidate()}>
+                    Try again
+                </button>
+            }
+        >
+            <p role="alert">{errorMessage(error)}</p>
+        </PageMessage>
     );
 }
 
@@ -137,8 +143,15 @@ export function createAppRouter(queryClient: QueryClient, history?: RouterHistor
     });
 }
 
+type AppRouter = ReturnType<typeof createAppRouter>;
+
+/** Go to the sign-in page from wherever the account was, so signing in again returns there. */
+export function openSignIn(router: AppRouter) {
+    void router.navigate({ to: '/login', search: { redirect: returnPath(router.state.location.href) } });
+}
+
 declare module '@tanstack/react-router' {
     interface Register {
-        router: ReturnType<typeof createAppRouter>;
+        router: AppRouter;
     }
 }

@@ -29,9 +29,9 @@ const weekday = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeri
 const dated = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 
 /** "Today", "Yesterday", "Monday 9 December", and the full date once it is most of a year back. */
-function dayLabel(iso: string, now = Date.now()): string {
+function dayLabel(iso: string): string {
     const date = new Date(iso);
-    const daysBack = Math.round((startOfDay(now) - startOfDay(date.getTime())) / DAY);
+    const daysBack = Math.round((startOfDay(Date.now()) - startOfDay(date.getTime())) / DAY);
     if (daysBack === 0) return 'Today';
     if (daysBack === 1) return 'Yesterday';
 
@@ -55,7 +55,6 @@ function startOfDay(time: number): number {
     return new Date(time).setHours(0, 0, 0, 0);
 }
 
-/** A sentence saying where a feed's polling stands. Only a failed fetch reads as a problem. */
 export function describeStatus(status: FeedStatus, now = Date.now()): string {
     switch (status.state) {
         case 'waiting':

@@ -8,7 +8,6 @@ import { FIELD, FormError, LABEL, PRIMARY } from '../ui';
 
 const route = getRouteApi('/login');
 
-/** Sign in with the account's email and password. Native readers use an app password instead. */
 export function LoginPage() {
     const router = useRouter();
     const search = route.useSearch();
@@ -23,6 +22,7 @@ export function LoginPage() {
 
     function submit(event: FormEvent) {
         event.preventDefault();
+        if (signIn.isPending) return;
         signIn.mutate(
             { email, password, remember },
             {
@@ -54,7 +54,7 @@ export function LoginPage() {
                         required
                         value={email}
                         onChange={(event) => setEmail(event.currentTarget.value)}
-                        className={`${FIELD} font-normal text-ink`}
+                        className={FIELD}
                     />
                 </label>
                 <label className={LABEL}>
@@ -66,7 +66,7 @@ export function LoginPage() {
                         required
                         value={password}
                         onChange={(event) => setPassword(event.currentTarget.value)}
-                        className={`${FIELD} font-normal text-ink`}
+                        className={FIELD}
                     />
                 </label>
                 <label className="flex items-center gap-2">

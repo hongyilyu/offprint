@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { parseFeedId, type Stream, streamFields, streamKey } from './stream';
+import { parseFeedId, type Stream, streamKey, streamSelection } from './stream';
 
 const streams: Stream[] = [
     { kind: 'all' },
@@ -14,11 +14,11 @@ test('no two streams share a cache key, even a folder named like another stream'
     expect(new Set(streams.map(streamKey)).size).toBe(streams.length);
 });
 
-test('each stream selects itself in a request to the server', () => {
-    expect(streams.map(streamFields)).toEqual([
+test('each stream selects itself in a request to the server, with a number for a feed', () => {
+    expect(streams.map(streamSelection)).toEqual([
         {},
-        { starred: 'true' },
-        { feed: '7' },
+        { starred: true },
+        { feed: 7 },
         { folder: 'feed:7' },
         { folder: 'starred' },
     ]);

@@ -1,65 +1,107 @@
-/** Reading the account's feeds and folders as the sidebar and a stream's heading need them. */
-
 import type { Folder, Subscription } from './api';
+import { describeStatus, plural } from './format';
 import type { Stream } from './stream';
 
 export type Library = { subscriptions: Subscription[]; folders: Folder[] };
 
+/** The account's folders, plus any folder a feed names that the folder list doesn't hold yet, as happens
+ * between filing a feed in a new folder and the next read of the folders. */
+function foldersOf(library: Library): Folder[] {
+    const known = new Set(library.folders.map((folder) => folder.name));
+    const named = new Set(library.subscriptions.map((feed) => feed.folder).filter((name) => name !== null));
+    const pending = [...named]
+        .filter((name) => !known.has(name))
+        .map((name) => ({ name, unread: unreadOf(feedsIn(library, name)) }));
+
+    return [...library.folders, ...pending];
+}
+
+function feedsIn(library: Library, folder: string | null): Subscription[] {
+    return library.subscriptions.filter((feed) => feed.folder === folder);
+}
+
+function unreadOf(feeds: Subscription[]): number {
+    return feeds.reduce((sum, feed) => sum + feed.unread, 0);
+}
+
 /** The feeds with no folder first, then each folder with its feeds. An empty folder is kept. */
 export function feedGroups(library: Library): { folder: Folder | null; feeds: Subscription[] }[] {
-    const unfiled = library.subscriptions.filter((feed) => feed.folder === null);
-    const filed = library.folders.map((folder) => ({
-        folder,
-        feeds: library.subscriptions.filter((feed) => feed.folder === folder.name),
-    }));
+    const unfiled = feedsIn(library, null);
+    const filed = foldersOf(library).map((folder) => ({ folder, feeds: feedsIn(library, folder.name) }));
 
     return unfiled.length > 0 ? [{ folder: null, feeds: unfiled }, ...filed] : filed;
 }
 
-export function feedIn(library: Library, feedId: number): Subscription | undefined {
-    return library.subscriptions.find((feed) => feed.feed_id === feedId);
-}
+/** Everything a stream's page and its sidebar link say about it. */
+export type StreamView = {
+    title: string;
+    /** The line under the title. `problem` says it reports a failure. */
+    summary: string;
+    problem: boolean;
+    /** null for the starred list, which the server doesn't count. */
+    unread: number | null;
+    /** Whether each article names its feed, which one feed's page doesn't need. */
+    namesFeeds: boolean;
+    /** What the page says when the stream holds no articles at all. */
+    empty: string;
+    settings: { kind: 'feed'; feed: Subscription } | { kind: 'folder'; name: string; feedCount: number } | null;
+    /** The failing feeds the page calls out: all of them on the front page, none elsewhere. */
+    failing: Subscription[];
+};
 
-export function failingFeeds(library: Library): Subscription[] {
-    return library.subscriptions.filter((feed) => feed.status.state === 'failing');
-}
+/** A stream as the library has it, or null for a feed or folder the account doesn't have. */
+export function streamView(library: Library, stream: Extract<Stream, { kind: 'all' | 'starred' }>): StreamView;
+export function streamView(library: Library, stream: Stream): StreamView | null;
+export function streamView(library: Library, stream: Stream): StreamView | null {
+    const nothingYet =
+        library.subscriptions.length === 0
+            ? 'You don\'t follow any feeds yet. Choose "Subscribe to a feed" to add one.'
+            : 'Nothing has arrived here yet. New articles appear after the next fetch.';
+    const list = { problem: false, namesFeeds: true, empty: nothingYet, settings: null, failing: [] };
 
-/** How many unread articles a stream holds, or null for the starred list, which the server doesn't count. */
-export function unreadIn(library: Library, stream: Stream): number | null {
     switch (stream.kind) {
-        case 'all':
-            return library.subscriptions.reduce((sum, feed) => sum + feed.unread, 0);
+        case 'all': {
+            const unread = unreadOf(library.subscriptions);
+            return {
+                ...list,
+                title: 'All articles',
+                summary: `${unread} unread across ${plural(library.subscriptions.length, 'feed')}`,
+                unread,
+                failing: library.subscriptions.filter((feed) => feed.status.state === 'failing'),
+            };
+        }
         case 'starred':
-            return null;
-        case 'feed':
-            return feedIn(library, stream.feedId)?.unread ?? 0;
-        case 'folder':
-            return library.folders.find((folder) => folder.name === stream.name)?.unread ?? 0;
-    }
-}
-
-/** Whether the feed or folder a stream names is in the library. The two lists always are. */
-export function holds(library: Library, stream: Stream): boolean {
-    switch (stream.kind) {
-        case 'all':
-        case 'starred':
-            return true;
-        case 'feed':
-            return feedIn(library, stream.feedId) !== undefined;
-        case 'folder':
-            return library.folders.some((folder) => folder.name === stream.name);
-    }
-}
-
-export function streamTitle(library: Library, stream: Stream): string {
-    switch (stream.kind) {
-        case 'all':
-            return 'All articles';
-        case 'starred':
-            return 'Starred';
-        case 'feed':
-            return feedIn(library, stream.feedId)?.title ?? 'Feed';
-        case 'folder':
-            return stream.name;
+            return {
+                ...list,
+                title: 'Starred',
+                summary: 'Articles you starred here or in your reader',
+                unread: null,
+                empty: 'Nothing is starred. Star an article here or in your reader to keep it.',
+            };
+        case 'feed': {
+            const feed = library.subscriptions.find((other) => other.feed_id === stream.feedId);
+            if (!feed) return null;
+            return {
+                ...list,
+                title: feed.title || feed.url,
+                summary: describeStatus(feed.status),
+                problem: feed.status.state === 'failing',
+                unread: feed.unread,
+                namesFeeds: false,
+                settings: { kind: 'feed', feed },
+            };
+        }
+        case 'folder': {
+            const folder = foldersOf(library).find((other) => other.name === stream.name);
+            if (!folder) return null;
+            const feedCount = feedsIn(library, folder.name).length;
+            return {
+                ...list,
+                title: folder.name,
+                summary: `${plural(feedCount, 'feed')}, ${folder.unread} unread`,
+                unread: folder.unread,
+                settings: { kind: 'folder', name: folder.name, feedCount },
+            };
+        }
     }
 }

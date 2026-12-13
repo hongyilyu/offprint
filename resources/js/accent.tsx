@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 /** The accent colours in app.css. Each is a full set of tokens under `[data-theme]`. */
 const ACCENTS = [
@@ -9,10 +9,24 @@ const ACCENTS = [
 ];
 const STORAGE_KEY = 'offprint-accent';
 
+// A browser can refuse storage outright, by a privacy setting or in some private windows. The accent then
+// lasts for the visit.
 function storedAccent(): string {
-    const stored = window.localStorage.getItem(STORAGE_KEY);
+    try {
+        const stored = window.localStorage.getItem(STORAGE_KEY);
+        return ACCENTS.find((accent) => accent.id === stored)?.id ?? ACCENTS[0].id;
+    } catch {
+        return ACCENTS[0].id;
+    }
+}
 
-    return ACCENTS.find((accent) => accent.id === stored)?.id ?? ACCENTS[0].id;
+function applyAccent(id: string) {
+    document.documentElement.dataset.theme = id;
+    try {
+        window.localStorage.setItem(STORAGE_KEY, id);
+    } catch {
+        // Kept for this visit only.
+    }
 }
 
 /** Colour the page with the accent this browser last chose, before anything is drawn. */
@@ -20,14 +34,8 @@ export function applyStoredAccent() {
     document.documentElement.dataset.theme = storedAccent();
 }
 
-/** Four swatches for choosing the accent colour. The choice is kept in this browser. */
 export function AccentPicker() {
     const [accent, setAccent] = useState(storedAccent);
-
-    useEffect(() => {
-        document.documentElement.dataset.theme = accent;
-        window.localStorage.setItem(STORAGE_KEY, accent);
-    }, [accent]);
 
     return (
         <div role="group" aria-label="Accent colour" className="flex items-center gap-0.5">
@@ -38,7 +46,10 @@ export function AccentPicker() {
                     title={`${name} accent`}
                     aria-label={`${name} accent`}
                     aria-pressed={id === accent}
-                    onClick={() => setAccent(id)}
+                    onClick={() => {
+                        applyAccent(id);
+                        setAccent(id);
+                    }}
                     className={`grid size-6 place-items-center rounded-full ${
                         id === accent ? 'ring-[1.5px] ring-ink ring-inset' : 'hover:bg-wash'
                     }`}

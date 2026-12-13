@@ -1,11 +1,12 @@
 import { cleanup } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 
-import { showNotice } from '../notices';
+// jsdom has no layout, so it reports the router's scroll restoration as "not implemented" on every navigation.
+window.scrollTo = () => {};
 
 afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
-    showNotice(null);
     window.localStorage.clear();
+    delete document.documentElement.dataset.theme;
 });

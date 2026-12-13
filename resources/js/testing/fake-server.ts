@@ -2,10 +2,12 @@ import { vi } from 'vitest';
 
 import type { Entry, FeedStatus, Subscription } from '../api';
 
-/** An in-memory stand-in for /web-api that answers `fetch` as the real server does, for one account. */
+/** An in-memory stand-in for /web-api that answers `fetch` as the handlers in `src/http/handlers/web_api/`
+ * do, for one account at a time. */
 
 type Feed = Omit<Subscription, 'unread'>;
-type Request = { method: string; path: string; body: unknown };
+type Sent = { method: string; path: string; body: Record<string, unknown> };
+type Answer = [status: number, body?: unknown];
 
 export const AS_OF = '2026-12-13T12:00:00Z';
 const fetched: FeedStatus = { state: 'fetched', at: '2026-12-13T11:50:00Z' };
@@ -37,9 +39,13 @@ function entry(id: number, feedId: number, title: string, state: Partial<Entry> 
     };
 }
 
-export function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
+const refusal = (field: string, message: string): Answer => [422, { message, errors: { [field]: [message] } }];
+const notFound: Answer = [404, { message: 'Not found.' }];
+
+export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: boolean; pageSize?: number } = {}) {
     const state = {
         signedIn,
+        user: { id: 1, name: 'Alice', email: 'alice@example.org' },
         folders: ['Systems', 'Empty'],
         feeds: [
             feed(1, 'Planner Hints', 'Systems'),
@@ -58,7 +64,8 @@ export function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
             entry(70, 1, 'Reading EXPLAIN output without guessing', { is_read: true }),
         ],
     };
-    const requests: Request[] = [];
+    const requests: Sent[] = [];
+    const refused = new Map<string, number>();
     let gate: Promise<void> | null = null;
 
     const unread = (keep: (item: Entry) => boolean) =>
@@ -77,16 +84,15 @@ export function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
         (fields.feed === undefined || item.feed_id === Number(fields.feed)) &&
         (typeof fields.folder !== 'string' || feedsIn(fields.folder).includes(item.feed_id)) &&
         (!fields.starred || item.is_starred);
+    const folderName = (raw: unknown) =>
+        typeof raw === 'string' && raw.trim() !== '' && raw.length <= 255 ? raw : null;
+    const file = (name: string) => {
+        if (!state.folders.includes(name)) state.folders.push(name);
+    };
 
-    function answer(method: string, url: URL, body: Record<string, unknown>): [number, unknown?] {
-        const [, resource, id, action] = url.pathname.replace('/web-api', '').split('/');
-        const route = `${method} /${resource}${id ? '/:id' : ''}${action ? `/${action}` : ''}`;
-
+    function answer(route: string, id: string, url: URL, body: Record<string, unknown>): Answer {
         if (route === 'POST /session') {
-            if (body.password !== 'password') {
-                const refused = 'These credentials do not match our records.';
-                return [422, { message: refused, errors: { email: [refused] } }];
-            }
+            if (body.password !== 'password') return refusal('email', 'These credentials do not match our records.');
             state.signedIn = true;
         } else if (!state.signedIn) {
             return [401, { message: 'Unauthenticated.' }];
@@ -95,7 +101,7 @@ export function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
         switch (route) {
             case 'GET /session':
             case 'POST /session':
-                return [200, { user: { id: 1, name: 'Alice', email: 'alice@example.org' } }];
+                return [200, { user: state.user }];
             case 'DELETE /session':
                 state.signedIn = false;
                 return [204];
@@ -104,32 +110,42 @@ export function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
             case 'POST /subscriptions': {
                 const address = String(body.url);
                 if (!address.startsWith('http')) {
-                    const refused = 'Enter the address of a feed on the public web, starting with http:// or https://.';
-                    return [422, { message: refused, errors: { url: [refused] } }];
+                    return refusal(
+                        'url',
+                        'Enter the address of a feed on the public web, starting with http:// or https://.',
+                    );
                 }
-                const folder = typeof body.folder === 'string' ? body.folder : null;
-                if (folder && !state.folders.includes(folder)) state.folders.push(folder);
+                const folder = body.folder === null || body.folder === undefined ? null : folderName(body.folder);
+                if (body.folder && !folder) return refusal('folder', 'A folder name can have at most 255 characters.');
+                if (folder) file(folder);
                 const added = { ...feed(state.feeds.length + 1, address, folder, { state: 'waiting' }), url: address };
                 state.feeds.push(added);
                 return [201, { feed_id: added.feed_id, title: added.title }];
             }
             case 'PATCH /subscriptions/:id': {
                 const changed = state.feeds.find((item) => item.feed_id === Number(id));
-                if (!changed) return [404, { message: 'Not found.' }];
+                if (!changed) return notFound;
+                if ('title' in body && (typeof body.title !== 'string' || body.title.trim() === '')) {
+                    return refusal('title', 'The title field is required.');
+                }
+                if ('folder' in body && body.folder !== null && !folderName(body.folder)) {
+                    return refusal('folder', 'A folder name can have at most 255 characters.');
+                }
                 if (typeof body.title === 'string') changed.title = body.title;
                 if ('folder' in body) {
-                    changed.folder = typeof body.folder === 'string' ? body.folder : null;
-                    if (changed.folder && !state.folders.includes(changed.folder)) state.folders.push(changed.folder);
+                    changed.folder = folderName(body.folder);
+                    if (changed.folder) file(changed.folder);
                 }
                 return [204];
             }
             case 'DELETE /subscriptions/:id':
+                if (!state.feeds.some((item) => item.feed_id === Number(id))) return notFound;
                 state.feeds = state.feeds.filter((item) => item.feed_id !== Number(id));
                 state.entries = state.entries.filter((item) => item.feed_id !== Number(id));
                 return [204];
             case 'POST /subscriptions/:id/refresh': {
                 const refreshed = state.feeds.find((item) => item.feed_id === Number(id));
-                if (!refreshed) return [404, { message: 'Not found.' }];
+                if (!refreshed) return notFound;
                 refreshed.status = { state: 'fetched', at: AS_OF };
                 return [200, subscription(refreshed)];
             }
@@ -144,27 +160,37 @@ export function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
                 ];
             case 'PATCH /folders/:id': {
                 const from = decodeURIComponent(id);
-                state.folders = state.folders.map((name) => (name === from ? String(body.name) : name));
-                for (const item of state.feeds) if (item.folder === from) item.folder = String(body.name);
+                const to = folderName(body.name);
+                if (!to) return refusal('name', 'A folder name can have at most 255 characters.');
+                if (!state.folders.includes(from)) return notFound;
+                if (to !== from && state.folders.includes(to))
+                    return refusal('name', 'You already have a folder with this name.');
+                state.folders = state.folders.map((name) => (name === from ? to : name));
+                for (const item of state.feeds) if (item.folder === from) item.folder = to;
                 return [204];
             }
             case 'DELETE /folders/:id': {
                 const removed = decodeURIComponent(id);
+                if (!state.folders.includes(removed)) return notFound;
                 state.folders = state.folders.filter((name) => name !== removed);
                 for (const item of state.feeds) if (item.folder === removed) item.folder = null;
                 return [204];
             }
             case 'GET /entries': {
                 const fields = Object.fromEntries(url.searchParams);
-                const entries = state.entries
+                const after = fields.after === undefined ? Infinity : Number(fields.after);
+                const matching = state.entries
                     .filter(selected(fields))
                     .filter((item) => fields.unread !== 'true' || !item.is_read)
-                    .map(listed);
-                return [200, { entries, next: null, as_of: AS_OF }];
+                    .filter((item) => item.id < after)
+                    .toSorted((a, b) => b.id - a.id);
+                const page = matching.slice(0, pageSize);
+                const next = matching.length > pageSize ? (page.at(-1)?.id ?? null) : null;
+                return [200, { entries: page.map(listed), next, as_of: AS_OF }];
             }
             case 'PATCH /entries/:id/state': {
                 const changed = state.entries.find((item) => item.id === Number(id));
-                if (!changed) return [404, { message: 'Not found.' }];
+                if (!changed) return notFound;
                 if (typeof body.read === 'boolean') changed.is_read = body.read;
                 if (typeof body.starred === 'boolean') changed.is_starred = body.starred;
                 return [200, listed(changed)];
@@ -175,7 +201,7 @@ export function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
                 }
                 return [204];
             default:
-                return [404, { message: 'Not found.' }];
+                return notFound;
         }
     }
 
@@ -183,18 +209,19 @@ export function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
         const method = init.method ?? 'GET';
         const url = new URL(input, 'http://offprint.test');
         const body = typeof init.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+        const [, resource, id = '', action] = url.pathname.replace('/web-api', '').split('/');
+        const route = `${method} /${resource}${id ? '/:id' : ''}${action ? `/${action}` : ''}`;
         requests.push({ method, path: url.pathname.replace('/web-api', '') + url.search, body });
         if (method !== 'GET' && gate) await gate;
 
-        const [status, json] = answer(method, url, body);
-        return new Response(json === undefined ? null : JSON.stringify(json), { status });
+        const status = refused.get(route);
+        const [code, json] = status ? [status, { message: `Refused with ${status}.` }] : answer(route, id, url, body);
+        return new Response(json === undefined ? null : JSON.stringify(json), { status: code });
     });
 
     return {
         state,
-        /** Every request so far, oldest first. */
         requests,
-        /** The writes so far, as "METHOD /path". */
         writes: () => requests.filter((request) => request.method !== 'GET'),
         /** Hold every write until the returned function is called, as a slow connection would. */
         holdWrites() {
@@ -206,6 +233,12 @@ export function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
                 gate = null;
                 release();
             };
+        },
+        /** Answer a route such as "PATCH /entries/:id/state" with `status` until the returned function is
+         * called. */
+        refuse(route: string, status: number) {
+            refused.set(route, status);
+            return () => void refused.delete(route);
         },
     };
 }

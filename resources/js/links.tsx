@@ -1,7 +1,24 @@
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link, linkOptions, useNavigate } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
 import type { Stream } from './stream';
+
+/** The id of the region that holds a page's articles, for moving the keyboard to it. */
+export const ARTICLES_ID = 'articles';
+
+/** Where a stream's page lives. The router reads the same addresses back into streams. */
+function streamTarget(stream: Stream) {
+    switch (stream.kind) {
+        case 'all':
+            return linkOptions({ to: '/' });
+        case 'starred':
+            return linkOptions({ to: '/starred' });
+        case 'feed':
+            return linkOptions({ to: '/feeds/$feedId', params: { feedId: String(stream.feedId) } });
+        case 'folder':
+            return linkOptions({ to: '/folders/$name', params: { name: stream.name } });
+    }
+}
 
 /** A link to a stream's page that keeps the "unread only" choice. It marks itself while its page is open. */
 export function StreamLink({
@@ -18,57 +35,32 @@ export function StreamLink({
     label?: string;
     children: ReactNode;
 }) {
-    const shared = {
-        className,
-        onClick,
-        'aria-label': label,
-        search: true,
-        activeOptions: { exact: true, includeSearch: false },
-    } as const;
-
-    switch (stream.kind) {
-        case 'all':
-            return (
-                <Link to="/" {...shared}>
-                    {children}
-                </Link>
-            );
-        case 'starred':
-            return (
-                <Link to="/starred" {...shared}>
-                    {children}
-                </Link>
-            );
-        case 'feed':
-            return (
-                <Link to="/feeds/$feedId" params={{ feedId: String(stream.feedId) }} {...shared}>
-                    {children}
-                </Link>
-            );
-        case 'folder':
-            return (
-                <Link to="/folders/$name" params={{ name: stream.name }} {...shared}>
-                    {children}
-                </Link>
-            );
-    }
+    return (
+        <Link
+            {...streamTarget(stream)}
+            search
+            activeOptions={{ exact: true, includeSearch: false }}
+            className={className}
+            onClick={onClick}
+            aria-label={label}
+        >
+            {children}
+        </Link>
+    );
 }
 
-/** Go to a stream's page. `replace` swaps the current history entry, for a page whose address just changed. */
+/** Go to a stream's page from code, after a change that moved or removed the page the account was on.
+ * `replace` swaps the current history entry. Whatever held the keyboard is usually gone with the old page, so
+ * the keyboard moves to the articles. */
 export function useOpenStream(): (stream: Stream, options?: { replace?: boolean }) => void {
     const navigate = useNavigate();
 
-    return (stream, options) => {
-        const shared = { search: true, replace: options?.replace } as const;
-        switch (stream.kind) {
-            case 'all':
-                return void navigate({ to: '/', ...shared });
-            case 'starred':
-                return void navigate({ to: '/starred', ...shared });
-            case 'feed':
-                return void navigate({ to: '/feeds/$feedId', params: { feedId: String(stream.feedId) }, ...shared });
-            case 'folder':
-                return void navigate({ to: '/folders/$name', params: { name: stream.name }, ...shared });
-        }
-    };
+    return (stream, options) =>
+        void navigate({ ...streamTarget(stream), search: true, replace: options?.replace }).then(() =>
+            requestAnimationFrame(() => {
+                if (!document.activeElement?.isConnected || document.activeElement === document.body) {
+                    document.getElementById(ARTICLES_ID)?.focus();
+                }
+            }),
+        );
 }

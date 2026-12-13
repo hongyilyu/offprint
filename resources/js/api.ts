@@ -1,7 +1,6 @@
-/** The browser API under /web-api: its JSON shapes, and one fetch wrapper that sends the CSRF header. The
- * shapes follow `src/http/handlers/web_api/`. */
+/** Shapes follow `src/http/handlers/web_api/`. */
 
-import { type Stream, streamFields } from './stream';
+import { type Stream, streamSelection } from './stream';
 
 type User = { id: number; name: string; email: string };
 
@@ -49,16 +48,21 @@ export type StateChange = { read?: boolean; starred?: boolean };
 /** A rename, a move to a folder, or a move out of any folder with `folder: null`. A field left out stays. */
 export type SubscriptionChange = { title?: string; folder?: string | null };
 
-/** A response other than 2xx, with the server's message and, for a 422, each field's errors. */
 export class ApiError extends Error {
     constructor(
         readonly status: number,
         message: string,
+        /** For a 422, each refused field's messages. */
         readonly errors: Record<string, string[]> = {},
-        readonly retryAfter: number | null = null,
     ) {
         super(message);
     }
+}
+
+/** The article's address when it is a web page. A feed can carry any scheme, and only these are safe to
+ * offer as a link. */
+export function entryLink(entry: Entry): string | null {
+    return entry.url && /^https?:\/\//i.test(entry.url) ? entry.url : null;
 }
 
 export const api = {
@@ -82,14 +86,15 @@ export const api = {
     deleteFolder: (name: string) => send('DELETE', `/folders/${encodeURIComponent(name)}`),
 
     entries: (stream: Stream, unreadOnly: boolean, after: number | null) => {
-        const query = new URLSearchParams(streamFields(stream));
+        const query = new URLSearchParams();
+        for (const [field, value] of Object.entries(streamSelection(stream))) query.set(field, String(value));
         if (unreadOnly) query.set('unread', 'true');
         if (after !== null) query.set('after', String(after));
         return request<EntryPage>('GET', `/entries?${query}`);
     },
     changeState: (entryId: number, change: StateChange) => request<Entry>('PATCH', `/entries/${entryId}/state`, change),
     markStreamRead: (stream: Stream, cutoff: string) =>
-        send('POST', '/stream-reads', { ...streamFields(stream), cutoff }),
+        send('POST', '/stream-reads', { ...streamSelection(stream), cutoff }),
 };
 
 /** A request whose 2xx answer is JSON. The server and this file ship in one binary, so the shape is trusted
@@ -100,7 +105,6 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     return (await response.json()) as T;
 }
 
-/** A request whose 2xx answer has no body worth reading. */
 async function send(method: string, path: string, body?: unknown): Promise<void> {
     await call(method, path, body);
 }
@@ -128,9 +132,8 @@ async function apiError(response: Response): Promise<ApiError> {
         'message' in body && typeof body.message === 'string'
             ? body.message
             : `The server answered ${response.status}.`;
-    const retryAfter = Number(response.headers.get('retry-after')) || null;
 
-    return new ApiError(response.status, message, 'errors' in body ? fieldErrors(body.errors) : {}, retryAfter);
+    return new ApiError(response.status, message, 'errors' in body ? fieldErrors(body.errors) : {});
 }
 
 function fieldErrors(errors: unknown): Record<string, string[]> {
@@ -144,9 +147,14 @@ function fieldErrors(errors: unknown): Record<string, string[]> {
     );
 }
 
+/** Whether the server refused this field, so a form can mark the field and not its neighbours. */
+export function refusedField(error: Error | null, field: string): boolean {
+    return error instanceof ApiError && field in error.errors;
+}
+
 /** What went wrong, in words to show: the first error on one of the named fields, the server's message, or a
  * sentence saying the server couldn't be reached. */
-export function errorMessage(error: Error, ...fields: string[]): string {
+export function errorMessage(error: unknown, ...fields: string[]): string {
     if (!(error instanceof ApiError)) return "The server couldn't be reached. Check your connection and try again.";
     for (const field of fields) {
         const message = error.errors[field]?.[0];

@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest';
 
-import { api, ApiError, errorMessage, xsrfToken } from './api';
+import { api, ApiError, type Entry, entryLink, errorMessage, refusedField, xsrfToken } from './api';
 
 test('the CSRF token is read from its cookie and decoded', () => {
     expect(xsrfToken('laravel_session=abc; XSRF-TOKEN=to%3Dken%3D; other=1')).toBe('to=ken=');
@@ -30,19 +30,37 @@ test('a folder name is safe in an address whatever it holds', async () => {
     expect(fetch.mock.calls[0]).toContain('/web-api/folders/a%2Fb%20%3F%23');
 });
 
-test("a refusal carries the server's message, its field errors and how long to wait", async () => {
+test("a refusal carries the server's message and each refused field's errors", async () => {
     const refusal = { message: 'The url field is wrong.', errors: { url: ['Enter the address of a feed.'] } };
-    vi.stubGlobal(
-        'fetch',
-        async () => new Response(JSON.stringify(refusal), { status: 422, headers: { 'Retry-After': '30' } }),
-    );
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify(refusal), { status: 422 }));
 
-    const error = await api.subscribe({ url: 'nope', folder: null }).catch((caught: unknown) => caught);
+    const error = await api.subscribe({ url: 'nope', folder: null }).catch((caught: Error) => caught);
 
     expect(error).toBeInstanceOf(ApiError);
-    expect(error).toMatchObject({ status: 422, retryAfter: 30, errors: refusal.errors });
-    expect(errorMessage(error as ApiError, 'folder', 'url')).toBe('Enter the address of a feed.');
-    expect(errorMessage(error as ApiError, 'folder')).toBe('The url field is wrong.');
+    expect(error).toMatchObject({ status: 422, errors: refusal.errors });
+    expect(errorMessage(error, 'folder', 'url')).toBe('Enter the address of a feed.');
+    expect(errorMessage(error, 'folder')).toBe('The url field is wrong.');
+    expect([refusedField(error as Error, 'url'), refusedField(error as Error, 'folder')]).toEqual([true, false]);
+});
+
+test('marking a stream read sends the feed as a number', async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetch);
+
+    await api.markStreamRead({ kind: 'feed', feedId: 7 }, '2026-12-13T12:00:00Z');
+
+    expect(fetch.mock.calls[0]).toMatchObject([
+        '/web-api/stream-reads',
+        { body: '{"feed":7,"cutoff":"2026-12-13T12:00:00Z"}' },
+    ]);
+});
+
+test('only a web address is offered as an article link', () => {
+    const entry = { url: 'https://feeds.test/a' } as Entry;
+    const others = ['javascript:alert(1)', 'data:text/html,x', 'ftp://feeds.test/a', '//feeds.test/a', null];
+
+    expect(entryLink(entry)).toBe('https://feeds.test/a');
+    expect(others.map((url) => entryLink({ ...entry, url }))).toEqual([null, null, null, null, null]);
 });
 
 test('an answer that is not JSON still makes a readable error', async () => {

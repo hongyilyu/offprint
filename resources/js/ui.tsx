@@ -1,17 +1,16 @@
 import { Autocomplete } from '@base-ui/react/autocomplete';
 import { Dialog } from '@base-ui/react/dialog';
-import { type ReactNode, useState } from 'react';
-
-/** The few controls every page shares. */
+import { type ReactNode, type RefObject, useState } from 'react';
 
 const CONTROL =
-    'inline-flex h-8 shrink-0 items-center justify-center rounded-md px-3 text-[13px] font-medium whitespace-nowrap';
-export const BUTTON = `${CONTROL} border border-rule bg-surface hover:bg-wash disabled:opacity-45`;
-export const PRIMARY = `${CONTROL} border border-accent bg-accent text-accent-ink hover:opacity-90 disabled:opacity-45`;
-export const QUIET = `${CONTROL} text-muted hover:bg-wash hover:text-ink disabled:opacity-45`;
+    'inline-flex h-8 shrink-0 items-center justify-center rounded-md px-3 text-[13px] font-medium whitespace-nowrap disabled:opacity-45 aria-disabled:cursor-default aria-disabled:opacity-45';
+export const BUTTON = `${CONTROL} border border-rule bg-surface hover:bg-wash`;
+export const PRIMARY = `${CONTROL} border border-accent bg-accent text-accent-ink hover:opacity-90`;
+export const QUIET = `${CONTROL} text-muted hover:bg-wash hover:text-ink`;
 export const DANGER = `${BUTTON} text-alert`;
+const DESTROY = `${CONTROL} border border-alert bg-alert text-surface hover:opacity-90`;
 export const FIELD =
-    'h-8 rounded-md border border-rule bg-surface px-2.5 text-[14px] placeholder:text-muted hover:border-muted focus:border-accent aria-[invalid=true]:border-alert';
+    'h-8 w-full rounded-md border border-field bg-surface px-2.5 text-[14px] font-normal text-ink placeholder:text-muted hover:border-muted focus:border-accent aria-[invalid=true]:border-alert';
 export const LABEL = 'grid gap-1 text-[12px] font-medium text-muted';
 
 export function Segmented<Value extends string>({
@@ -46,16 +45,36 @@ export function Segmented<Value extends string>({
     );
 }
 
-/** A dialog over the page. Escape, the Close button and a click outside it all close it. */
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+/** A dialog over the page. While `busy`, it stays open: what follows its request, such as opening another
+ * page, is done by the form inside it. `initialFocus` is the field to start in. */
+export function Modal({
+    title,
+    onClose,
+    busy = false,
+    initialFocus,
+    children,
+}: {
+    title: string;
+    onClose: () => void;
+    busy?: boolean;
+    initialFocus?: RefObject<HTMLElement | null>;
+    children: ReactNode;
+}) {
     return (
-        <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
+        <Dialog.Root open onOpenChange={(open) => !open && !busy && onClose()}>
             <Dialog.Portal>
                 <Dialog.Backdrop className="fixed inset-0 bg-black/40" />
-                <Dialog.Popup className="fixed top-1/2 left-1/2 max-h-[calc(100dvh-2rem)] w-[min(34rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-rule bg-surface p-5 font-ui text-[14px] text-ink shadow-[0_16px_48px_rgb(0_0_0/0.22)]">
+                <Dialog.Popup
+                    initialFocus={initialFocus}
+                    className="fixed top-1/2 left-1/2 max-h-[calc(100dvh-2rem)] w-[min(34rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-rule bg-surface p-5 font-ui text-[14px] text-ink shadow-[0_16px_48px_rgb(0_0_0/0.22)]"
+                >
                     <div className="mb-4 flex items-start justify-between gap-4">
-                        <Dialog.Title className="text-[17px] leading-tight font-semibold">{title}</Dialog.Title>
-                        <Dialog.Close className={QUIET}>Close</Dialog.Close>
+                        <Dialog.Title className="text-[17px] leading-tight font-semibold wrap-anywhere">
+                            {title}
+                        </Dialog.Title>
+                        <Dialog.Close className={QUIET} disabled={busy}>
+                            Close
+                        </Dialog.Close>
                     </div>
                     {children}
                 </Dialog.Popup>
@@ -70,12 +89,12 @@ export function FolderInput({
     folders,
     value,
     onChange,
-    invalid = false,
+    invalid,
 }: {
     folders: string[];
     value: string;
     onChange: (value: string) => void;
-    invalid?: boolean;
+    invalid: boolean;
 }) {
     const [open, setOpen] = useState(false);
     const typed = value.trim().toLowerCase();
@@ -92,11 +111,7 @@ export function FolderInput({
             onOpenChange={setOpen}
             openOnInputClick
         >
-            <Autocomplete.Input
-                placeholder="No folder"
-                aria-invalid={invalid}
-                className={`${FIELD} w-full font-normal text-ink`}
-            />
+            <Autocomplete.Input placeholder="No folder" aria-invalid={invalid} className={FIELD} />
             <Autocomplete.Portal>
                 <Autocomplete.Positioner sideOffset={4} className="z-10 outline-hidden">
                     <Autocomplete.Popup className="w-(--anchor-width) rounded-md border border-rule bg-surface font-ui text-[14px] text-ink shadow-[0_8px_24px_rgb(0_0_0/0.16)]">
@@ -105,7 +120,7 @@ export function FolderInput({
                                 <Autocomplete.Item
                                     key={folder}
                                     value={folder}
-                                    className="cursor-default px-2.5 py-1.5 select-none data-highlighted:bg-selected"
+                                    className="cursor-default truncate px-2.5 py-1.5 select-none data-highlighted:bg-selected"
                                 >
                                     {folder}
                                 </Autocomplete.Item>
@@ -118,11 +133,50 @@ export function FolderInput({
     );
 }
 
-/** What a form says when the server refuses it. */
 export function FormError({ children }: { children: ReactNode }) {
     return (
         <p role="alert" className="text-[13px] text-alert empty:hidden">
             {children}
         </p>
+    );
+}
+
+/** The question a destructive button asks before it acts. Focus starts on Cancel, which reads the question. */
+export function Confirm({
+    question,
+    action,
+    busy,
+    onConfirm,
+    onCancel,
+}: {
+    question: string;
+    action: string;
+    busy: boolean;
+    onConfirm: () => void;
+    onCancel: () => void;
+}) {
+    return (
+        <>
+            <span id="confirm-question" className="mr-auto">
+                {question}
+            </span>
+            <button type="button" autoFocus aria-describedby="confirm-question" className={BUTTON} onClick={onCancel}>
+                Cancel
+            </button>
+            <button type="button" className={DESTROY} disabled={busy} onClick={onConfirm}>
+                {action}
+            </button>
+        </>
+    );
+}
+
+/** A page that has only something to say and one thing to do about it. */
+export function PageMessage({ title, children, action }: { title: string; children: ReactNode; action: ReactNode }) {
+    return (
+        <div className="mx-auto max-w-[46rem] px-5 pt-8 font-ui text-[14px] text-ink">
+            <h1 className="text-[24px] leading-tight font-semibold tracking-[-0.015em]">{title}</h1>
+            <div className="mt-1 mb-5 text-muted">{children}</div>
+            {action}
+        </div>
     );
 }

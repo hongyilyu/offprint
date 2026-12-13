@@ -15,6 +15,7 @@
     --color-surface: #ffffff;
     --color-wash: #eceff3;
     --color-rule: #e1e5ea;
+    --color-field: #8a93a0;
     --color-ink: #171a1f;
     --color-muted: #5f6772;
     --color-accent: #2563eb;
@@ -33,6 +34,7 @@
     --color-surface: #ffffff;
     --color-wash: #eceff3;
     --color-rule: #e1e5ea;
+    --color-field: #8a93a0;
     --color-ink: #171a1f;
     --color-muted: #5f6772;
     --color-accent: #2563eb;
@@ -46,6 +48,7 @@
     --color-surface: #ffffff;
     --color-wash: #ececec;
     --color-rule: #e2e2e2;
+    --color-field: #8c8c8c;
     --color-ink: #171717;
     --color-muted: #666666;
     --color-accent: #171717;
@@ -59,6 +62,7 @@
     --color-surface: #ffffff;
     --color-wash: #ededef;
     --color-rule: #e3e3e6;
+    --color-field: #8e8e94;
     --color-ink: #1b1b1d;
     --color-muted: #65656b;
     --color-accent: #c2410c;
@@ -72,6 +76,7 @@
     --color-surface: #ffffff;
     --color-wash: #e9eeeb;
     --color-rule: #dfe5e1;
+    --color-field: #84918a;
     --color-ink: #17201b;
     --color-muted: #5c6861;
     --color-accent: #15734a;
@@ -87,6 +92,7 @@
         --color-surface: #171a1f;
         --color-wash: #22262d;
         --color-rule: #2b3038;
+        --color-field: #6b7380;
         --color-ink: #e6e8ec;
         --color-muted: #99a1ad;
         --color-accent: #6ea1f7;
@@ -102,6 +108,7 @@
         --color-surface: #171717;
         --color-wash: #232323;
         --color-rule: #2e2e2e;
+        --color-field: #737373;
         --color-ink: #ededed;
         --color-muted: #a0a0a0;
         --color-accent: #ededed;
@@ -115,6 +122,7 @@
         --color-surface: #19191b;
         --color-wash: #252527;
         --color-rule: #303033;
+        --color-field: #75757b;
         --color-ink: #ebebed;
         --color-muted: #a1a1a8;
         --color-accent: #fb923c;
@@ -128,6 +136,7 @@
         --color-surface: #161b18;
         --color-wash: #212824;
         --color-rule: #2a332e;
+        --color-field: #6c7a72;
         --color-ink: #e5ebe7;
         --color-muted: #97a39c;
         --color-accent: #5fcf94;
@@ -147,9 +156,7 @@
         outline-offset: 2px;
     }
 
-    button,
-    summary,
-    select {
+    button {
         cursor: pointer;
     }
 
