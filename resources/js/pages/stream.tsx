@@ -6,8 +6,8 @@ import { entryLink, errorMessage, type Subscription } from '../api';
 import { FeedSettingsDialog, FolderSettingsDialog } from '../dialogs';
 import type { AskedPage, ShownEntry } from '../entry-changes';
 import { ago, byDay, describeStatus } from '../format';
-import { isFailing, type Library, streamView, type StreamView } from '../library';
-import { focusArticles, StreamLink, useOpenStream } from '../links';
+import { type Library, streamView, type StreamView } from '../library';
+import { StreamLink, useKeyboardHandOff, useOpenStream } from '../links';
 import { Star } from '../marks';
 import {
     entriesQuery,
@@ -142,7 +142,7 @@ function ArticleList({
     empty,
     namesFeeds,
 }: {
-    entries: UseInfiniteQueryResult<InfiniteData<AskedPage>>;
+    entries: Entries;
     articles: ShownEntry[];
     /** What to say when the stream lists nothing. */
     empty: string;
@@ -150,40 +150,12 @@ function ArticleList({
 }) {
     return (
         <>
-            {entries.isRefetchError && (
-                <p role="alert" className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-alert">
-                    <span className="min-w-0 flex-1 basis-56">
-                        This list may be out of date. {errorMessage(entries.error)}
-                    </span>
-                    <Button
-                        className={BUTTON}
-                        unavailable={entries.isRefetching}
-                        // When it works this notice goes, and the keyboard with it.
-                        onClick={() => void entries.refetch().then(({ isSuccess }) => isSuccess && focusArticles())}
-                    >
-                        Read it again
-                    </Button>
-                </p>
-            )}
+            {entries.isRefetchError && <StaleList entries={entries} />}
 
             <div className="-mx-3 mt-2">
                 {entries.data === undefined ? (
                     entries.isError ? (
-                        <div className="px-3 py-8">
-                            <p role="alert" className="mb-2 text-alert">
-                                The articles couldn't load. {errorMessage(entries.error)}
-                            </p>
-                            <button
-                                type="button"
-                                className={BUTTON}
-                                onClick={() => {
-                                    void entries.refetch();
-                                    focusArticles();
-                                }}
-                            >
-                                Try again
-                            </button>
-                        </div>
+                        <ListFailure entries={entries} />
                     ) : (
                         <p className="px-3 py-8 text-muted">Loading articles</p>
                     )
@@ -201,31 +173,64 @@ function ArticleList({
                                 </ul>
                             </section>
                         ))}
-                        {entries.hasNextPage && (
-                            <div className="flex flex-wrap items-center gap-3 px-3 pt-4">
-                                <Button
-                                    className={BUTTON}
-                                    unavailable={entries.isFetchingNextPage}
-                                    // When the last articles arrive this button goes, and the keyboard with it.
-                                    onClick={() =>
-                                        void entries.fetchNextPage().then(({ hasNextPage }) => {
-                                            if (!hasNextPage) focusArticles();
-                                        })
-                                    }
-                                >
-                                    {entries.isFetchingNextPage ? 'Loading older articles' : 'Show older articles'}
-                                </Button>
-                                {entries.isFetchNextPageError && (
-                                    <span role="alert" className="text-alert">
-                                        The older articles couldn't load. {errorMessage(entries.error)}
-                                    </span>
-                                )}
-                            </div>
-                        )}
+                        {entries.hasNextPage && <OlderArticles entries={entries} />}
                     </>
                 )}
             </div>
         </>
+    );
+}
+
+type Entries = UseInfiniteQueryResult<InfiniteData<AskedPage>>;
+
+/** Said above a list whose re-read failed. The rows under it are as they were last read. */
+function StaleList({ entries }: { entries: Entries }) {
+    const notice = useKeyboardHandOff<HTMLParagraphElement>();
+
+    return (
+        <p ref={notice} role="alert" className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-alert">
+            <span className="min-w-0 flex-1 basis-56">This list may be out of date. {errorMessage(entries.error)}</span>
+            <Button className={BUTTON} unavailable={entries.isRefetching} onClick={() => void entries.refetch()}>
+                Read it again
+            </Button>
+        </p>
+    );
+}
+
+/** Stands in for a list that couldn't be read at all. */
+function ListFailure({ entries }: { entries: Entries }) {
+    const failure = useKeyboardHandOff<HTMLDivElement>();
+
+    return (
+        <div ref={failure} className="px-3 py-8">
+            <p role="alert" className="mb-2 text-alert">
+                The articles couldn't load. {errorMessage(entries.error)}
+            </p>
+            <button type="button" className={BUTTON} onClick={() => void entries.refetch()}>
+                Try again
+            </button>
+        </div>
+    );
+}
+
+function OlderArticles({ entries }: { entries: Entries }) {
+    const more = useKeyboardHandOff<HTMLDivElement>();
+
+    return (
+        <div ref={more} className="flex flex-wrap items-center gap-3 px-3 pt-4">
+            <Button
+                className={BUTTON}
+                unavailable={entries.isFetchingNextPage}
+                onClick={() => void entries.fetchNextPage()}
+            >
+                {entries.isFetchingNextPage ? 'Loading older articles' : 'Show older articles'}
+            </Button>
+            {entries.isFetchNextPageError && (
+                <span role="alert" className="text-alert">
+                    The older articles couldn't load. {errorMessage(entries.error)}
+                </span>
+            )}
+        </div>
     );
 }
 
@@ -246,9 +251,11 @@ function FailingFeeds({ feeds }: { feeds: Subscription[] }) {
 
 function FailingFeed({ feed }: { feed: Subscription }) {
     const refresh = useRefreshFeed(feed.feed_id);
+    // A feed that is fetched leaves this list, and its button with it.
+    const row = useKeyboardHandOff<HTMLLIElement>();
 
     return (
-        <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1">
+        <li ref={row} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1">
             <span className="min-w-0 flex-1 basis-56">
                 <StreamLink
                     stream={{ kind: 'feed', feedId: feed.feed_id }}
@@ -264,13 +271,7 @@ function FailingFeed({ feed }: { feed: Subscription }) {
                 className={BUTTON}
                 aria-label={`Try ${feed.title} again`}
                 unavailable={refresh.isPending}
-                // A feed that is fetched leaves this list, and its button with it.
-                onClick={() =>
-                    void refresh.mutateAsync().then(
-                        (row) => !isFailing(row) && focusArticles(),
-                        () => {},
-                    )
-                }
+                onClick={() => refresh.mutate()}
             >
                 {refresh.isPending ? 'Fetching' : 'Try again'}
             </Button>

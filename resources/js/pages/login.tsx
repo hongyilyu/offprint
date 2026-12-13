@@ -4,7 +4,8 @@ import { type FormEvent, useEffect, useState } from 'react';
 import { errorMessage, refusedField } from '../api';
 import { Wordmark } from '../marks';
 import { useSignIn } from '../queries';
-import { useStartOver } from '../starting-over';
+import { signedInAddress } from '../router';
+import { useStartingOverForgotten, useStartOver } from '../starting-over';
 import { Button, FIELD, FormError, LABEL, PRIMARY } from '../ui';
 
 const route = getRouteApi('/login');
@@ -14,6 +15,7 @@ export function LoginPage() {
     const search = route.useSearch();
     const signIn = useSignIn();
     const startOver = useStartOver();
+    useStartingOverForgotten();
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [remember, setRemember] = useState(false);
@@ -27,7 +29,7 @@ export function LoginPage() {
         if (signIn.isPending) return;
         signIn.mutate(
             { email, password, remember },
-            { onSuccess: () => startOver(`${router.basepath}${search.redirect ?? ''}`) },
+            { onSuccess: () => startOver(signedInAddress(router, search.redirect)) },
         );
     }
 

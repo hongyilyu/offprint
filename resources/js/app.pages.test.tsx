@@ -159,6 +159,27 @@ test('a list that keeps failing after marking all read is asked for once more, n
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('main')));
 });
 
+test('when the out-of-date notice goes by itself while it holds the keyboard, the keyboard moves to the articles', async () => {
+    const server = fakeServer({ pageSize: 1 });
+    const { user } = openApp('/feeds/1');
+    await screen.findByText(PLANNER);
+    const release = server.hold('GET /entries');
+    await user.click(screen.getByRole('button', { name: 'Show older articles' }));
+    await user.click(screen.getByRole('button', { name: 'Mark all read' }));
+    await waitFor(() => expect(server.state.entries[0].is_read).toBe(true));
+    const answer = server.refuse('GET /entries', 400, 5);
+    release();
+    await screen.findByText(/This list may be out of date\./);
+    screen.getByRole('button', { name: 'Read it again' }).focus();
+
+    // The page reads the list again when it is shown again, with nothing pressed.
+    answer();
+    window.dispatchEvent(new Event('visibilitychange'));
+
+    await waitFor(() => expect(screen.queryByText(/This list may be out of date\./)).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole('main'));
+});
+
 test('the unread list says so when everything is read', async () => {
     const server = fakeServer();
     for (const entry of server.state.entries) entry.is_read = true;

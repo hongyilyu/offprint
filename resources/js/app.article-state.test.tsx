@@ -204,6 +204,46 @@ test('a list asked for while a change is on its way, and landing after its answe
     expect(await screen.findByText(PLANNER)).toBeTruthy();
 });
 
+test('older articles being loaded on a list that is read again for an answered change still arrive', async () => {
+    const server = fakeServer({ pageSize: 1 });
+    const { user } = openApp('/feeds/1');
+    await screen.findByText(PLANNER);
+    await user.click(screen.getByRole('button', { name: 'Show older articles' }));
+    await screen.findByText(EXPLAIN);
+    const answer = server.hold('PATCH /entries/:id/state');
+    await user.click(await star(EXPLAIN));
+
+    // All articles opens on its newest article, so it doesn't hold the one that was starred.
+    await user.click(sidebar().getByRole('link', { name: /^All articles/ }));
+    await screen.findByRole('button', { name: 'Show older articles' });
+    const older = server.hold('GET /entries');
+    await user.click(screen.getByRole('button', { name: 'Show older articles' }));
+    await waitFor(() => expect(server.requests.at(-1)?.path).toBe('/entries?after=90'));
+    answer();
+    await waitFor(() => expect(server.state.entries[2].is_starred).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    older();
+
+    expect(await screen.findByText(RYE)).toBeTruthy();
+});
+
+test('a list shown from before a change was made, and not where the click was, is read again when it is answered', async () => {
+    const server = fakeServer();
+    const { user } = openApp('/starred');
+    await screen.findByText(RYE);
+    await user.click(sidebar().getByRole('link', { name: 'Planner Hints, 1 unread' }));
+    const answer = server.hold('PATCH /entries/:id/state');
+    await user.click(await star());
+
+    // Starred is shown as it was read before the star was made.
+    await user.click(sidebar().getByRole('link', { name: 'Starred' }));
+    await screen.findByText(RYE);
+    expect(screen.queryByText(PLANNER)).toBeNull();
+    answer();
+
+    expect(await screen.findByText(PLANNER)).toBeTruthy();
+});
+
 test('a list being read when a change is confirmed is read again the next time it is opened', async () => {
     const server = fakeServer();
     const { user } = openApp('/feeds/1?show=unread');
@@ -266,6 +306,7 @@ test('a read of the feeds begun before a click does not undo an answered change 
     folders();
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(sidebar().getByRole('link', { name: 'Planner Hints, 1 unread' })).toBeTruthy();
+    expect(sidebar().getByRole('link', { name: 'Systems, 1 unread' })).toBeTruthy();
     second();
 });
 

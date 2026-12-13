@@ -32,12 +32,13 @@ import {
     type AskedPage,
     type ConfirmedEntries,
     type EntryChange,
-    nextMoment,
+    listAfterChanges,
     pendingMoves,
     type ShownEntry,
     shownEntries,
 } from './entry-changes';
 import { type Library, withUnreadMoved } from './library';
+import { nextMoment } from './moments';
 import { type Stream, streamKey } from './stream';
 
 const LIBRARY_REFRESH_MS = 60_000;
@@ -139,17 +140,12 @@ export function entriesQuery(stream: Stream, unreadOnly: boolean) {
  * `entry-changes.ts` works out what a row and a count show from that. */
 type Confirmed = {
     entries: ConfirmedEntries;
-    /** When the latest of those was made and when it was answered. A list asked for before the answer may
-     * hold an article it should no longer hold, or lack one it should. One asked for before the change was
-     * made is on screen with the row that was clicked, so it keeps its rows and is due a re-read the next time
-     * it is opened. One asked for while the change was on its way is read again. */
-    lastChange: { madeAt: number; answeredAt: number };
     /** When the lists last changed as a whole: a stream marked read, a feed fetched, renamed, moved or
      * removed, or a folder renamed or removed. A list asked for before then is read again at once. */
     listsAt: number;
 };
 
-const NOTHING_CONFIRMED: Confirmed = { entries: {}, lastChange: { madeAt: 0, answeredAt: 0 }, listsAt: 0 };
+const NOTHING_CONFIRMED: Confirmed = { entries: {}, listsAt: 0 };
 
 const CONFIRMED = ['confirmed'] as const;
 
@@ -175,11 +171,13 @@ declare module '@tanstack/react-query' {
     }
 }
 
+type Refusals = { sessionEnded: () => void; accountChanged: () => void };
+
 /** The cache for one page, which is drawn for one account. `sessionEnded` runs when a signed-in account's
  * request is refused as signed out, because it signed out in another tab or its session ran out.
  * `accountChanged` runs when a request is refused because another account signed in from another tab. Both
  * are expected to start the page over. */
-export function createQueryClient(onRefusal: { sessionEnded: () => void; accountChanged: () => void }): QueryClient {
+export function createQueryClient(onRefusal: Refusals): QueryClient {
     const client: QueryClient = new QueryClient({
         queryCache: new QueryCache({
             onError: (error, query) => {
@@ -203,17 +201,19 @@ export function createQueryClient(onRefusal: { sessionEnded: () => void; account
     return client;
 }
 
-/** Pin the page's requests to whoever the session names, from when that is known until signing out forgets
- * it. Returns what to do when a request is refused. */
+/** Pin the page's requests to whoever the session first names, for as long as the page lives. A page is
+ * drawn for one account, and starts over for the next. Returns what to do when a request is refused. */
 function followAccount(
     client: QueryClient,
-    { sessionEnded, accountChanged }: { sessionEnded: () => void; accountChanged: () => void },
+    { sessionEnded, accountChanged }: Refusals,
 ): { refused: (error: Error) => void } {
     let account: number | null = null;
     client.getQueryCache().subscribe((event) => {
-        if (event.query.queryKey[0] !== SESSION[0]) return;
+        if (account !== null || event.query.queryKey[0] !== SESSION[0]) return;
         account = client.getQueryData(sessionQuery.queryKey)?.user.id ?? null;
-        pinAccount(account);
+        // The pin stays when the cache is emptied for an ended session. A page that is leaving, or that a
+        // browser shows again after it left, must not make a request as whoever is signed in by then.
+        if (account !== null) pinAccount(account);
     });
 
     // Set once the page has been asked to start over. What is refused after that is refused to a page that
@@ -247,6 +247,12 @@ function followAccount(
 
 type ListQuery = { queryKey: readonly unknown[]; queryHash: string };
 
+function listPages(client: QueryClient, query: ListQuery): AskedPage[] {
+    if (query.queryKey[0] !== ENTRIES[0]) return [];
+
+    return client.getQueryData<InfiniteData<AskedPage>>(query.queryKey)?.pages ?? [];
+}
+
 /** A list being read when something changed is left to finish. These run when it has. */
 function rereadStaleLists(client: QueryClient): {
     landed: (query: ListQuery) => void;
@@ -256,33 +262,31 @@ function rereadStaleLists(client: QueryClient): {
     // is asked once for each change, not forever.
     const rereadFor = new Map<string, number>();
 
-    /** Whether the list is asked for anew (`read`), left for the next time it is opened (`due`), or neither. */
-    function behind(query: ListQuery): { list: 'read' | 'due' | 'fresh'; listsAt: number } {
-        const pages = client.getQueryData<InfiniteData<AskedPage>>(query.queryKey)?.pages ?? [];
-        const askedAt = Math.min(...pages.map((page) => page.askedAt));
-        const { listsAt, lastChange } = client.getQueryData(confirmedQuery.queryKey) ?? NOTHING_CONFIRMED;
+    function missed(query: ListQuery) {
+        const askedAt = Math.min(...listPages(client, query).map((page) => page.askedAt));
+        const { listsAt, entries } = client.getQueryData(confirmedQuery.queryKey) ?? NOTHING_CONFIRMED;
 
-        if (query.queryKey[0] !== ENTRIES[0]) return { list: 'fresh', listsAt };
-        if (askedAt <= listsAt) return { list: 'read', listsAt };
-        if (askedAt > lastChange.answeredAt) return { list: 'fresh', listsAt };
-
-        return { list: askedAt > lastChange.madeAt ? 'read' : 'due', listsAt };
+        return { lists: askedAt <= listsAt, listsAt, articles: listAfterChanges(askedAt, entries) };
     }
 
     return {
+        /** A list that missed a list-wide change, or was asked for while an article change was on its way,
+         * is read again. One asked for before an article change was made is left for the next time it is
+         * opened. */
         landed(query) {
-            const { list } = behind(query);
-            if (list === 'fresh') return;
+            const { lists, articles } = missed(query);
+            if (!lists && articles === 'fresh') return;
             void client.invalidateQueries({
                 queryKey: query.queryKey,
                 exact: true,
-                refetchType: list === 'read' ? 'active' : 'none',
+                refetchType: lists || articles === 'read' ? 'active' : 'none',
             });
         },
-        /** A list that missed a list-wide change is read again, once. */
+        /** A list whose read failed after a list-wide change is read again, once for that change. An article
+         * change it missed leaves it as it is: the failed read left it due a re-read. */
         failed(query) {
-            const { list, listsAt } = behind(query);
-            if (list !== 'read' || rereadFor.get(query.queryHash) === listsAt) return;
+            const { lists, listsAt } = missed(query);
+            if (!lists || rereadFor.get(query.queryHash) === listsAt) return;
             rereadFor.set(query.queryHash, listsAt);
             void client.invalidateQueries({ queryKey: query.queryKey, exact: true });
         },
@@ -339,21 +343,22 @@ function articleChangeAnswered(client: QueryClient, made: EntryChange, saved: En
     const at = nextMoment();
     confirm(client, (confirmed) => ({
         ...confirmed,
-        entries: { ...confirmed.entries, [saved.id]: { is_read: saved.is_read, is_starred: saved.is_starred, at } },
-        lastChange: { madeAt: made.madeAt, answeredAt: at },
+        entries: {
+            ...confirmed.entries,
+            [saved.id]: { is_read: saved.is_read, is_starred: saved.is_starred, madeAt: made.madeAt, at },
+        },
     }));
     // The article may now belong in a list that lacks it, or not belong in one that holds it. Every list is
-    // due a re-read the next time it is opened. A list asked for since the change was made is read again
-    // now: it isn't where the click was, so it has no row to keep in place. One still being read is left to
-    // land, and `rereadStaleLists` decides then.
+    // due a re-read the next time it is opened. A list on screen that doesn't hold the article isn't where
+    // the click was, so it has no row to keep in place, and is read again now. One still being read is left
+    // to land, and `rereadStaleLists` decides then.
     void client.invalidateQueries({ queryKey: ENTRIES, refetchType: 'none' });
     void client.invalidateQueries(
         {
             queryKey: ENTRIES,
-            predicate: ({ state }) =>
-                (state.data as InfiniteData<AskedPage> | undefined)?.pages.every(
-                    (page) => page.askedAt > made.madeAt,
-                ) ?? false,
+            type: 'active',
+            predicate: (query) =>
+                !listPages(client, query).some((page) => page.entries.some((entry) => entry.id === saved.id)),
         },
         { cancelRefetch: false },
     );

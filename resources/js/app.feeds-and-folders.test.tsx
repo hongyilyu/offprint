@@ -150,7 +150,7 @@ test('fetching now updates the status, and a name the fetch changed is shown and
     expect(server.writes()[1].body).not.toHaveProperty('title');
 });
 
-test('while a fetch is on its way the dialog says so', async () => {
+test('while a fetch is on its way the dialog says so, and says how it went without waiting for the lists', async () => {
     const server = fakeServer();
     const { user } = openApp('/feeds/1');
     await user.click(await screen.findByRole('button', { name: 'Feed settings' }));
@@ -158,10 +158,13 @@ test('while a fetch is on its way the dialog says so', async () => {
     const release = server.hold();
 
     await user.click(form.getByRole('button', { name: 'Fetch now' }));
-
     expect(await form.findByText('Fetching now.')).toBeTruthy();
+    // The lists are read again after a fetch, slowly here.
+    const lists = server.hold('GET /entries');
     release();
+
     expect(await form.findByText(/^Fetched /)).toBeTruthy();
+    lists();
 });
 
 test('a button pressed again while its request is on its way sends nothing more', async () => {

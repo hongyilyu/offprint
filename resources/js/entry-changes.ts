@@ -8,26 +8,29 @@ import type { UnreadMove } from './library';
  * hasn't answered yet. The first two are the server's word, and the later of them is the article as it stands,
  * "settled". The third is laid over it in the order the changes were made. Nothing here is undone: a change
  * the server refuses just stops being laid over.
- *
- * "When" is a count of such moments, not a clock reading. A browser may round its clock until two moments
- * read the same, and only their order matters. */
-
-let moments = 0;
-
-/** The next moment, later than every one before it. */
-export function nextMoment(): number {
-    moments += 1;
-
-    return moments;
-}
+ * `moments.ts` says what a moment is. */
 
 /** A page of articles, with the moment it was asked for. */
 export type AskedPage = EntryPage & { askedAt: number };
 
 type EntryState = Pick<Entry, 'is_read' | 'is_starred'>;
 
-/** The state the server last confirmed for each article changed here, with the moment it answered. */
-export type ConfirmedEntries = Record<number, EntryState & { at: number }>;
+/** The state the server last confirmed for each article changed here, with the moment that change was made
+ * and the moment the server answered it. */
+export type ConfirmedEntries = Record<number, EntryState & { madeAt: number; at: number }>;
+
+/** What an answered change means for a list asked for at `askedAt`, which may hold an article it should no
+ * longer hold, or lack one it should.
+ *
+ * A list asked for after the answer is `fresh`. One asked for before the change was made is where the click
+ * was, or was already on screen, so it keeps its rows and is `due` a re-read the next time it is opened. One
+ * asked for while the change was on its way has no clicked row to keep in place, so it is `read` again. */
+export function listAfterChanges(askedAt: number, confirmed: ConfirmedEntries): 'read' | 'due' | 'fresh' {
+    const missed = Object.values(confirmed).filter((answer) => askedAt <= answer.at);
+    if (missed.some((answer) => answer.madeAt < askedAt)) return 'read';
+
+    return missed.length > 0 ? 'due' : 'fresh';
+}
 
 /** A change to an article. */
 export type EntryChange = {

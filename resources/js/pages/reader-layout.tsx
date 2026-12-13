@@ -6,12 +6,13 @@ import { AccentPicker } from '../accent';
 import { errorMessage, type Subscription } from '../api';
 import { SetupDialog, SubscribeDialog } from '../dialogs';
 import { feedGroups, isFailing, type Library, streamView } from '../library';
-import { ARTICLES_ID, focusArticles, StreamLink, useOpenStream } from '../links';
+import { ARTICLES_ID, focusArticles, StreamLink, useKeyboardHandOff, useOpenStream } from '../links';
 import { Chevron, Wordmark } from '../marks';
 import { LoadedLibrary, sessionQuery, useFailedChange, useLibrary, useSignOut } from '../queries';
 import { useStartedOver, useStartOver } from '../starting-over';
+import { signInAddress } from '../router';
 import { ALL, STARRED, type Stream } from '../stream';
-import { Button, BUTTON, PRIMARY, QUIET } from '../ui';
+import { Button, BUTTON, Notice, PRIMARY, QUIET } from '../ui';
 
 type Dialog = 'subscribe' | 'setup' | null;
 
@@ -22,7 +23,7 @@ export function ReaderLayout() {
     const failed = useFailedChange();
     const started = useStartedOver();
     const startOver = useStartOver();
-    const { basepath } = useRouter();
+    const router = useRouter();
     const openStream = useOpenStream();
     const [dialog, setDialog] = useState<Dialog>(null);
     const [menuOpen, setMenuOpen] = useState(false);
@@ -91,7 +92,7 @@ export function ReaderLayout() {
                             className={QUIET}
                             unavailable={signOut.isPending}
                             onClick={() =>
-                                signOut.mutate(undefined, { onSuccess: () => startOver(`${basepath}/login`) })
+                                signOut.mutate(undefined, { onSuccess: () => startOver(signInAddress(router, false)) })
                             }
                         >
                             Sign out
@@ -106,60 +107,33 @@ export function ReaderLayout() {
                 className="min-w-0 bg-surface focus:outline-none max-md:flex-1 md:overflow-y-auto"
             >
                 {started.startedOver && (
-                    <div role="status" className="flex items-center gap-3 border-b border-rule bg-wash px-5 py-2">
-                        <span className="min-w-0 flex-1 wrap-anywhere">
-                            Another account signed in from another tab, so this page started over. It now shows {email}.
-                        </span>
-                        <button
-                            type="button"
-                            className={BUTTON}
-                            onClick={() => {
-                                started.dismiss();
-                                focusArticles();
-                            }}
-                        >
-                            Dismiss
-                        </button>
-                    </div>
+                    <Notice
+                        role="status"
+                        onDismiss={() => {
+                            started.dismiss();
+                            focusArticles();
+                        }}
+                    >
+                        Another account signed in from another tab, so this page started over. It now shows {email}.
+                    </Notice>
                 )}
                 {failed.message && (
-                    <div
+                    <Notice
                         role="alert"
-                        className="sticky top-0 z-10 flex items-center gap-3 border-b border-alert/25 bg-alert-wash px-5 py-2 text-alert"
+                        onDismiss={() => {
+                            failed.dismiss();
+                            focusArticles();
+                        }}
                     >
-                        <span className="min-w-0 flex-1">{failed.message}</span>
-                        <button
-                            type="button"
-                            className={BUTTON}
-                            onClick={() => {
-                                failed.dismiss();
-                                focusArticles();
-                            }}
-                        >
-                            Dismiss
-                        </button>
-                    </div>
+                        {failed.message}
+                    </Notice>
                 )}
                 {library ? (
                     <LoadedLibrary value={library}>
                         <Outlet />
                     </LoadedLibrary>
                 ) : error ? (
-                    <div className="mx-auto max-w-[46rem] px-5 pt-8">
-                        <p role="alert" className="mb-2 text-alert">
-                            Your feeds couldn't load. {errorMessage(error)}
-                        </p>
-                        <button
-                            type="button"
-                            className={BUTTON}
-                            onClick={() => {
-                                retry();
-                                focusArticles();
-                            }}
-                        >
-                            Try again
-                        </button>
-                    </div>
+                    <LibraryFailure error={error} retry={retry} />
                 ) : (
                     <p className="mx-auto max-w-[46rem] px-5 pt-8 text-muted">Loading</p>
                 )}
@@ -176,6 +150,21 @@ export function ReaderLayout() {
                 />
             )}
             {dialog === 'setup' && <SetupDialog email={email} onClose={() => setDialog(null)} />}
+        </div>
+    );
+}
+
+function LibraryFailure({ error, retry }: { error: Error; retry: () => void }) {
+    const failure = useKeyboardHandOff<HTMLDivElement>();
+
+    return (
+        <div ref={failure} className="mx-auto max-w-[46rem] px-5 pt-8">
+            <p role="alert" className="mb-2 text-alert">
+                Your feeds couldn't load. {errorMessage(error)}
+            </p>
+            <button type="button" className={BUTTON} onClick={retry}>
+                Try again
+            </button>
         </div>
     );
 }

@@ -1,6 +1,9 @@
-import { screen, waitFor, within } from '@testing-library/react';
-import { expect, test } from 'vitest';
+import { createMemoryHistory } from '@tanstack/react-router';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, test, vi } from 'vitest';
 
+import { createApp } from './root';
 import { openApp } from './testing/app';
 import { fakeServer } from './testing/fake-server';
 import { BOB, heading, PLANNER, sidebar, star } from './testing/page';
@@ -33,6 +36,30 @@ test('signing out returns to the sign-in page', async () => {
 
     expect(await screen.findByLabelText('Email')).toBeTruthy();
     expect(server.state.signedIn).toBe(false);
+});
+
+test('a sign-out the server refuses is said, and the account stays signed in', async () => {
+    const server = fakeServer();
+    server.refuse('DELETE /session', 500);
+    const { user } = openApp('/');
+
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+
+    expect(await screen.findByText("You weren't signed out. Refused with 500.")).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sign out' }).getAttribute('aria-disabled')).toBeNull();
+    expect(server.state.signedIn).toBe(true);
+});
+
+test('an address to return to that would walk out of the app is not kept', async () => {
+    fakeServer({ signedIn: false });
+    const { user, address } = openApp('/login?redirect=%2F..%2Fweb-api%2Fsubscriptions');
+
+    await user.type(await screen.findByLabelText('Email'), 'alice@example.org');
+    await user.type(screen.getByLabelText('Password'), 'password');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(await heading('All articles')).toBeTruthy();
+    expect(address()).toBe('/app');
 });
 
 test('when the session ends elsewhere, the next change goes to sign-in and remembers the page', async () => {
@@ -103,14 +130,20 @@ test('a change made after another account signed in is refused, and the page sta
 
     const notice = (await screen.findByText(/Another account signed in from another tab/)).closest('div');
     expect(notice?.textContent).toContain('It now shows bob@example.org.');
+    // The notice was there when the page loaded, so it takes the keyboard to be read out.
+    await waitFor(() => expect(document.activeElement).toBe(notice));
     expect(server.state.entries[0].is_starred).toBe(false);
     await user.click(within(notice as HTMLElement).getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByText(/Another account signed in/)).toBeNull();
 
+    expect(document.activeElement).toBe(screen.getByRole('main'));
+    // Bob may not have the feed alice was on, so his page starts at the front.
+    expect(await heading('All articles')).toBeTruthy();
+
     // Loading the page again doesn't say it again.
     startOver();
     await waitFor(() => expect(server.requests.filter((request) => request.path === '/session')).toHaveLength(3));
-    await heading('Planner Hints');
+    await heading('All articles');
     expect(screen.queryByText(/Another account signed in/)).toBeNull();
 });
 
@@ -150,6 +183,38 @@ test("an answer still on its way when an account signs out doesn't land in the n
 
     expect(screen.getByRole('button', { name: `Mark read: ${PLANNER}` })).toBeTruthy();
     expect(sidebar().getByRole('link', { name: 'Planner Hints, 1 unread' })).toBeTruthy();
+});
+
+test('a page whose session ended shows nothing of the account and asks nothing more while sign-in loads', async () => {
+    const server = fakeServer();
+    // The browser is slow to load the sign-in page, so the old page lingers.
+    const startOver = vi.fn();
+    render(createApp(createMemoryHistory({ initialEntries: ['/app/feeds/1'] }), startOver));
+    const user = userEvent.setup();
+    await star();
+    server.state.signedIn = false;
+    await user.click(await star());
+
+    await waitFor(() => expect(startOver).toHaveBeenCalledWith('/app/login?redirect=%2Ffeeds%2F1'));
+    expect(document.body.textContent).toBe('');
+    const ended = server.requests.length;
+    window.dispatchEvent(new Event('visibilitychange'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(server.requests).toHaveLength(ended);
+    expect(startOver).toHaveBeenCalledOnce();
+});
+
+test('the word that a page started over for another account is not said after signing in again', async () => {
+    fakeServer({ signedIn: false });
+    window.sessionStorage.setItem('offprint-started-over', '1');
+    const { user } = openApp('/');
+
+    await user.type(await screen.findByLabelText('Email'), 'alice@example.org');
+    await user.type(screen.getByLabelText('Password'), 'password');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(await heading('All articles')).toBeTruthy();
+    expect(screen.queryByText(/Another account signed in/)).toBeNull();
 });
 
 test('a failure to load at all offers a retry that loads the page', async () => {

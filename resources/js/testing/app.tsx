@@ -3,6 +3,7 @@ import { cleanup, render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 
+import { pinAccount } from '../api';
 import { createApp } from '../root';
 
 /** Open the interface at an address under /app, as a browser would. `address()` is where it is now.
@@ -15,6 +16,8 @@ export function openApp(path = '/') {
         // A browser loads the next page after the code that asked for it has run.
         setTimeout(() => {
             cleanup();
+            // A new page has no account pinned.
+            pinAccount(null);
             history = createMemoryHistory({ initialEntries: [at] });
             render(createApp(history, startOver));
         });

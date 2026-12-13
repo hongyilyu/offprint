@@ -1,5 +1,5 @@
 import { Link, linkOptions, useNavigate } from '@tanstack/react-router';
-import type { ReactNode } from 'react';
+import { type ReactNode, type RefObject, useLayoutEffect, useRef } from 'react';
 
 import type { Stream } from './stream';
 
@@ -10,6 +10,23 @@ export const ARTICLES_ID = 'articles';
  * the control that was pressed is about to go. */
 export function focusArticles() {
     document.getElementById(ARTICLES_ID)?.focus();
+}
+
+/** For a part of the page that can go while it holds the keyboard: a failure with its retry once the retry
+ * works, a button that has done its work, a notice the page takes back by itself. Give the returned ref to the
+ * part's outermost element. When the part goes, the keyboard moves to the articles and not to nowhere. */
+export function useKeyboardHandOff<Element extends HTMLElement>(): RefObject<Element | null> {
+    const part = useRef<Element>(null);
+    // A layout effect is undone while the part is still in the page, so it can still be asked what it holds.
+    useLayoutEffect(() => {
+        const element = part.current;
+
+        return () => {
+            if (element?.contains(document.activeElement)) focusArticles();
+        };
+    }, []);
+
+    return part;
 }
 
 /** Where a stream's page lives. The router reads the same addresses back into streams. */

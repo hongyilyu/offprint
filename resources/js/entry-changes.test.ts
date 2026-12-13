@@ -5,7 +5,7 @@ import {
     answeredMove,
     type AskedPage,
     type EntryChange,
-    nextMoment,
+    listAfterChanges,
     pendingMoves,
     shownEntries,
 } from './entry-changes';
@@ -39,7 +39,7 @@ test('a row shows its page, then the changes still on their way in the order the
 });
 
 test("a row shows the server's answer over a page asked for before it, and a page asked for after it over the answer", () => {
-    const answered = { 9: { is_read: false, is_starred: false, at: 30 } };
+    const answered = { 9: { is_read: false, is_starred: false, madeAt: 20, at: 30 } };
 
     expect(states([page(10)], answered)).toEqual([[false, false, 30]]);
     expect(states([page(40)], answered)).toEqual([[true, true, 40]]);
@@ -52,7 +52,7 @@ test('changes on their way move a count by where they leave the article, not by 
 });
 
 test('once the first of two changes is answered, the second moves the count from that answer', () => {
-    const answered = { 9: { is_read: false, is_starred: false, at: 30 } };
+    const answered = { 9: { is_read: false, is_starred: false, madeAt: 20, at: 30 } };
 
     expect(pendingMoves([readAgain], answered)).toEqual([{ feedId: 1, by: -1 }]);
     expect(answeredMove(readAgain, answered, article)).toEqual({ feedId: 1, by: -1 });
@@ -64,17 +64,22 @@ test('an answer that leaves the article as it stood moves nothing, as after an e
     expect(answeredMove(unread, {}, { ...article, is_read: false })).toEqual({ feedId: 1, by: 1 });
 });
 
-test('each moment is later than the one before, however fast they come', () => {
-    const moments = Array.from({ length: 50 }, nextMoment);
-
-    expect(moments).toEqual([...new Set(moments)].toSorted((a, b) => a - b));
-});
-
 test('a change made from a row not yet drawn again after an answer starts from the answer', () => {
-    const answered = { 9: { is_read: false, is_starred: false, at: 30 } };
+    const answered = { 9: { is_read: false, is_starred: false, madeAt: 20, at: 30 } };
     // The click came after the answer, from a row that still showed the article as its page had it.
     const stale: EntryChange = { entry: article, entryAt: 10, madeAt: 31, change: { read: true } };
 
     expect(pendingMoves([stale], answered)).toEqual([{ feedId: 1, by: -1 }]);
     expect(answeredMove(stale, answered, article)).toEqual({ feedId: 1, by: -1 });
+});
+
+test('a list is read again if it was asked for while any change was on its way, and is due if only before one', () => {
+    const state = { is_read: true, is_starred: true };
+    const confirmed = { 9: { ...state, madeAt: 20, at: 40 }, 8: { ...state, madeAt: 35, at: 50 } };
+
+    expect(listAfterChanges(10, confirmed)).toBe('due');
+    expect(listAfterChanges(30, confirmed)).toBe('read');
+    expect(listAfterChanges(45, confirmed)).toBe('read');
+    expect(listAfterChanges(60, confirmed)).toBe('fresh');
+    expect(listAfterChanges(10, {})).toBe('fresh');
 });

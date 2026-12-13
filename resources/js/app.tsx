@@ -6,8 +6,10 @@ import { createRoot } from 'react-dom/client';
 
 import { applyStoredAccent } from './accent';
 import { createApp } from './root';
+import { reloadWhenRestored } from './starting-over';
 
 applyStoredAccent();
+reloadWhenRestored();
 
 const root = document.getElementById('app');
 

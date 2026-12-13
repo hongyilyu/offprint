@@ -31,9 +31,13 @@ async function signedIn(client: QueryClient): Promise<boolean> {
     }
 }
 
-/** A page inside the app to return to after signing in, never another site's. */
+/** A page inside the app to return to after signing in. Never another site's, and never one that `.` or `..`
+ * would walk out of the app, since signing in loads the address as a new page. */
 function returnPath(value: unknown): string | undefined {
-    return typeof value === 'string' && /^\/(?!\/|login)/.test(value) ? value : undefined;
+    if (typeof value !== 'string' || !/^\/(?!\/|login)/.test(value)) return undefined;
+    const steps = value.split(/[?#]/)[0].split(/[/\\]/);
+
+    return steps.some((step) => /^(\.|%2e){1,2}$/i.test(step)) ? undefined : value;
 }
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
@@ -41,10 +45,10 @@ const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ c
 const loginRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/login',
-    validateSearch: (search: Record<string, unknown>): { redirect?: string } => {
-        const path = returnPath(search.redirect);
-        return path ? { redirect: path } : {};
-    },
+    // A refused value is set to undefined, not left out: a key left out keeps what the address said.
+    validateSearch: (search: Record<string, unknown>): { redirect?: string } => ({
+        redirect: returnPath(search.redirect),
+    }),
     beforeLoad: async ({ context }) => {
         if (await signedIn(context.queryClient)) throw redirect({ to: '/' });
     },
@@ -55,8 +59,9 @@ const loginRoute = createRoute({
 const readerRoute = createRoute({
     getParentRoute: () => rootRoute,
     id: 'reader',
-    validateSearch: (search: Record<string, unknown>): { show?: 'unread' } =>
-        search.show === 'unread' ? { show: 'unread' } : {},
+    validateSearch: (search: Record<string, unknown>): { show?: 'unread' } => ({
+        show: search.show === 'unread' ? 'unread' : undefined,
+    }),
     beforeLoad: async ({ context, location }) => {
         if (!(await signedIn(context.queryClient))) {
             throw redirect({ to: '/login', search: { redirect: returnPath(location.href) } });
@@ -149,9 +154,19 @@ export function createAppRouter(queryClient: QueryClient, history?: RouterHistor
 
 type AppRouter = ReturnType<typeof createAppRouter>;
 
-/** The sign-in page's address, saying where the account was so that signing in again returns there. */
-export function signInAddress(router: AppRouter): string {
-    return router.buildLocation({ to: '/login', search: { redirect: returnPath(router.state.location.href) } }).href;
+// Addresses to start the page over at. Each is a whole address, with the app's base path.
+
+/** The sign-in page, saying where the account was so that signing in again returns there, unless `returning`
+ * is false. */
+export function signInAddress(router: AppRouter, returning = true): string {
+    const redirect = returning ? returnPath(router.state.location.href) : undefined;
+
+    return router.buildLocation({ to: '/login', search: { redirect } }).href;
+}
+
+/** The page to open after signing in: the one first asked for, or the front page. */
+export function signedInAddress(router: AppRouter, redirect: string | undefined): string {
+    return `${router.basepath}${redirect ?? ''}`;
 }
 
 declare module '@tanstack/react-router' {
