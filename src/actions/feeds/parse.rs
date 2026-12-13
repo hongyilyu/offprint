@@ -47,9 +47,10 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
         ));
     }
     // feed-rs fills a missing id with a random UUID by default, which would store a replayed entry twice...
-    // With no base URI it leaves relative links as sent, so keys resolve them against the stored URL.
+    // Its base is the stored URL, which a redirect never changes, so keys built from links stay put.
     let feed = feed_rs::parser::Builder::new()
         .id_generator(|_, _, _| String::new())
+        .base_uri(Some(feed_url.as_str()))
         .build()
         .parse(body)
         .map_err(|error| format!("the response isn't a feed: {error}"))?;

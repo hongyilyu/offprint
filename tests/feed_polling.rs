@@ -493,7 +493,11 @@ async fn redirects_are_followed_only_to_public_addresses(_app: Application) -> l
     assert_eq!((moved.failure_count, moved.title.as_str()), (0, "Moved"));
     assert_eq!(moved.url, "https://old.example.org/feed.xml");
     let entry = &entries_of(&moved).await[0];
-    assert_eq!(entry.url.as_deref(), Some("https://new.example.org/blog/post"));
+    assert_eq!(
+        entry.url.as_deref(),
+        Some("https://old.example.org/post"),
+        "a relative link resolves against the stored URL, as the entry's key does"
+    );
 
     http.assert_not_sent(|request| request.url().contains("169.254"));
     let sneaky = reload(&sneaky).await;
