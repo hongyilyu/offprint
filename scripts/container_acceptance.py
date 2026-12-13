@@ -88,7 +88,7 @@ def run():
         "postgres:18-alpine", "postgres", "-c", "log_line_prefix=%m [%p] %h ",
     )
     wait_for(lambda: subprocess.run(
-        ["docker", "exec", DB, "pg_isready", "-U", "postgres", "-d", "offprint"], capture_output=True
+        ["docker", "exec", DB, "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "offprint"], capture_output=True
     ).returncode == 0, "PostgreSQL to accept connections")
     print(f"  ports of {DB}: {docker('port', DB).strip() or 'none published'}")
 

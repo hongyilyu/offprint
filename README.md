@@ -23,7 +23,7 @@ EOF
 docker network create offprint
 docker run -d --name offprint-db --network offprint --env-file postgres.env \
     -v offprint-pgdata:/var/lib/postgresql postgres:18-alpine
-docker exec offprint-db pg_isready -U postgres   # repeat until it accepts connections
+docker exec offprint-db pg_isready -h 127.0.0.1 -U postgres   # repeat until it accepts connections
 docker run --rm --network offprint --env-file offprint.env offprint /app/offprint migrate --force
 docker run -d --name offprint --network offprint --env-file offprint.env \
     -p 127.0.0.1:8000:8000 offprint
