@@ -30,9 +30,9 @@ const MAX_ENCLOSURES: usize = 8;
 /// The longest media type kept: RFC 6838 caps a type and its subtype at 127 characters each.
 const MAX_MEDIA_TYPE_CHARS: usize = 255;
 
-/// The most entries one refresh keeps, the first a document lists: over four times the most a real
-/// feed on record lists, BBC In Our Time's 1,129. A feed that mints new ids on every fetch then adds
-/// at most this many rows a refresh.
+/// The most entries one refresh keeps, the newest: over four times the most a real feed on record
+/// lists, BBC In Our Time's 1,129. A feed that mints new ids on every fetch then adds at most this many
+/// rows a refresh.
 const MAX_ENTRIES: usize = 5_000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,6 +112,7 @@ pub fn parse(
     // Feeds list newest first, so undated entries keep that order reversed...
     entries.reverse();
     entries.sort_by_key(|entry| entry.published_at);
+    entries.drain(..entries.len().saturating_sub(MAX_ENTRIES));
 
     Ok(ParsedFeed {
         title: feed
@@ -123,19 +124,15 @@ pub fn parse(
     })
 }
 
-/// Read a document with feed-rs, resolving its links against `base`, and keep its first
-/// `MAX_ENTRIES` entries.
+/// Read a document with feed-rs, resolving its links against `base`.
 fn read(body: &[u8], base: &Url) -> Result<model::Feed, String> {
     // feed-rs fills a missing id with a random UUID by default, which would store a replayed entry twice...
-    let mut feed = feed_rs::parser::Builder::new()
+    feed_rs::parser::Builder::new()
         .id_generator(|_, _, _| String::new())
         .base_uri(Some(base.as_str()))
         .build()
         .parse(body)
-        .map_err(|error| format!("the response isn't a feed: {error}"))?;
-    feed.entries.truncate(MAX_ENTRIES);
-
-    Ok(feed)
+        .map_err(|error| format!("the response isn't a feed: {error}"))
 }
 
 /// What every entry of one parsed document is read against.
