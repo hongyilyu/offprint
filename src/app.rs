@@ -1,4 +1,4 @@
-use laravel::crypt::Encrypter;
+use laravel::crypt::{Cipher, Encrypter, KeyError};
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::middleware::{ConvertEmptyStringsToNull, HandleCors, SpoofMethods};
 use laravel::prelude::*;
@@ -41,7 +41,7 @@ pub fn configure() -> ApplicationBuilder {
             // through `Env` would report it with the others, but print the key in the error...
             let app = &laravel::config().app;
             if is_deployed_server(app) {
-                Encrypter::from_config(app)?;
+                Encrypter::from_config(app).map_err(|error| unusable_key(app.cipher, error))?;
             }
 
             Ok(())
@@ -75,4 +75,22 @@ pub fn configure() -> ApplicationBuilder {
 
 pub fn create() -> Application {
     configure().create()
+}
+
+/// The framework's advice for a bad key, `cargo run -- key:generate`, runs in neither the image nor
+/// Railway, so this names the image's own ways to make one.
+fn unusable_key(cipher: Cipher, error: KeyError) -> laravel::Error {
+    let problem = match error {
+        KeyError::InvalidLength { length, .. } => {
+            format!("it is {length} bytes and {cipher} needs {}", cipher.key_size())
+        }
+        KeyError::InvalidEncoding => "what follows `base64:` isn't valid base64".to_owned(),
+        other => return other.into(),
+    };
+    let size = cipher.key_size();
+
+    laravel::Error::msg(format!(
+        "`APP_KEY` isn't a usable key, because {problem}. Set it to `base64:` and {size} random bytes in base64, \
+         as `/app/offprint key:generate --show` or `echo \"base64:$(openssl rand -base64 {size})\"` prints"
+    ))
 }
