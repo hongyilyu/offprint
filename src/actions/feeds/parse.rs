@@ -54,9 +54,12 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
     } else {
         read(body, fetched_from)?
     };
-    if feed.entries.len() != keys.len() {
-        return Err("the response isn't a feed: it reads differently against the URL that answered".to_owned());
-    }
+    // feed-rs uses the base only to resolve links, never to decide what's an entry...
+    assert_eq!(
+        feed.entries.len(),
+        keys.len(),
+        "both reads of one body hold the same entries"
+    );
 
     let site_url = match feed.feed_type {
         FeedType::JSON => json_home_page(body, fetched_from),
@@ -69,6 +72,7 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
         site,
         now,
         feed_type: feed.feed_type,
+        rss,
         authors: feed.authors,
     };
 
@@ -112,6 +116,7 @@ struct Source<'a> {
     site: Url,
     now: Timestamp,
     feed_type: FeedType,
+    rss: bool,
     /// The feed's own authors, which an Atom entry without any inherits (RFC 4287 §4.2.1).
     authors: Vec<Person>,
 }
@@ -128,13 +133,13 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
         site,
         now,
         feed_type,
+        rss,
         authors,
     } = source;
-    let rss = is_rss(feed_type);
 
     let url = page_link(&entry.links, fetched_from);
     let content_base = url.clone().unwrap_or_else(|| site.clone());
-    let content_html = body(&entry, rss)
+    let content_html = body(&entry, *rss)
         .map(|(body, is_html)| {
             if is_html {
                 sanitize(&body, &content_base)
@@ -160,7 +165,7 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
         .iter()
         .find_map(|person| byline(person, feed_type)),
         url: url.map(String::from),
-        title: entry.title.map(|title| plain_text(&title, rss)).unwrap_or_default(),
+        title: entry.title.map(|title| plain_text(&title, *rss)).unwrap_or_default(),
         content_html,
         published_at,
     }
@@ -269,15 +274,14 @@ fn web_url(href: &str, base: &Url) -> Option<Url> {
 }
 
 /// Article markup with what a browser could run or load unasked removed: scripts, styles, event
-/// handlers, frames and `javascript:` URLs. Relative links and images become absolute.
+/// handlers, frames and `javascript:` URLs. Relative links and images become absolute. The cleaned
+/// markup holds no NUL, which PostgreSQL refuses, since html5ever drops or replaces every one.
 fn sanitize(html: &str, base: &Url) -> String {
-    let clean = ammonia::Builder::default()
+    ammonia::Builder::default()
         .link_rel(Some("noopener noreferrer nofollow"))
         .url_relative(UrlRelative::RewriteWithBase(base.clone()))
         .clean(html)
-        .to_string();
-
-    without_nul(&clean)
+        .to_string()
 }
 
 /// A body for an entry with neither content nor summary, such as a YouTube video's: its first media

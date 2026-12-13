@@ -11,9 +11,13 @@ fn now() -> Timestamp {
 }
 
 fn parsed(name: &str, url: &str) -> ParsedFeed {
+    parsed_body(&fixture(name), url)
+}
+
+fn parsed_body(body: &str, url: &str) -> ParsedFeed {
     let url = Url::parse(url).unwrap();
 
-    parse(fixture(name).as_bytes(), &url, &url, now()).unwrap()
+    parse(body.as_bytes(), &url, &url, now()).unwrap()
 }
 
 fn at(time: &str) -> Option<Timestamp> {
@@ -55,9 +59,8 @@ fn bylines_come_from_the_name_a_feed_gives_not_from_its_format() {
     let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title>
         <entry><id>1</id><title>Nameless</title><author><email>dee@example.org</email></author></entry>
         </feed>"#;
-    let url = Url::parse("https://bylines.example.org/feed").unwrap();
     let bylines = |body: &str| -> Vec<Option<String>> {
-        let mut entries = parse(body.as_bytes(), &url, &url, now()).unwrap().entries;
+        let mut entries = parsed_body(body, "https://bylines.example.org/feed").entries;
         entries.sort_by(|a, b| a.source_item_key.cmp(&b.source_item_key));
         entries.into_iter().map(|entry| entry.author).collect()
     };
@@ -175,9 +178,7 @@ fn the_first_web_link_wins_even_after_links_of_other_schemes() {
         <entry><id>1</id><title>One</title><updated>2026-11-10T18:00:00Z</updated>
         <link rel="alternate" href="mailto:editor@links.example.org"/><link rel="alternate" href="https://links.example.org/one"/>
         </entry></feed>"#;
-    let url = Url::parse("https://links.example.org/feed.atom").unwrap();
-
-    let feed = parse(body.as_bytes(), &url, &url, now()).unwrap();
+    let feed = parsed_body(body, "https://links.example.org/feed.atom");
 
     assert_eq!(feed.site_url.as_deref(), Some("https://links.example.org/"));
     assert_eq!(feed.entries[0].url.as_deref(), Some("https://links.example.org/one"));
@@ -187,9 +188,8 @@ fn the_first_web_link_wins_even_after_links_of_other_schemes() {
 fn plain_text_bodies_keep_their_paragraphs_and_line_breaks() {
     let body = r#"{"version":"https://jsonfeed.org/version/1.1","title":"Text","items":[
         {"id":"1","content_text":"First line\r\nsecond <line>\n\n  \nNext & last\n"}]}"#;
-    let url = Url::parse("https://text.example.org/feed.json").unwrap();
 
-    let feed = parse(body.as_bytes(), &url, &url, now()).unwrap();
+    let feed = parsed_body(body, "https://text.example.org/feed.json");
 
     assert_eq!(
         feed.entries[0].content_html,
@@ -204,9 +204,8 @@ fn rss_titles_with_markup_or_entities_become_plain_text() {
         <item><guid>2</guid><title>Tom &amp;amp; Jerry</title></item>
         <item><guid>3</guid><title>AT&amp;T and a &lt; b</title></item>
         </channel></rss>"#;
-    let url = Url::parse("https://titles.example.org/rss").unwrap();
 
-    let feed = parse(body.as_bytes(), &url, &url, now()).unwrap();
+    let feed = parsed_body(body, "https://titles.example.org/rss");
 
     assert_eq!(feed.title.as_deref(), Some("News & Notes"));
     let mut titles: Vec<(&str, &str)> = feed
@@ -227,8 +226,6 @@ fn rss_titles_with_markup_or_entities_become_plain_text() {
 
 #[test]
 fn rss_titles_that_only_mention_a_tag_keep_it() {
-    let url = Url::parse("https://titles.example.org/rss").unwrap();
-
     for (sent, shown) in [
         ("Vec&lt;T&gt; in Rust", "Vec<T> in Rust"),
         (
@@ -258,7 +255,7 @@ fn rss_titles_that_only_mention_a_tag_keep_it() {
             r#"<rss version="2.0"><channel><title>{sent}</title><item><guid>1</guid><title>{sent}</title></item></channel></rss>"#
         );
 
-        let feed = parse(body.as_bytes(), &url, &url, now()).unwrap();
+        let feed = parsed_body(&body, "https://titles.example.org/rss");
 
         assert_eq!(feed.title.as_deref(), Some(shown), "channel title {sent}");
         assert_eq!(feed.entries[0].title, shown, "item title {sent}");
@@ -283,9 +280,7 @@ Line two &amp; more</media:description>
         <entry><id>post</id><title>Post</title><updated>2026-11-11T18:00:00Z</updated>
           <author><name>Guest</name></author><content type="html">&lt;p&gt;Hi&lt;/p&gt;</content></entry>
         </feed>"#;
-    let url = Url::parse("https://video.example.org/feeds/videos.xml").unwrap();
-
-    let feed = parse(body.as_bytes(), &url, &url, now()).unwrap();
+    let feed = parsed_body(body, "https://video.example.org/feeds/videos.xml");
 
     let [sneaky, video, post] = &feed.entries[..] else {
         panic!("{feed:?}")
@@ -369,8 +364,7 @@ fn ids_too_long_to_index_are_hashed_and_dates_out_of_range_are_dropped() {
         </channel></rss>"#
     );
 
-    let url = Url::parse("https://edge.example.org/rss").unwrap();
-    let feed = parse(body.as_bytes(), &url, &url, now()).unwrap();
+    let feed = parsed_body(&body, "https://edge.example.org/rss");
 
     let long = feed.entries.iter().find(|entry| entry.title == "Long").unwrap();
     assert!(long.source_item_key.starts_with("sha256:") && long.source_item_key.len() == 71);
@@ -396,7 +390,6 @@ fn a_response_that_is_not_a_feed_is_an_error() {
 
 #[test]
 fn json_feeds_with_many_unclosed_html_tags_parse() {
-    let url = Url::parse("https://photos.example.org/feed.json").unwrap();
     let feed = |items: Vec<String>| {
         format!(
             r#"{{"version":"https://jsonfeed.org/version/1.1","title":"Photos","items":[{}]}}"#,
@@ -419,10 +412,15 @@ fn json_feeds_with_many_unclosed_html_tags_parse() {
         r"<p>x<\/p>".repeat(65)
     )]);
 
-    assert_eq!(parse(photos.as_bytes(), &url, &url, now()).unwrap().entries.len(), 150);
+    assert_eq!(
+        parsed_body(&photos, "https://photos.example.org/feed.json")
+            .entries
+            .len(),
+        150
+    );
     for body in [lines, escaped_ends] {
         assert_eq!(
-            parse(body.as_bytes(), &url, &url, now()).unwrap().entries.len(),
+            parsed_body(&body, "https://photos.example.org/feed.json").entries.len(),
             1,
             "{body}"
         );
@@ -437,9 +435,7 @@ fn relative_xml_base_on_the_feed_and_its_entries_is_honored() {
         <content type="html">&lt;img src="pic.jpg"&gt;</content></entry>
         <entry xml:base="2026/"><id>2</id><title>Two</title><updated>2026-11-11T18:00:00Z</updated><link href="two"/></entry>
         </feed>"#;
-    let url = Url::parse("https://based.example.org/feeds/atom.xml").unwrap();
-
-    let feed = parse(body.as_bytes(), &url, &url, now()).unwrap();
+    let feed = parsed_body(body, "https://based.example.org/feeds/atom.xml");
 
     assert_eq!(feed.site_url.as_deref(), Some("https://based.example.org/blog/"));
     let links: Vec<Option<&str>> = feed.entries.iter().map(|entry| entry.url.as_deref()).collect();
@@ -469,9 +465,7 @@ fn an_entry_drops_a_body_that_cleans_to_more_than_a_mebibyte_and_keeps_a_long_on
         <item><guid>tagged</guid><title>Tagged</title><description><![CDATA[{tagged}]]></description></item>
         </channel></rss>"#
     );
-    let url = Url::parse("https://long.example.org/feed.xml").unwrap();
-
-    let feed = parse(body.as_bytes(), &url, &url, now()).unwrap();
+    let feed = parsed_body(&body, "https://long.example.org/feed.xml");
 
     let entry = |key: &str| feed.entries.iter().find(|entry| entry.source_item_key == key).unwrap();
     let huge = entry("huge");
@@ -488,10 +482,9 @@ fn an_entry_drops_a_body_that_cleans_to_more_than_a_mebibyte_and_keeps_a_long_on
 
 #[test]
 fn a_json_feeds_own_feed_url_is_never_its_site() {
-    let url = Url::parse("https://json.example.org/feed.json").unwrap();
     let site = |fields: &str| {
         let body = format!(r#"{{"version":"https://jsonfeed.org/version/1.1","title":"J",{fields}"items":[]}}"#);
-        parse(body.as_bytes(), &url, &url, now()).unwrap().site_url
+        parsed_body(&body, "https://json.example.org/feed.json").site_url
     };
 
     assert_eq!(site(r#""feed_url":"https://json.example.org/feed.json","#), None);
@@ -533,4 +526,20 @@ fn a_redirected_feed_links_to_the_url_that_answered_and_keys_entries_by_the_stor
             Some("https://new.example.org/feeds/two")
         )
     );
+}
+
+#[test]
+fn nul_characters_in_a_body_never_reach_its_cleaned_html() {
+    let body = r#"{"version":"https://jsonfeed.org/version/1.1","title":"Nul","items":[
+        {"id":"text","content_html":"<p>a\u0000b</p><pre>c\u0000d</pre>"},
+        {"id":"attribute","content_html":"<a href=\"https://nul.example.org/x\u0000y\" title=\"t\u0000u\">link</a>"},
+        {"id":"plain","content_text":"e\u0000f"}]}"#;
+
+    let feed = parsed_body(body, "https://nul.example.org/feed.json");
+
+    assert_eq!(feed.entries.len(), 3);
+    for entry in &feed.entries {
+        assert!(!entry.content_html.contains('\0'), "{:?}", entry.content_html);
+        assert!(!entry.content_html.is_empty(), "{}", entry.source_item_key);
+    }
 }
