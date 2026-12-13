@@ -1,6 +1,138 @@
 # offprint
 
-A self-hosted, multi-user Google Reader API server for NetNewsWire and Newsboat, with a web reader in the browser. Each feed URL is fetched once and its articles stored once; every account keeps its own subscriptions, folders, read state and stars.
+offprint is a self-hosted, multi-user feed reader. NetNewsWire and Newsboat sync with it through the Google Reader API, and it has its own web reader in the browser. Each feed URL is fetched once and its articles are stored once. Every account keeps its own subscriptions, folders, read state and stars, so marking an article read on your phone shows up in Newsboat and in the browser.
+
+It ships as one binary, or one container image, with the web reader and the database migrations compiled in. Its only dependency is PostgreSQL 15 or later. The server polls feeds itself, so it needs no queue, cron job or cache server. It parses each fetched feed in a short-lived child process of the same binary, under operating-system limits on memory and CPU time. The server starts that child through `/proc`, so polling works only on Linux.
+
+## Quick start with Docker
+
+Build the image from a checkout, then keep its secrets in a directory outside the checkout:
+
+```shell
+docker build -t offprint .
+mkdir -p ~/offprint && cd ~/offprint && umask 077
+
+password=$(openssl rand -hex 24)
+printf 'POSTGRES_PASSWORD=%s\nPOSTGRES_DB=offprint\n' "$password" > postgres.env
+cat > offprint.env <<EOF
+APP_KEY=$(docker run --rm offprint /app/offprint key:generate --show)
+APP_URL=http://127.0.0.1:8000
+DATABASE_URL=postgres://postgres:$password@offprint-db:5432/offprint
+EOF
+
+docker network create offprint
+docker run -d --name offprint-db --network offprint --env-file postgres.env \
+    -v offprint-pgdata:/var/lib/postgresql postgres:18-alpine
+docker exec offprint-db pg_isready -U postgres   # repeat until it accepts connections
+docker run --rm --network offprint --env-file offprint.env offprint /app/offprint migrate --force
+docker run -d --name offprint --network offprint --env-file offprint.env \
+    -p 127.0.0.1:8000:8000 offprint
+```
+
+The database stays on the private `offprint` network, and the app is published on 127.0.0.1 only. To use it from another machine, open an SSH tunnel (`ssh -L 8000:127.0.0.1:8000 your-server`) or put an HTTPS reverse proxy in front of it, set `APP_URL` to the proxy's origin, and set `TRUSTED_PROXIES` to the address the proxy connects from, or the sign-in limits count every client as the proxy.
+
+Create an account, then open <http://127.0.0.1:8000/app>:
+
+```shell
+docker exec -it offprint /app/offprint user:create "Alice" alice@example.org
+docker exec offprint /app/offprint app-password:create alice@example.org "laptop newsboat"
+```
+
+## Accounts
+
+Each account has one browser password, which signs the web reader in, and one app password for each native client. NetNewsWire and Newsboat sign in with an app password, never with the browser password, so revoking one client's app password signs out only that client. Run these commands with the binary, inside the container as above, or with `railway ssh` on Railway.
+
+| Command | What it does and prints |
+| --- | --- |
+| `user:create <name> <email>` | Creates an account. It asks for the browser password; leave it blank, or run without a terminal, and it generates one and prints it once as `Browser password: …`. |
+| `app-password:create <email> <label>` | Issues an app password for one native client and prints it once, with the server URL and username to enter. |
+| `app-password:list <email>` | Lists an account's app passwords by label, with when each was created and last used. It never shows the passwords. |
+| `app-password:revoke <email> <label>` | Revokes an app password. The client signed in with it stops syncing. |
+
+## Operator commands
+
+Run these the same way.
+
+| Command | What it does |
+| --- | --- |
+| `feeds:refresh [--feed <id>]` | Refreshes the feeds that are due now, as the server's poller does, or one feed whether or not it's due. |
+| `migrate --force` | Runs pending migrations. Every deploy runs it before the new version starts. |
+| `key:generate --show` | Prints a new `APP_KEY`. |
+| `db:seed demo --force` | Adds two demo accounts, `alice@example.org` and `bob@example.org`, with the password `password`. Never run it on a server others can reach. Its feeds live on the reserved `offprint.example` domain, so they back off after the first poll. |
+
+## Connecting clients
+
+Every client uses the server's origin, such as `https://reader.example.org`, as its base URL, without `/api/greader.php`. Native clients sign in with the account email and an app password. Give each client its own app password, so you can revoke one without signing out the others.
+
+**NetNewsWire** (macOS and iOS). Add a FreshRSS account (or a Reader API account), enter the origin as the API URL, the email as the username, and the app password.
+
+**Newsboat.** Put the app password in a file only you can read, then add this to `~/.newsboat/config`:
+
+```
+urls-source "freshrss"
+freshrss-url "https://reader.example.org"
+freshrss-login "alice@example.org"
+freshrss-passwordfile "~/.newsboat/offprint-password"
+freshrss-flag-star "s"
+```
+
+**Browser.** Open `/app` on the origin and sign in with the account email and browser password. Every feed, folder and article has its own URL under `/app`, so you can bookmark and reload any page.
+
+## Configuration
+
+offprint reads its settings from environment variables, or from a `.env` file in the directory it starts in (see `.env.example`). The image sets the values in the last column.
+
+| Variable | Meaning | Default | Image |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | PostgreSQL 15 or later, as `postgres://` or `postgresql://`. | required | |
+| `APP_KEY` | Encrypts the session cookies. Keep it stable: a new key signs every browser out. | required to serve in production | |
+| `APP_URL` | The public origin. In production the server answers only requests for this host and its subdomains, and other hosts get 400. An `https` URL makes the session cookie `Secure`. | required to serve in production | |
+| `PORT` | The port a platform such as Railway assigns. Used when `SERVER_PORT` is unset. | | |
+| `SERVER_PORT` | The port to listen on. | `8000` | |
+| `SERVER_HOST` | The address to listen on. | `127.0.0.1` | `0.0.0.0` |
+| `TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For` to believe: `*`, or addresses and networks such as `10.0.0.0/8`. Set it when a proxy is the only way in, so sign-in limits count each client, not the proxy. Unset trusts none. | none | |
+| `APP_ENV` | `production` or `local`. | `production` | `production` |
+| `APP_DEBUG` | Detailed error pages. Never enable it on a server others can reach. | `false` | `false` |
+| `SESSION_DRIVER` | Where browser sessions live. | `cookie` | `database` |
+| `CACHE_STORE` | Where sign-in rate limits live; `database` shares them between containers. | `memory` | `database` |
+| `SESSION_LIFETIME` | Minutes an idle browser session lasts. "Keep me signed in" outlasts it. | `120` | |
+| `LOG_LEVEL`, `LOG_FORMAT` | Log level, such as `info` or `info,app=debug`, and `text` or `json`. Logs go to standard error. | `info`, `text` | |
+| `SERVER_SHUTDOWN_TIMEOUT` | Seconds in-flight requests get to finish after `SIGTERM`. | `20` | |
+
+## Deploying to Railway
+
+The repository's `railway.json` builds the Dockerfile, runs `/app/offprint migrate --force` before each deploy, checks `/up`, keeps one replica with App Sleeping off, and keeps a replaced deployment running for 30 seconds after `SIGTERM`. In that time the server takes no new connections and gives in-flight requests `SERVER_SHUTDOWN_TIMEOUT` (20 seconds by default) to finish, then answers 503 to any still running.
+
+1. Create a project with a PostgreSQL service (version 15 or later) and a service deployed from this repository.
+2. On the offprint service, set these variables:
+    - `DATABASE_URL` to `${{Postgres.DATABASE_URL}}`, the database's private URL.
+    - `APP_KEY` to a key from `docker run --rm offprint /app/offprint key:generate --show`.
+    - `APP_URL` to the service's public origin, such as `https://offprint-production.up.railway.app` or your own domain.
+    - `TRUSTED_PROXIES` to `*`, because Railway's edge proxy is the only way in.
+3. Generate a public domain for the service. Railway sets `PORT`, and offprint listens on it.
+4. Deploy. Railway runs the migrations, waits for `/up` to answer 200, then switches traffic to the new deployment.
+5. Create your account with `railway ssh`, then `/app/offprint user:create "Your Name" you@example.org`.
+
+Keep exactly one replica running, and leave Serverless (App Sleeping) off. The server polls feeds every minute, and a sleeping service stops polling until someone visits it. During a rollout the old and new deployments overlap briefly. They take turns through a PostgreSQL advisory lock, so only one polls at a time, and accounts, sessions, articles and reading state all live in PostgreSQL, so they survive every redeploy.
+
+If you set PostgreSQL's `idle_in_transaction_session_timeout`, keep it above 5 minutes. The poller holds its advisory lock in a transaction that stays open while it refreshes a batch, which can take nearly 5 minutes in the worst case, and a shorter timeout would end the lock mid-batch and let another deployment poll the same feeds.
+
+`/up` answers 200 once the server has booted, for any `Host`, including Railway's `healthcheck.railway.app`. It doesn't query the database, so a database outage shows up as errors on other pages, not as a failed health check.
+
+## Security
+
+- App passwords are 32 random characters, and offprint stores only their SHA-256 hashes. Browser passwords are hashed with bcrypt. Sign-in attempts are rate-limited per account and client address.
+- Each account sees and changes only the articles of feeds it subscribes to.
+- The server fetches only public HTTP and HTTPS addresses, checked again after every redirect and DNS lookup, and it reads at most 10 MiB per feed with a 30-second limit. It never fetches private, loopback or link-local addresses, so a subscription can't reach your internal network.
+- Feed HTML is sanitized when it's stored and again in the browser before it's shown.
+- The image runs as an unprivileged user and holds no secrets. Pass them as environment variables.
+
+## Known client limitations
+
+- Newsboat never marks a cached article unread again when another client does, and it doesn't show server-side stars in its flags. Starred articles appear in its Starred feed.
+- Newsboat reads only the first page of each feed (`freshrss-min-items`, 20 by default), so older unread articles may be missing there.
+- NetNewsWire creates a folder on the server only when you move a feed into it, and it ignores errors from rename and move, so a failed rename shows only in NetNewsWire.
+- Opening an article in the web reader marks it read.
 
 ## Development
 
@@ -23,4 +155,5 @@ The binary embeds the reader's production build from `dist/`, which `npm run bui
 npm run build && cargo test
 cargo fmt --check && cargo clippy --all-targets -- -D warnings
 npm run types:check && npm run check && npm test
+docker build -t offprint . && OFFPRINT_IMAGE=offprint python3 scripts/container_acceptance.py
 ```
