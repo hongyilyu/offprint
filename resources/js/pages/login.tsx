@@ -1,0 +1,88 @@
+import { getRouteApi, useRouter } from '@tanstack/react-router';
+import { type FormEvent, useEffect, useState } from 'react';
+
+import { errorMessage } from '../api';
+import { Wordmark } from '../marks';
+import { useSignIn } from '../queries';
+import { FIELD, FormError, LABEL, PRIMARY } from '../ui';
+
+const route = getRouteApi('/login');
+
+/** Sign in with the account's email and password. Native readers use an app password instead. */
+export function LoginPage() {
+    const router = useRouter();
+    const search = route.useSearch();
+    const signIn = useSignIn();
+    const [email, setEmail] = useState('');
+    const [password, setPassword] = useState('');
+    const [remember, setRemember] = useState(false);
+
+    useEffect(() => {
+        document.title = 'Sign in - offprint';
+    }, []);
+
+    function submit(event: FormEvent) {
+        event.preventDefault();
+        signIn.mutate(
+            { email, password, remember },
+            {
+                onSuccess: () =>
+                    search.redirect
+                        ? router.history.push(`${router.basepath}${search.redirect}`)
+                        : void router.navigate({ to: '/' }),
+            },
+        );
+    }
+
+    return (
+        <main className="grid min-h-screen place-items-center bg-bg px-4 font-ui text-[14px] text-ink">
+            <form
+                onSubmit={submit}
+                className="grid w-full max-w-[22rem] gap-4 rounded-xl border border-rule bg-surface p-6"
+            >
+                <h1>
+                    <Wordmark className="text-[2.1rem]" />
+                    <span className="sr-only">: sign in</span>
+                </h1>
+                <label className={LABEL}>
+                    Email
+                    <input
+                        type="email"
+                        name="email"
+                        autoComplete="username"
+                        autoFocus
+                        required
+                        value={email}
+                        onChange={(event) => setEmail(event.currentTarget.value)}
+                        className={`${FIELD} font-normal text-ink`}
+                    />
+                </label>
+                <label className={LABEL}>
+                    Password
+                    <input
+                        type="password"
+                        name="password"
+                        autoComplete="current-password"
+                        required
+                        value={password}
+                        onChange={(event) => setPassword(event.currentTarget.value)}
+                        className={`${FIELD} font-normal text-ink`}
+                    />
+                </label>
+                <label className="flex items-center gap-2">
+                    <input
+                        type="checkbox"
+                        className="size-4 accent-accent"
+                        checked={remember}
+                        onChange={(event) => setRemember(event.currentTarget.checked)}
+                    />
+                    Keep me signed in
+                </label>
+                <FormError>{signIn.error && errorMessage(signIn.error, 'email', 'password')}</FormError>
+                <button type="submit" className={PRIMARY} disabled={signIn.isPending}>
+                    {signIn.isPending ? 'Signing in' : 'Sign in'}
+                </button>
+            </form>
+        </main>
+    );
+}

@@ -1,0 +1,52 @@
+import { useEffect, useState } from 'react';
+
+/** The accent colours in app.css. Each is a full set of tokens under `[data-theme]`. */
+const ACCENTS = [
+    { id: 'blue', name: 'Blue' },
+    { id: 'graphite', name: 'Graphite' },
+    { id: 'orange', name: 'Orange' },
+    { id: 'green', name: 'Green' },
+];
+const STORAGE_KEY = 'offprint-accent';
+
+function storedAccent(): string {
+    const stored = window.localStorage.getItem(STORAGE_KEY);
+
+    return ACCENTS.find((accent) => accent.id === stored)?.id ?? ACCENTS[0].id;
+}
+
+/** Colour the page with the accent this browser last chose, before anything is drawn. */
+export function applyStoredAccent() {
+    document.documentElement.dataset.theme = storedAccent();
+}
+
+/** Four swatches for choosing the accent colour. The choice is kept in this browser. */
+export function AccentPicker() {
+    const [accent, setAccent] = useState(storedAccent);
+
+    useEffect(() => {
+        document.documentElement.dataset.theme = accent;
+        window.localStorage.setItem(STORAGE_KEY, accent);
+    }, [accent]);
+
+    return (
+        <div role="group" aria-label="Accent colour" className="flex items-center gap-0.5">
+            {ACCENTS.map(({ id, name }) => (
+                <button
+                    key={id}
+                    type="button"
+                    title={`${name} accent`}
+                    aria-label={`${name} accent`}
+                    aria-pressed={id === accent}
+                    onClick={() => setAccent(id)}
+                    className={`grid size-6 place-items-center rounded-full ${
+                        id === accent ? 'ring-[1.5px] ring-ink ring-inset' : 'hover:bg-wash'
+                    }`}
+                >
+                    {/* The swatch takes its colour from its own theme, so it is right in light and dark. */}
+                    <span data-theme={id} className="size-3 rounded-full bg-accent" />
+                </button>
+            ))}
+        </div>
+    );
+}

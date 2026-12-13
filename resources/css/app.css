@@ -1,11 +1,180 @@
-:root {
-    color-scheme: light dark;
-    font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+@import 'tailwindcss';
+
+@source '../js';
+
+@source not '../../src';
+@source not '../../storage';
+@source not '../../target';
+@source not '../../dist';
+
+/* The interface's tokens. An accent sets them through `data-theme` on the root element, and the accent picker in
+   the sidebar swaps accents. The defaults here are the blue accent, repeated under its own name below so a
+   swatch can show blue while another accent is active. */
+@theme {
+    --color-bg: #f5f7fa;
+    --color-surface: #ffffff;
+    --color-wash: #eceff3;
+    --color-rule: #e1e5ea;
+    --color-ink: #171a1f;
+    --color-muted: #5f6772;
+    --color-accent: #2563eb;
+    --color-accent-ink: #ffffff;
+    --color-selected: #e3ecfd;
+    --color-unread: #2563eb;
+    --color-alert: #b3261e;
+    --color-alert-wash: #fdeceb;
+
+    --font-ui: 'Hanken Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
+    --font-wordmark: 'Old Standard TT', 'Times New Roman', serif;
 }
 
-main {
-    max-width: 36rem;
-    margin: 4rem auto;
-    padding: 0 1.5rem;
-    line-height: 1.6;
+[data-theme='blue'] {
+    --color-bg: #f5f7fa;
+    --color-surface: #ffffff;
+    --color-wash: #eceff3;
+    --color-rule: #e1e5ea;
+    --color-ink: #171a1f;
+    --color-muted: #5f6772;
+    --color-accent: #2563eb;
+    --color-accent-ink: #ffffff;
+    --color-selected: #e3ecfd;
+    --color-unread: #2563eb;
+}
+
+[data-theme='graphite'] {
+    --color-bg: #f5f5f5;
+    --color-surface: #ffffff;
+    --color-wash: #ececec;
+    --color-rule: #e2e2e2;
+    --color-ink: #171717;
+    --color-muted: #666666;
+    --color-accent: #171717;
+    --color-accent-ink: #ffffff;
+    --color-selected: #e6e6e6;
+    --color-unread: #171717;
+}
+
+[data-theme='orange'] {
+    --color-bg: #f6f6f7;
+    --color-surface: #ffffff;
+    --color-wash: #ededef;
+    --color-rule: #e3e3e6;
+    --color-ink: #1b1b1d;
+    --color-muted: #65656b;
+    --color-accent: #c2410c;
+    --color-accent-ink: #ffffff;
+    --color-selected: #fdeadc;
+    --color-unread: #f26522;
+}
+
+[data-theme='green'] {
+    --color-bg: #f4f7f5;
+    --color-surface: #ffffff;
+    --color-wash: #e9eeeb;
+    --color-rule: #dfe5e1;
+    --color-ink: #17201b;
+    --color-muted: #5c6861;
+    --color-accent: #15734a;
+    --color-accent-ink: #ffffff;
+    --color-selected: #dff1e7;
+    --color-unread: #1a8f5c;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root,
+    [data-theme='blue'] {
+        --color-bg: #111317;
+        --color-surface: #171a1f;
+        --color-wash: #22262d;
+        --color-rule: #2b3038;
+        --color-ink: #e6e8ec;
+        --color-muted: #99a1ad;
+        --color-accent: #6ea1f7;
+        --color-accent-ink: #0b1526;
+        --color-selected: #1c2b45;
+        --color-unread: #6ea1f7;
+        --color-alert: #f28b82;
+        --color-alert-wash: #3a1f1d;
+    }
+
+    [data-theme='graphite'] {
+        --color-bg: #101010;
+        --color-surface: #171717;
+        --color-wash: #232323;
+        --color-rule: #2e2e2e;
+        --color-ink: #ededed;
+        --color-muted: #a0a0a0;
+        --color-accent: #ededed;
+        --color-accent-ink: #111111;
+        --color-selected: #2b2b2b;
+        --color-unread: #ededed;
+    }
+
+    [data-theme='orange'] {
+        --color-bg: #121213;
+        --color-surface: #19191b;
+        --color-wash: #252527;
+        --color-rule: #303033;
+        --color-ink: #ebebed;
+        --color-muted: #a1a1a8;
+        --color-accent: #fb923c;
+        --color-accent-ink: #1f0f04;
+        --color-selected: #3a2415;
+        --color-unread: #fb923c;
+    }
+
+    [data-theme='green'] {
+        --color-bg: #101412;
+        --color-surface: #161b18;
+        --color-wash: #212824;
+        --color-rule: #2a332e;
+        --color-ink: #e5ebe7;
+        --color-muted: #97a39c;
+        --color-accent: #5fcf94;
+        --color-accent-ink: #06170d;
+        --color-selected: #18321f;
+        --color-unread: #5fcf94;
+    }
+}
+
+@layer base {
+    :root {
+        color-scheme: light dark;
+    }
+
+    :focus-visible {
+        outline: 2px solid var(--color-accent);
+        outline-offset: 2px;
+    }
+
+    button,
+    summary,
+    select {
+        cursor: pointer;
+    }
+
+    button:disabled {
+        cursor: default;
+    }
+
+    /* The wordmark: lowercase Old Standard italic, thickened a little so its hairlines hold at this size, with
+       a salmon second impression behind "off" that sits up and to the left so it reads as a misprint. */
+    .wordmark {
+        font-family: var(--font-wordmark);
+        font-style: italic;
+        line-height: 1;
+        -webkit-text-stroke: 0.014em currentColor;
+    }
+
+    .wordmark > span {
+        text-shadow: -0.055em -0.035em 0 #ee8778;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        * {
+            scroll-behavior: auto !important;
+            transition: none !important;
+            animation: none !important;
+        }
+    }
 }
