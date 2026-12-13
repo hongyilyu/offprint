@@ -199,6 +199,34 @@ fn plain_text_bodies_keep_their_paragraphs_and_line_breaks() {
 }
 
 #[test]
+fn rss_titles_with_markup_or_entities_become_plain_text() {
+    let body = r#"<rss version="2.0"><channel><title><![CDATA[News &amp; <b>Notes</b>]]></title>
+        <item><guid>1</guid><title><![CDATA[Q&amp;A: <em>Rust</em> in 2026]]></title></item>
+        <item><guid>2</guid><title>Tom &amp;amp; Jerry</title></item>
+        <item><guid>3</guid><title>AT&amp;T and a &lt; b</title></item>
+        </channel></rss>"#;
+    let url = Url::parse("https://titles.example.org/rss").unwrap();
+
+    let feed = parse(body.as_bytes(), &url, &url, now()).unwrap();
+
+    assert_eq!(feed.title.as_deref(), Some("News & Notes"));
+    let mut titles: Vec<(&str, &str)> = feed
+        .entries
+        .iter()
+        .map(|entry| (entry.source_item_key.as_str(), entry.title.as_str()))
+        .collect();
+    titles.sort_unstable();
+    assert_eq!(
+        titles,
+        [
+            ("1", "Q&A: Rust in 2026"),
+            ("2", "Tom & Jerry"),
+            ("3", "AT&T and a < b")
+        ]
+    );
+}
+
+#[test]
 fn rss_1_atom_and_json_feeds_parse_into_entries() {
     let rdf = parsed("rss1.rdf", "https://rdf.example.org/index.rdf");
     assert_eq!(rdf.title.as_deref(), Some("RDF Site"));

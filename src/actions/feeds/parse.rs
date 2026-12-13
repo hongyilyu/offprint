@@ -72,7 +72,7 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
     Ok(ParsedFeed {
         title: feed
             .title
-            .map(|title| plain_text(&title))
+            .map(|title| plain_text(&title, source.is_rss()))
             .filter(|title| !title.is_empty()),
         site_url,
         entries,
@@ -140,7 +140,10 @@ fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
         source_item_key,
         author: entry.authors.iter().find_map(|person| byline(person, feed_type)),
         url,
-        title: entry.title.map(|title| plain_text(&title)).unwrap_or_default(),
+        title: entry
+            .title
+            .map(|title| plain_text(&title, source.is_rss()))
+            .unwrap_or_default(),
         content_html,
         published_at,
     }
@@ -232,9 +235,12 @@ fn paragraphs(text: &str) -> String {
         .collect()
 }
 
-/// A title as plain text: the tags of an HTML title dropped and its entities decoded once.
-fn plain_text(text: &Text) -> String {
-    let text = if is_html(&text.content_type) {
+/// A title as plain text: the tags of an HTML title dropped and its entities decoded once. RSS doesn't
+/// say whether a title is HTML, and feed-rs types every one as text, so an RSS title with `&` or `<`
+/// in it is read as HTML, at the cost of a literal `<div>` in a title.
+fn plain_text(text: &Text, rss: bool) -> String {
+    let html = is_html(&text.content_type) || (rss && text.content.contains(['&', '<']));
+    let text = if html {
         // With no tags allowed, the cleaner's output is text whose only escapes are these four...
         ammonia::Builder::empty()
             .clean(&text.content)
