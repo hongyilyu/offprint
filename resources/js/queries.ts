@@ -5,6 +5,7 @@ import {
     type InfiniteData,
     type QueryClient,
     infiniteQueryOptions,
+    mutationOptions,
     queryOptions,
     useMutation,
     useQueryClient,
@@ -44,17 +45,28 @@ export function articleQuery(id: number) {
 /** Mark an entry read or unread, star or unstar it. Lists keep the entry where it is until they're next
  * loaded, so it doesn't vanish from an unread-only list while it's being read. */
 export function useEntryState() {
-    const queryClient = useQueryClient();
+    return useMutation(entryStateMutation(useQueryClient()));
+}
 
-    return useMutation({
+export function entryStateMutation(queryClient: QueryClient) {
+    return mutationOptions({
         mutationFn: ({ id, change }: { id: number; change: StateChange }) => api.changeState(id, change),
-        onMutate: ({ id, change }) =>
+        onMutate: ({ id, change }) => {
+            const article = queryClient.getQueryData<Article>(['entry', id]);
             patchEntry(queryClient, id, {
                 ...(change.read === undefined ? {} : { is_read: change.read }),
                 ...(change.starred === undefined ? {} : { is_starred: change.starred }),
-            }),
+            });
+            return { article };
+        },
         onSuccess: (entry) => patchEntry(queryClient, entry.id, entry),
-        onError: () => queryClient.invalidateQueries({ queryKey: ['entries'] }),
+        onError: async (_error, { id }, context) => {
+            if (context?.article) queryClient.setQueryData(['entry', id], context.article);
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: ['entries'] }),
+                queryClient.invalidateQueries({ queryKey: ['entry', id] }),
+            ]);
+        },
         onSettled: async () => {
             await queryClient.invalidateQueries({ queryKey: ['entries'], refetchType: 'none' });
             await refreshCounts(queryClient);

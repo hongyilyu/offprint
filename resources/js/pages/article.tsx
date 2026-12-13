@@ -33,7 +33,7 @@ export function ArticleView({ id, focusOnOpen = false }: { id: number; focusOnOp
         if (!entry || markedOnOpen.current === entry.id) return;
         markedOnOpen.current = entry.id;
         if (!entry.is_read) state.mutate({ id: entry.id, change: { read: true } });
-    }, [entry, state]);
+    }, [entry, state.mutate]);
 
     useEffect(() => {
         if (focusOnOpen && entry) heading.current?.focus();
