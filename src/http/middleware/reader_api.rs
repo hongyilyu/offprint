@@ -14,9 +14,9 @@ use crate::http::reader_api::{Form, accepts_action_token, bad_request, text};
 /// It runs globally because the router answers a wrong method (405) itself, before any route's
 /// middleware or guard, so this is the only place that sees that response.
 #[middleware]
-pub async fn reader_api_responses(request: Request, next: Next) -> laravel::Result<Response> {
+pub async fn reader_api_responses(request: Request, next: Next) -> Response {
     let Some(area) = Area::of(&request) else {
-        return Ok(next.run(request).await);
+        return next.run(request).await;
     };
     let auth_token = google_login_token(&request).map(str::to_owned);
 
@@ -25,12 +25,9 @@ pub async fn reader_api_responses(request: Request, next: Next) -> laravel::Resu
         StatusCode::UNAUTHORIZED => unauthorized(),
         StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => match area {
             Area::SignIn => bad_request(),
-            Area::Reader => match auth_token {
-                Some(token) if app_passwords::user_for_token(&token).await?.is_some() => bad_request(),
-                _ => unauthorized(),
-            },
+            Area::Reader => missing_route(auth_token.as_deref()).await,
         },
-        status if status.is_client_error() || status.is_server_error() => plain_error(&response),
+        status if status.is_client_error() || status.is_server_error() => plain_error(response),
         _ => response,
     };
 
@@ -45,10 +42,10 @@ pub async fn reader_api_responses(request: Request, next: Next) -> laravel::Resu
         );
     }
 
-    Ok(response.with_headers([(
+    response.with_headers([(
         "content-security-policy",
         "default-src 'none'; frame-ancestors 'none'; sandbox",
-    )]))
+    )])
 }
 
 /// The part of the Reader API a path is in: sign-in, which needs no token, or the authenticated API.
@@ -71,18 +68,44 @@ impl Area {
     }
 }
 
-/// An error as FreshRSS answers one, `<reason>!` in plain text, in place of the framework's error page,
-/// keeping headers such as a rate limit's `Retry-After`.
-fn plain_error(response: &Response) -> Response {
-    let status = response.status();
-    let mut plain = text(status, format!("{}!", status.canonical_reason().unwrap_or("Error")));
-    for (name, value) in response.headers() {
-        if name != header::CONTENT_TYPE && name != header::CONTENT_LENGTH {
-            plain.headers_mut().append(name, value.clone());
+/// A path under `/reader/api/` that no route serves: 400 for a signed-in client, as FreshRSS answers, and
+/// the Google Reader 401 otherwise, since auth is checked first.
+async fn missing_route(auth_token: Option<&str>) -> Response {
+    let Some(token) = auth_token else {
+        return unauthorized();
+    };
+
+    match app_passwords::user_for_token(token).await {
+        Ok(Some(_)) => bad_request(),
+        Ok(None) => unauthorized(),
+        Err(error) => {
+            laravel::report(error);
+            plain_error(StatusCode::INTERNAL_SERVER_ERROR.into_response())
         }
     }
+}
 
-    plain
+/// An error as FreshRSS answers one, `<reason>!` in plain text, in place of the framework's error page.
+/// Only the body and its headers change, so headers such as a rate limit's `Retry-After` and the
+/// framework's record of the error stay.
+fn plain_error(mut response: Response) -> Response {
+    let body = format!("{}!", response.status().canonical_reason().unwrap_or("Error"));
+    let headers = response.headers_mut();
+    for name in [
+        header::CONTENT_LENGTH,
+        header::CONTENT_ENCODING,
+        header::CONTENT_RANGE,
+        header::TRANSFER_ENCODING,
+    ] {
+        headers.remove(name);
+    }
+    headers.insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("text/plain; charset=UTF-8"),
+    );
+    *response.body_mut() = body.into();
+
+    response
 }
 
 fn unauthorized() -> Response {

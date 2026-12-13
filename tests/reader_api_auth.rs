@@ -2,6 +2,7 @@ mod support;
 
 use app::actions::app_passwords;
 use app::models::User;
+use laravel::db;
 use laravel::http::Method;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -266,6 +267,23 @@ async fn the_bare_api_prefix_and_wrong_methods_get_api_errors_not_html(app: Appl
             }
         }
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failing_token_lookup_on_an_unknown_path_is_a_plain_server_error(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let auth = sign_in(&app, &user).await;
+    db::query!("DROP TABLE app_passwords").statement().await?;
+
+    let response = app.get("/reader/api/0/no-such-endpoint").reader(&auth).await;
+
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    response
+        .assert_header("content-type", "text/plain; charset=UTF-8")
+        .assert_header("content-security-policy", POLICY);
+    assert_eq!(response.text(), "Internal Server Error!");
 
     Ok(())
 }
