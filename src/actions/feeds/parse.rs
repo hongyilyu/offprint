@@ -59,6 +59,8 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
         authors: feed.authors.clone(),
     };
 
+    // One multi-row upsert can't touch the same row twice, so a feed that repeats an id would fail
+    // every refresh; the first entry with a key wins.
     let mut seen = HashSet::new();
     let mut entries: Vec<ParsedEntry> = feed
         .entries
@@ -287,6 +289,7 @@ fn plain_text(text: &Text, rss: bool) -> String {
 }
 
 /// Whether a media type, such as `text/html` or `application/xhtml+xml`, is markup rather than text.
+/// It reads the type through `Display` because feed-rs doesn't export the media type it stores.
 fn is_html(media_type: &impl fmt::Display) -> bool {
     media_type.to_string().contains("html")
 }

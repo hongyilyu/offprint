@@ -23,6 +23,8 @@ pub async fn find_or_create(user_id: i64, name: &str) -> laravel::Result<i64> {
 pub async fn rename(user_id: i64, from: &str, to: &str) -> laravel::Result<bool> {
     let now = laravel::now().timestamp();
 
+    // Its own transaction, a savepoint inside a caller's, so a unique violation rolls back only this
+    // UPDATE instead of aborting the enclosing transaction.
     let renamed = db::transaction(async |_| {
         db::query!("UPDATE folders SET name = {to}, updated_at = {now} WHERE user_id = {user_id} AND name = {from}")
             .update()

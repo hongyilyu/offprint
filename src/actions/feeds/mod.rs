@@ -21,6 +21,7 @@ pub const BATCH_SIZE: usize = 50;
 const CONCURRENT_FETCHES: usize = 8;
 /// The key of the advisory lock that lets one process at a time poll. Its bytes spell `offprint`.
 pub const POLLER_LOCK: i64 = 0x6f66_6670_7269_6e74;
+/// At 10 columns a row, 1,000 rows stay well under PostgreSQL's 65,535 bind parameters per statement.
 const ENTRIES_PER_INSERT: usize = 1_000;
 const MAX_ERROR_CHARS: usize = 500;
 
