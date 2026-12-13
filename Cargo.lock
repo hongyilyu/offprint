@@ -2658,6 +2658,7 @@ name = "offprint"
 version = "0.1.0"
 dependencies = [
  "ammonia",
+ "encoding_rs",
  "feed-rs",
  "hex",
  "laravel-rust",

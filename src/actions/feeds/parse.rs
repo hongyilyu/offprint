@@ -52,11 +52,18 @@ pub struct ParsedEntry {
 }
 
 /// Parse a feed stored as `feed_url` and fetched from `fetched_from`, the URL that answered after
-/// redirects, keying each entry by its publisher's id, its link, or a hash of what it says, and
-/// sanitizing its HTML. A body can make this take any amount of memory and time, so the poller runs it
-/// only in a parser child (`child::parse`), which the operating system bounds.
-pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) -> Result<ParsedFeed, String> {
-    let body = &repair::body(body)[..];
+/// redirects, with the `charset` its response named, keying each entry by its publisher's id, its
+/// link, or a hash of what it says, and sanitizing its HTML. A body can make this take any amount of
+/// memory and time, so the poller runs it only in a parser child (`child::parse`), which the operating
+/// system bounds.
+pub fn parse(
+    body: &[u8],
+    charset: Option<&str>,
+    feed_url: &Url,
+    fetched_from: &Url,
+    now: Timestamp,
+) -> Result<ParsedFeed, String> {
+    let body = &repair::body(body, charset)[..];
     // feed-rs resolves every XML link against the base it's given, and keeps no raw href. Keys come
     // from a read against the stored URL, which a redirect never changes, so they stay put; what's
     // shown comes from a read against the URL that answered, which relative links are relative to.

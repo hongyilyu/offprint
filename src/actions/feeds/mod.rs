@@ -153,10 +153,18 @@ async fn fetch_and_store(feed: &Feed) -> Result<(), String> {
         Fetched::NotModified(validators) => (ParsedFeed::default(), validators),
         Fetched::Feed {
             body,
+            charset,
             fetched_from,
             validators,
         } => (
-            child::parse(&body, &feed_url, &fetched_from, laravel::now().timestamp()).await?,
+            child::parse(
+                &body,
+                charset.as_deref(),
+                &feed_url,
+                &fetched_from,
+                laravel::now().timestamp(),
+            )
+            .await?,
             validators,
         ),
     };

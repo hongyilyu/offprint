@@ -11,7 +11,7 @@ fn now() -> Timestamp {
 fn parsed_body(body: &str, url: &str) -> ParsedFeed {
     let url = Url::parse(url).unwrap();
 
-    parse(body.as_bytes(), &url, &url, now()).unwrap()
+    parse(body.as_bytes(), None, &url, &url, now()).unwrap()
 }
 
 #[test]
@@ -92,7 +92,7 @@ fn xml_with_bare_ampersands_or_stray_bytes_reads_as_other_readers_read_it() {
         <item><guid>1</guid><title>na\xefve</title></item></channel></rss>";
     let url = Url::parse("https://amp.example.org/rss").unwrap();
 
-    let feed = parse(rss, &url, &url, now()).unwrap();
+    let feed = parse(rss, None, &url, &url, now()).unwrap();
     let entry = |key: &str| feed.entries.iter().find(|entry| entry.source_item_key == key).unwrap();
 
     assert_eq!(feed.title.as_deref(), Some("Ben & Jerry"));
@@ -113,7 +113,7 @@ fn xml_with_bare_ampersands_or_stray_bytes_reads_as_other_readers_read_it() {
         "CDATA is left as written"
     );
 
-    let atom = parse(atom.as_bytes(), &url, &url, now()).unwrap();
+    let atom = parse(atom.as_bytes(), None, &url, &url, now()).unwrap();
     assert_eq!(atom.title.as_deref(), Some("Q&A"));
     let [entry] = &atom.entries[..] else { panic!("{atom:?}") };
     assert_eq!(
@@ -121,7 +121,7 @@ fn xml_with_bare_ampersands_or_stray_bytes_reads_as_other_readers_read_it() {
         ("Q&A", "<p>R &amp; D</p>", Some("https://amp.example.org/e?a=1&b=2"))
     );
 
-    let latin = parse(latin, &url, &url, now()).unwrap();
+    let latin = parse(latin, None, &url, &url, now()).unwrap();
     assert_eq!(latin.title.as_deref(), Some("café & co"));
     assert_eq!(latin.entries[0].title, "naïve");
 }
@@ -135,7 +135,7 @@ fn a_flood_of_unclosed_declarations_is_read_in_one_pass() {
             "<!".repeat(declarations)
         );
         let started = Instant::now();
-        assert!(parse(body.as_bytes(), &url, &url, now()).is_err());
+        assert!(parse(body.as_bytes(), None, &url, &url, now()).is_err());
         started.elapsed()
     };
 
@@ -163,7 +163,7 @@ fn a_json_feed_item_with_a_numeric_id_is_keyed_by_it_as_text() {
     keys.sort_unstable();
 
     assert_eq!(keys, ["1.5", "12345", "https://numbers.example.org/none", "text"]);
-    assert!(parse(mismatched.as_bytes(), &url, &url, now()).is_err());
+    assert!(parse(mismatched.as_bytes(), None, &url, &url, now()).is_err());
 }
 
 #[test]

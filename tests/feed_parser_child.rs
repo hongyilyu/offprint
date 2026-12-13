@@ -22,7 +22,7 @@ use url::Url;
 fn parser_input(feed: &Feed, body: &[u8]) -> Vec<u8> {
     let url = Url::parse(&feed.url).unwrap();
 
-    child::request(body, &url, &url, laravel::now().timestamp())
+    child::request(body, None, &url, &url, laravel::now().timestamp())
 }
 
 /// Fake each feed's URL answering with its body, and the parser child with runs of the real binary on
@@ -481,7 +481,7 @@ async fn an_ordinary_large_feed_parses_through_the_real_child_unchanged(app: App
     assert_eq!(refresh().await, Some(1));
 
     let url = Url::parse(&feed.url).unwrap();
-    let parsed = parse::parse(body.as_bytes(), &url, &url, laravel::now().timestamp()).unwrap();
+    let parsed = parse::parse(body.as_bytes(), None, &url, &url, laravel::now().timestamp()).unwrap();
     let stored = entries_of(&feed).await;
     assert_eq!(stored.len(), 2_000);
     assert_stored_as_parsed(&stored, &parsed.entries, &feed.url);
@@ -503,7 +503,13 @@ async fn quickadd_fetches_a_new_feed_through_the_real_child_and_answers_its_titl
     let url = Url::parse("https://blog.example.org/feed.xml").unwrap();
     let body = fixture("rss2.xml");
     let http = client::fake().with("blog.example.org/feed.xml", body.clone());
-    let (_parser, runs) = binary_parser([child::request(body.as_bytes(), &url, &url, laravel::now().timestamp())]);
+    let (_parser, runs) = binary_parser([child::request(
+        body.as_bytes(),
+        None,
+        &url,
+        &url,
+        laravel::now().timestamp(),
+    )]);
     let alice = Client::new(&app, &User::factory().create().await?).await;
 
     let added = alice.quickadd("https:%2F%2Fblog.example.org%2Ffeed.xml").await;
@@ -548,7 +554,7 @@ async fn real_feeds_parse_through_the_real_child_unchanged(app: Application) -> 
 
     for ((feed, body), path) in bodies.iter().zip(&paths) {
         let url = Url::parse(&feed.url).unwrap();
-        let parsed = parse::parse(body, &url, &url, laravel::now().timestamp()).unwrap();
+        let parsed = parse::parse(body, None, &url, &url, laravel::now().timestamp()).unwrap();
         assert_stored_as_parsed(&entries_of(feed).await, &parsed.entries, &path.display().to_string());
     }
     let peak = runs.iter().map(|run| run.peak_rss_bytes).max().unwrap_or_default();

@@ -18,7 +18,7 @@ fn parsed(name: &str, url: &str) -> ParsedFeed {
 fn parsed_body(body: &str, url: &str) -> ParsedFeed {
     let url = Url::parse(url).unwrap();
 
-    parse(body.as_bytes(), &url, &url, now()).unwrap()
+    parse(body.as_bytes(), None, &url, &url, now()).unwrap()
 }
 
 fn at(time: &str) -> Option<Timestamp> {
@@ -314,6 +314,7 @@ fn fallback_keys_ignore_the_clock_the_channel_link_and_redirects() {
     let keys = |site: &str, fetched_from: &str, now: Timestamp| {
         let parsed = parse(
             body(site).as_bytes(),
+            None,
             &feed_url,
             &Url::parse(fetched_from).unwrap(),
             now,
@@ -689,8 +690,8 @@ fn a_refresh_keeps_the_first_5000_entries_a_document_lists() {
 fn a_response_that_is_not_a_feed_is_an_error() {
     let url = Url::parse("https://example.org/").unwrap();
 
-    assert!(parse(b"<!doctype html><html><body>Hi</body></html>", &url, &url, now()).is_err());
-    assert!(parse(b"", &url, &url, now()).is_err());
+    assert!(parse(b"<!doctype html><html><body>Hi</body></html>", None, &url, &url, now()).is_err());
+    assert!(parse(b"", None, &url, &url, now()).is_err());
 }
 
 #[test]
@@ -820,8 +821,8 @@ fn a_redirected_feed_links_to_the_url_that_answered_and_keys_entries_by_the_stor
     let stored = Url::parse("https://old.example.org/feeds/atom.xml").unwrap();
     let answered = Url::parse("https://new.example.org/feeds/atom.xml").unwrap();
 
-    let feed = parse(body.as_bytes(), &stored, &answered, now()).unwrap();
-    let rss = parse(rss.as_bytes(), &stored, &answered, now()).unwrap();
+    let feed = parse(body.as_bytes(), None, &stored, &answered, now()).unwrap();
+    let rss = parse(rss.as_bytes(), None, &stored, &answered, now()).unwrap();
 
     assert_eq!(feed.site_url.as_deref(), Some("https://new.example.org/blog/"));
     let entry = &feed.entries[0];
