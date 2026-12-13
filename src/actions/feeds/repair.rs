@@ -218,17 +218,21 @@ impl<'a> Tag<'a> {
 /// anything else.
 fn unparsed(xml: &[u8]) -> Option<usize> {
     let sections: [(&[u8], &[u8]); 3] = [(b"<!--", b"-->"), (b"<![CDATA[", b"]]>"), (b"<?", b"?>")];
-    let (open, close) = sections
-        .into_iter()
-        .find(|(open, _)| xml.starts_with(open))
-        .or_else(|| {
-            let declaration = &xml[..xml.iter().position(|byte| *byte == b'>')?];
-            let subset = declaration.contains(&b'[');
-            xml.starts_with(b"<!")
-                .then_some((&b"<!"[..], if subset { &b"]>"[..] } else { &b">"[..] }))
-        })?;
+    if let Some((open, close)) = sections.into_iter().find(|(open, _)| xml.starts_with(open)) {
+        return Some(find(&xml[open.len()..], close).map_or(xml.len(), |end| open.len() + end + close.len()));
+    }
+    if !xml.starts_with(b"<!") {
+        return None;
+    }
+    // A section that never closes runs to the end, so the next `<!` isn't read through again...
+    let Some(end) = xml.iter().position(|byte| *byte == b'>') else {
+        return Some(xml.len());
+    };
+    if !xml[..end].contains(&b'[') {
+        return Some(end + 1);
+    }
 
-    Some(find(&xml[open.len()..], close).map_or(xml.len(), |end| open.len() + end + close.len()))
+    Some(find(xml, b"]>").map_or(xml.len(), |end| end + 2))
 }
 
 /// Whether the text after an `&` is the rest of a reference: a name, `#` and digits, or `#x` and hex

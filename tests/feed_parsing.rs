@@ -728,6 +728,22 @@ fn xml_with_bare_ampersands_or_stray_bytes_reads_as_other_readers_read_it() {
 }
 
 #[test]
+fn a_flood_of_unclosed_declarations_is_read_in_one_pass() {
+    let body = format!(r#"<rss version="2.0"><channel><title>t</title>{}"#, "<!".repeat(60_000));
+    let url = Url::parse("https://flood.example.org/rss").unwrap();
+
+    let started = std::time::Instant::now();
+    let parsed = parse(body.as_bytes(), &url, &url, now());
+
+    assert!(parsed.is_err());
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(1_500),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
 fn a_json_feed_item_with_a_numeric_id_is_keyed_by_it_as_text() {
     let body = r#" {"version":"https://jsonfeed.org/version/1.1","title":"Numbers","items":[
         {"id":12345,"content_text":"integer"},{"id":1.5,"content_text":"decimal"},{"id":"text","content_text":"string"},
