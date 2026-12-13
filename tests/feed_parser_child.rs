@@ -1,7 +1,7 @@
 mod support;
 
 use std::ffi::OsStr;
-use std::io::Write;
+use std::io::{self, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
@@ -351,10 +351,11 @@ async fn hostile_feeds_end_only_their_parser_child_and_back_off(app: Application
 }
 
 #[laravel::test]
-async fn a_parser_child_that_answers_too_much_runs_too_long_or_stops_backs_its_feed_off(
+async fn a_parser_child_that_cant_start_answers_too_much_runs_too_long_or_stops_backs_its_feed_off(
     app: Application,
 ) -> laravel::Result<()> {
     app.freeze_second();
+    let (unstartable, _) = due_feed("https://unstartable.example.org/feed.xml").await;
     let (verbose, _) = due_feed("https://verbose.example.org/feed.xml").await;
     let (slow, _) = due_feed("https://slow.example.org/feed.xml").await;
     let (stopped, _) = due_feed("https://stopped.example.org/feed.xml").await;
@@ -363,7 +364,9 @@ async fn a_parser_child_that_answers_too_much_runs_too_long_or_stops_backs_its_f
     let _http = client::fake().with("*", rss(&[("a", "A")]));
     let _parser = process::fake().with("* feeds:parse", |child: &Invocation| {
         let input = child.input().unwrap_or_default();
-        if input.starts_with(b"https://verbose.") {
+        if input.starts_with(b"https://unstartable.") {
+            process::result().failed_to_start(io::ErrorKind::NotFound)
+        } else if input.starts_with(b"https://verbose.") {
             process::result().output(vec![b' '; 20 * 1024 * 1024 + 1])
         } else if input.starts_with(b"https://slow.") {
             process::result().timed_out()
@@ -383,10 +386,14 @@ async fn a_parser_child_that_answers_too_much_runs_too_long_or_stops_backs_its_f
         }
     });
 
-    assert_eq!(refresh().await, Some(5));
+    assert_eq!(refresh().await, Some(6));
 
     assert_eq!(entries_of(&healthy).await.len(), 1);
     for (feed, reason) in [
+        (
+            unstartable,
+            "the feed parser couldn't start; it needs Linux's /proc/self/exe",
+        ),
         (verbose, "the parsed feed is larger than 20 MiB"),
         (slow, "the feed took more than 10 seconds to parse"),
         (

@@ -6,6 +6,11 @@
 //! ammonia's rewritten URLs. A timeout can't stop work on a thread, and a check in front of a parser
 //! bounds only what it models. The operating system bounds a process whatever runs in it, so a body
 //! that goes past the child's limits ends the child, and its feed backs off like any failure.
+//!
+//! The child needs Linux, as the production image is: it starts as `/proc/self/exe`, reads its own
+//! `/proc/self/status` and counts every mapping against `RLIMIT_DATA`, which Linux does since 4.7.
+//! Starting `/proc/self/exe` runs this process's own executable even after a rebuild replaces the
+//! file, where the path `std::env::current_exe()` returns would run the new build or nothing.
 
 use std::io::{self, Read, Write};
 
@@ -22,8 +27,9 @@ use super::parse::{self, ParsedFeed};
 
 /// How long a body may take to parse: CPU seconds in the child, and wall-clock seconds the poller waits.
 const PARSE_SECONDS: u64 = 10;
-/// How much more memory than it maps once started a child may map. A child starts at about 20 MiB,
-/// and the biggest real feed on record, danluu.com's 6.7 MB, peaks at 53 MiB.
+/// How much more memory than it maps once started a child may map. The limit is relative because what
+/// a child maps at start varies by build and machine. The biggest real feed on record, danluu.com's
+/// 6.7 MB, peaks at 53 MiB.
 const MEMORY_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
 /// The most JSON a child may answer with: twice the biggest body a fetch keeps. The biggest real
 /// feed on record answers with 6 MB.
@@ -37,8 +43,9 @@ static PARSING: Semaphore = Semaphore::const_new(2);
 /// Parse a body fetched for the feed stored as `feed_url` from `fetched_from`, the URL that answered,
 /// in a child process.
 ///
-/// The child gets none of this process's environment, so `DATABASE_URL`, `APP_KEY` and every other
-/// secret stay here, and it runs from `/` so it can't read them from `.env` either. It gets two
+/// The child's own environment holds no secret: it gets none of this process's environment, so not
+/// `DATABASE_URL` or `APP_KEY`, and it runs from `/`, so it reads no `.env`. That isn't isolation, since
+/// it runs as the same user as the server, whose `/proc/<pid>/environ` it could read. It gets two
 /// variables: mimalloc's arena reserve of 0, since mimalloc otherwise reserves a GiB up front that a
 /// limit relative to what the child maps once started would let it fill, and no logging, so its
 /// standard error holds only why it stopped.
@@ -55,7 +62,7 @@ pub async fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timesta
         .start()
         .map_err(|error| {
             laravel::report(error);
-            "the feed parser couldn't start".to_owned()
+            "the feed parser couldn't start; it needs Linux's /proc/self/exe".to_owned()
         })?;
 
     let (mut output, mut errors) = (Vec::new(), Vec::new());
