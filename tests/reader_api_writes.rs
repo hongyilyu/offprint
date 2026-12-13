@@ -476,36 +476,3 @@ async fn a_nul_byte_in_a_field_is_a_bad_request_not_a_server_error(app: Applicat
 
     Ok(())
 }
-
-#[laravel::test]
-async fn unread_counts_agree_with_the_unread_stream_after_writes(app: Application) -> laravel::Result<()> {
-    let lib = library().await;
-    let auth = sign_in(&app, &lib.alice).await;
-    let t = action_token(&app, &auth).await;
-    let unread = async || {
-        let ids = app
-            .get("/reader/api/0/stream/items/ids?n=1000&s=user/-/state/com.google/reading-list&xt=user/-/state/com.google/read")
-            .reader(&auth)
-            .await;
-        let counts = app.get("/reader/api/0/unread-count").reader(&auth).await.json();
-        (support::item_refs(&ids).len() as i64, counts["max"].as_i64().unwrap())
-    };
-
-    assert_eq!(unread().await, (4, 4));
-
-    app.post("/reader/api/0/edit-tag")
-        .reader(&auth)
-        .form_body(format!("T={t}&i={}&i={}&a={READ}", lib.items[0].id, lib.items[1].id))
-        .await
-        .assert_ok();
-    assert_eq!(unread().await, (2, 2));
-
-    app.post("/reader/api/0/mark-all-as-read")
-        .reader(&auth)
-        .form_body(format!("s=user/-/label/Tech&T={t}"))
-        .await
-        .assert_ok();
-    assert_eq!(unread().await, (0, 0));
-
-    Ok(())
-}

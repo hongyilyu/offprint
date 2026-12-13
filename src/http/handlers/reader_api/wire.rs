@@ -51,61 +51,43 @@ impl StreamId {
         }
     }
 
-    /// What reading the stream returns, or `None` when the id names no readable stream.
-    pub fn reading(self) -> Option<Reading> {
+    /// The entries reading the stream selects, or `None` when the id names no stream the API reads.
+    pub fn selection(self) -> Option<Selection> {
         let all = Selection::of(Scope::All);
 
         match self {
-            Self::Feed(feed_id) => Some(Reading::Entries(Selection::of(Scope::Feed(feed_id)))),
-            Self::Label(name) => Some(Reading::Entries(Selection::of(Scope::Folder(name)))),
-            Self::ReadingList => Some(Reading::Entries(all)),
-            Self::Read => Some(all.read(true).into()),
-            Self::Unread => Some(all.read(false).into()),
-            Self::Starred => Some(all.starred(true).into()),
+            Self::Feed(feed_id) => Some(Selection::of(Scope::Feed(feed_id))),
+            Self::Label(name) => Some(Selection::of(Scope::Folder(name))),
+            Self::ReadingList => Some(all),
+            Self::Read => Some(all.read(true)),
+            Self::Unread => Some(all.read(false)),
+            Self::Starred => Some(all.starred(true)),
             Self::KeptUnread => None,
         }
     }
 }
 
-/// What reading a stream returns: the entries a selection matches, or nothing at all.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Reading {
-    Entries(Selection),
-    Nothing,
+/// The entries a stream id in `s` or the path selects, or `None` when it isn't a stream the API reads.
+pub fn stream(raw: Option<&str>, user_id: i64) -> Option<Selection> {
+    StreamId::parse(raw?, user_id)?.selection()
 }
 
-impl From<Option<Selection>> for Reading {
-    fn from(selection: Option<Selection>) -> Self {
-        selection.map_or(Self::Nothing, Self::Entries)
-    }
-}
-
-/// What a stream request reads: the stream in `s` (or the path) narrowed by every `it` and `xt`,
-/// or `None` when the stream isn't one the API reads.
-pub fn reading(stream: Option<&str>, form: &Form, user_id: i64) -> Option<Reading> {
-    let reading = stream.and_then(|raw| StreamId::parse(raw, user_id))?.reading()?;
-    let Reading::Entries(selection) = reading else {
-        return Some(Reading::Nothing);
-    };
-
-    let mut filters = form
+/// The entries a stream request reads: its stream narrowed by every `it` and `xt`.
+pub fn filtered_stream(raw: Option<&str>, form: &Form, user_id: i64) -> Option<Selection> {
+    let filters = form
         .all("it")
         .map(|value| (value, true))
         .chain(form.all("xt").map(|value| (value, false)));
-    let selection = filters.try_fold(selection, |selection, (value, included)| {
-        narrow(selection, value, included, user_id)
-    });
 
-    Some(selection.into())
-}
-
-fn narrow(selection: Selection, filter: &str, included: bool, user_id: i64) -> Option<Selection> {
-    match StreamId::parse(filter, user_id) {
-        Some(StreamId::Read) => selection.read(included),
-        Some(StreamId::Unread) => selection.read(!included),
-        Some(StreamId::Starred) => selection.starred(included),
-        _ => Some(selection),
-    }
+    Some(filters.fold(
+        stream(raw, user_id)?,
+        |selection, (value, included)| match StreamId::parse(value, user_id) {
+            Some(StreamId::Read) => selection.read(included),
+            Some(StreamId::Unread) => selection.read(!included),
+            Some(StreamId::Starred) => selection.starred(included),
+            _ => selection,
+        },
+    ))
 }
 
 /// The state change an edit-tag request asks for, applying every `a` and then every `r` in order.

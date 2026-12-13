@@ -1,8 +1,8 @@
 use laravel::prelude::*;
 use serde::Serialize;
 
-use super::wire::{self, Item, READING_LIST, Reading};
-use crate::actions::streams::{self, Page};
+use super::wire::{self, Item, READING_LIST};
+use crate::actions::streams;
 use crate::http::reader_api::{Form, bad_request};
 use crate::models::User;
 
@@ -24,14 +24,10 @@ pub async fn show(Authenticated(user): Authenticated<User>, request: Request) ->
         .route("stream")
         .or_else(|| form.first("s"))
         .unwrap_or(READING_LIST);
-    let Some(reading) = wire::reading(Some(stream), &form, user.id) else {
+    let Some(selection) = wire::filtered_stream(Some(stream), &form, user.id) else {
         return Ok(bad_request());
     };
-
-    let page = match reading {
-        Reading::Entries(selection) => streams::entries(user.id, &selection, &wire::window(&form, MAX_ITEMS)).await?,
-        Reading::Nothing => Page::default(),
-    };
+    let page = streams::entries(user.id, &selection, &wire::window(&form, MAX_ITEMS)).await?;
 
     Ok(Json(StreamContents {
         id: READING_LIST,

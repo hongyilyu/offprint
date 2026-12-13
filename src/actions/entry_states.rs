@@ -29,12 +29,11 @@ pub async fn change(user_id: i64, entry_ids: &[i64], change: StateChange) -> lar
 
     db::query!(
         "INSERT INTO entry_states (user_id, entry_id, is_read, is_starred, starred_at, updated_at)
-         SELECT s.user_id, e.id, COALESCE({change.read}::boolean, false), COALESCE({change.starred}::boolean, false),
+         SELECT user_id, id, COALESCE({change.read}::boolean, is_read), COALESCE({change.starred}::boolean, is_starred),
                 CASE WHEN {change.starred}::boolean THEN {now} END, {now}
-         FROM entries e
-         JOIN subscriptions s ON s.feed_id = e.feed_id AND s.user_id = {user_id}
-         WHERE e.id IN ({...entry_ids})
-         ORDER BY e.id
+         FROM account_entries
+         WHERE user_id = {user_id} AND id IN ({...entry_ids})
+         ORDER BY id
          ON CONFLICT (user_id, entry_id) DO UPDATE SET
              is_read = COALESCE({change.read}::boolean, entry_states.is_read),
              is_starred = COALESCE({change.starred}::boolean, entry_states.is_starred),
@@ -54,6 +53,7 @@ pub async fn change(user_id: i64, entry_ids: &[i64], change: StateChange) -> lar
 /// that arrive after the reader asked stay unread.
 pub async fn mark_read(user_id: i64, selection: &Selection, cutoff: Timestamp) -> laravel::Result<()> {
     let (feed_id, folder) = match &selection.scope {
+        Scope::Nothing => return Ok(()),
         Scope::All => (None, None),
         Scope::Feed(feed_id) => (Some(*feed_id), None),
         Scope::Folder(name) => (None, Some(name.as_str())),
@@ -62,18 +62,16 @@ pub async fn mark_read(user_id: i64, selection: &Selection, cutoff: Timestamp) -
 
     db::query!(
         "INSERT INTO entry_states (user_id, entry_id, is_read, is_starred, updated_at)
-         SELECT s.user_id, e.id, true, false, {now}
-         FROM entries e
-         JOIN subscriptions s ON s.feed_id = e.feed_id AND s.user_id = {user_id}
-         LEFT JOIN folders fo ON fo.id = s.folder_id
-         LEFT JOIN entry_states st ON st.entry_id = e.id AND st.user_id = s.user_id
-         WHERE e.first_seen_at <= {cutoff}
-           AND NOT COALESCE(st.is_read, false)
-           AND ({feed_id}::bigint IS NULL OR e.feed_id = {feed_id})
-           AND ({folder}::text IS NULL OR fo.name = {folder})
-           AND ({selection.read}::boolean IS NULL OR {selection.read}::boolean = false)
-           AND ({selection.starred}::boolean IS NULL OR COALESCE(st.is_starred, false) = {selection.starred})
-         ORDER BY e.id
+         SELECT user_id, id, true, is_starred, {now}
+         FROM account_entries
+         WHERE user_id = {user_id}
+           AND NOT is_read
+           AND first_seen_at <= {cutoff}
+           AND ({feed_id}::bigint IS NULL OR feed_id = {feed_id})
+           AND ({folder}::text IS NULL OR folder = {folder})
+           AND ({selection.read}::boolean IS NULL OR is_read = {selection.read})
+           AND ({selection.starred}::boolean IS NULL OR is_starred = {selection.starred})
+         ORDER BY id
          ON CONFLICT (user_id, entry_id) DO UPDATE SET is_read = true, updated_at = EXCLUDED.updated_at"
     )
     .insert()

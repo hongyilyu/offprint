@@ -1,8 +1,11 @@
 use laravel::db::{self, col};
 use laravel::time::Timestamp;
 
+/// Which of an account's entries a stream covers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Scope {
+    /// No entry at all, as when a stream's filters contradict each other.
+    Nothing,
     All,
     Feed(i64),
     Folder(String),
@@ -25,20 +28,28 @@ impl Selection {
         }
     }
 
-    /// Keep only entries in this read state, or `None` when the selection already rules them out.
-    pub fn read(self, read: bool) -> Option<Self> {
-        (self.read != Some(!read)).then_some(Self {
+    /// Keep only entries in this read state, selecting nothing when the selection already rules them out.
+    pub fn read(self, read: bool) -> Self {
+        if self.read == Some(!read) {
+            return Self::of(Scope::Nothing);
+        }
+
+        Self {
             read: Some(read),
             ..self
-        })
+        }
     }
 
-    /// Keep only entries in this starred state, or `None` when the selection already rules them out.
-    pub fn starred(self, starred: bool) -> Option<Self> {
-        (self.starred != Some(!starred)).then_some(Self {
+    /// Keep only entries in this starred state, selecting nothing when the selection already rules them out.
+    pub fn starred(self, starred: bool) -> Self {
+        if self.starred == Some(!starred) {
+            return Self::of(Scope::Nothing);
+        }
+
+        Self {
             starred: Some(starred),
             ..self
-        })
+        }
     }
 }
 
@@ -86,6 +97,22 @@ pub struct EntryView {
     pub is_starred: bool,
 }
 
+const ENTRY_VIEW: [&str; 13] = [
+    "e.id",
+    "e.feed_id",
+    "e.url",
+    "e.title",
+    "e.author",
+    "e.content_html",
+    "e.published_at",
+    "e.first_seen_at",
+    "e.feed_title",
+    "e.site_url",
+    "e.folder",
+    "e.is_read",
+    "e.is_starred",
+];
+
 pub async fn ids(user_id: i64, selection: &Selection, window: &Window) -> laravel::Result<Page<i64>> {
     let ids = paged(visible(user_id), selection, window)
         .select(["e.id"])
@@ -96,7 +123,10 @@ pub async fn ids(user_id: i64, selection: &Selection, window: &Window) -> larave
 }
 
 pub async fn entries(user_id: i64, selection: &Selection, window: &Window) -> laravel::Result<Page<EntryView>> {
-    let entries = paged(with_views(visible(user_id)), selection, window).get().await?;
+    let entries = paged(visible(user_id), selection, window)
+        .select(ENTRY_VIEW)
+        .get()
+        .await?;
 
     Ok(page(entries, window, |entry: &EntryView| entry.id))
 }
@@ -107,61 +137,30 @@ pub async fn entries_by_id(user_id: i64, ids: &[i64], order: Order) -> laravel::
         return Ok(Vec::new());
     }
 
-    with_views(visible(user_id))
+    visible(user_id)
         .filter(col("e.id").is_in(ids))
         .order_by(ordering(order))
+        .select(ENTRY_VIEW)
         .get()
         .await
 }
 
 fn visible(user_id: i64) -> db::Builder {
-    db::table("entries as e")
-        .join(
-            "subscriptions as s",
-            col("s.feed_id").eq(col("e.feed_id")) & col("s.user_id").eq(user_id),
-        )
-        .left_join("folders as fo", col("fo.id").eq(col("s.folder_id")))
-        .left_join(
-            "entry_states as st",
-            col("st.entry_id").eq(col("e.id")) & col("st.user_id").eq(user_id),
-        )
-}
-
-fn with_views(query: db::Builder) -> db::Builder {
-    query
-        .join("feeds as f", col("f.id").eq(col("e.feed_id")))
-        .select([
-            "e.id",
-            "e.feed_id",
-            "e.url",
-            "e.title",
-            "e.author",
-            "e.content_html",
-            "e.published_at",
-            "e.first_seen_at",
-            "f.site_url",
-            "fo.name as folder",
-        ])
-        .add_select([
-            db::raw!("coalesce(s.title, f.title)").alias("feed_title"),
-            db::raw!("coalesce(st.is_read, false)").alias("is_read"),
-            db::raw!("coalesce(st.is_starred, false)").alias("is_starred"),
-        ])
+    db::table("account_entries as e").filter(col("e.user_id").eq(user_id))
 }
 
 fn paged(query: db::Builder, selection: &Selection, window: &Window) -> db::Builder {
     let query = match &selection.scope {
+        Scope::Nothing => query.filter(db::raw!("false")),
         Scope::All => query,
         Scope::Feed(feed_id) => query.filter(col("e.feed_id").eq(*feed_id)),
-        Scope::Folder(name) => query.filter(col("fo.name").eq(name.as_str())),
+        Scope::Folder(name) => query.filter(col("e.folder").eq(name.as_str())),
     };
 
     query
-        .when_some(selection.read, |query, read| {
-            query.filter(db::raw!("coalesce(st.is_read, false) = {read}"))
-        })
+        .when_some(selection.read, |query, read| query.filter(col("e.is_read").eq(read)))
         .when_some(selection.starred, |query, starred| {
-            query.filter(db::raw!("coalesce(st.is_starred, false) = {starred}"))
+            query.filter(col("e.is_starred").eq(starred))
         })
         .when_some(window.since, |query, since| {
             query.filter(col("e.first_seen_at").ge(since))
@@ -193,13 +192,4 @@ fn page<T>(mut items: Vec<T>, window: &Window, id: impl Fn(&T) -> i64) -> Page<T
     let continuation = items.last().filter(|_| has_more).map(id);
 
     Page { items, continuation }
-}
-
-impl<T> Default for Page<T> {
-    fn default() -> Self {
-        Self {
-            items: Vec::new(),
-            continuation: None,
-        }
-    }
 }
