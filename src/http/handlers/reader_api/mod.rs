@@ -8,6 +8,7 @@ pub mod stream_contents;
 pub mod stream_reads;
 pub mod subscription_edits;
 pub mod subscription_exports;
+pub mod subscription_imports;
 pub mod subscriptions;
 pub mod tags;
 pub mod tokens;

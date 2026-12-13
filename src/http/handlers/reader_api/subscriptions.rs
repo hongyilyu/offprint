@@ -96,7 +96,7 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
         return Ok(QuickAddAnswer::new(query, refused).into_response());
     };
 
-    let mut subscribed = subscriptions::subscribe(user.id, &url).await?;
+    let mut subscribed = subscriptions::subscribe(user.id, &url, None).await?;
     if subscribed.new_feed && feeds::refresh_new_feed(subscribed.feed_id).await {
         subscribed.title = subscriptions::title(user.id, subscribed.feed_id).await?;
     }

@@ -1,11 +1,13 @@
 use laravel::auth::Authenticate;
 use laravel::http::Method;
+use laravel::http::middleware::LimitBody;
 use laravel::prelude::*;
 
+use crate::actions::opml;
 use crate::http::guards::GoogleLogin;
 use crate::http::handlers::reader_api::{
     client_logins, item_contents, item_ids, item_tags, stream_contents, stream_reads, subscription_edits,
-    subscription_exports, subscriptions, tags, tokens, unread_counts, user_info,
+    subscription_exports, subscription_imports, subscriptions, tags, tokens, unread_counts, user_info,
 };
 use crate::http::middleware::require_action_token;
 
@@ -23,6 +25,9 @@ pub fn routes(route: &mut Router) {
             route.on(GET_OR_POST, "/tag/list", tags::index);
             route.on(GET_OR_POST, "/subscription/list", subscriptions::index);
             route.get("/subscription/export", subscription_exports::show);
+            route
+                .post("/subscription/import", subscription_imports::store)
+                .middleware(LimitBody::bytes(opml::MAX_BYTES));
             route.on(GET_OR_POST, "/unread-count", unread_counts::index);
             route.on(GET_OR_POST, "/stream/items/ids", item_ids::index);
             route.on(GET_OR_POST, "/stream/items/contents", item_contents::index);

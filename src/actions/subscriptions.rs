@@ -61,19 +61,21 @@ pub struct Subscribed {
 }
 
 /// Subscribe the account to the feed at `url`, sharing the feed's row with every other account that
-/// subscribes to the same URL. A feed seen for the first time is due for its first fetch at once, and so
-/// is a shared feed that's failing or not fetched yet, when this account is new to it. Subscribing again
-/// changes nothing.
+/// subscribes to the same URL, and file the subscription in `folder` in the same transaction. A feed seen
+/// for the first time is due for its first fetch at once, and so is a shared feed that's failing or not
+/// fetched yet, when this account is new to it. Subscribing again changes nothing but the folder.
 ///
 /// An account new to a feed that other accounts already read starts with only the feed's last week
 /// unread: entries first seen before then are read for it, rather than years of backlog at its first
 /// sync. A state it kept from an earlier subscription to the feed stays.
-pub async fn subscribe(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribed> {
+///
+/// It locks the subscription and then the folder, as [`change`] does.
+pub async fn subscribe(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> laravel::Result<Subscribed> {
     let (feed_id, new_feed) = shared_feed(url.as_str()).await?;
     let now = laravel::now().timestamp();
     let backlog_before = now - unread_backlog();
 
-    let title = db::transaction(async |_| {
+    let title = db::transaction_with_attempts(DEADLOCK_ATTEMPTS, async |_| {
         let created = db::query!(
             "INSERT INTO subscriptions (user_id, feed_id, created_at, updated_at)
              VALUES ({user_id}, {feed_id}, {now}, {now})
@@ -97,6 +99,20 @@ pub async fn subscribe(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribe
                  ON CONFLICT (user_id, entry_id) DO NOTHING"
             )
             .insert()
+            .await?;
+        }
+        if let Some(name) = folder {
+            // An existing subscription isn't locked by the insert above, so it's locked here, before the
+            // folder, in the order `change` takes them...
+            db::query!("SELECT id FROM subscriptions WHERE user_id = {user_id} AND feed_id = {feed_id} FOR UPDATE")
+                .select()
+                .await?;
+            let folder_id = folders::find_or_create(user_id, name).await?;
+            db::query!(
+                "UPDATE subscriptions SET folder_id = {folder_id}, updated_at = {now}
+                 WHERE user_id = {user_id} AND feed_id = {feed_id}"
+            )
+            .update()
             .await?;
         }
 
