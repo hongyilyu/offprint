@@ -371,7 +371,9 @@ fn enclosures_a_client_would_misplay_come_typed_audio_first_or_not_at_all() {
         <item><guid>ep-2</guid><title>Empty</title><enclosure url="" length="0" type="image/jpeg"/>
           <enclosure url="{long}" type="audio/mpeg"/><enclosure url="https://cast.example.org/2.mp3" type="audio/mpeg"/></item>
         <item><guid>ep-3</guid><title>Untyped</title><enclosure url="https://cast.example.org/3.pdf" length="5"/>
-          <media:content url="https://cast.example.org/3.png" type="image/png"/><enclosure url="https://cast.example.org/3.M4A?from=rss" length="5"/></item>
+          <media:content url="https://cast.example.org/3.png" type="image/png"/><enclosure url="https://cast.example.org/3.M4A?from=rss" length="5"/>
+          <enclosure url="https://cast.example.org/3.mp3/notes" length="5"/><enclosure url="https://cast.example.org/cover.mp3" type="image/jpeg"/>
+          <enclosure url="https://cast.example.org/3b.mp3" type="application/octet-stream"/></item>
         </channel></rss>"#
     );
     let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title><entry><id>a-1</id><title>Shouting</title><updated>2026-11-10T18:00:00Z</updated>
@@ -409,10 +411,13 @@ fn enclosures_a_client_would_misplay_come_typed_audio_first_or_not_at_all() {
         files("Untyped"),
         [
             file("https://cast.example.org/3.M4A?from=rss", ""),
+            file("https://cast.example.org/3b.mp3", "application/octet-stream"),
             file("https://cast.example.org/3.pdf", ""),
             file("https://cast.example.org/3.png", "image/png"),
+            file("https://cast.example.org/3.mp3/notes", ""),
+            file("https://cast.example.org/cover.mp3", "image/jpeg"),
         ],
-        "a file without a type plays when its extension is audio's or video's"
+        "a file without a type, or with a generic one, plays when its path ends in audio's or video's extension, and a typed image never does"
     );
     let atom = parsed_body(atom, "https://atom.example.org/feed.atom");
     let hrefs: Vec<&str> = atom.entries[0]

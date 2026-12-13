@@ -273,10 +273,12 @@ fn is_attachment(link: &Link, feed_type: &FeedType) -> bool {
 }
 
 /// Whether a file is audio or video, as a podcast episode's is: by its media type, in any letter
-/// case, or by its address's extension when it has none.
+/// case, or by its address's extension when it has none or only a generic one. `application/ogg` is
+/// audio as Newsboat counts it.
 fn plays(enclosure: &Enclosure) -> bool {
     match enclosure.media_type.to_ascii_lowercase().as_str() {
-        "" => Url::parse(&enclosure.href).is_ok_and(|url| {
+        "application/ogg" => true,
+        "" | "application/octet-stream" | "binary/octet-stream" => Url::parse(&enclosure.href).is_ok_and(|url| {
             ends_in(
                 &url,
                 &[".mp3", ".m4a", ".aac", ".ogg", ".opus", ".mp4", ".m4v", ".webm", ".mov"],
