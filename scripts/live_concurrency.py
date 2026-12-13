@@ -69,7 +69,7 @@ def main():
             rounds.append(race([alice.quickadd(url), bob.quickadd(url)]))
         results = [result for round in rounds for result in round]
         report("C 10 rounds of two accounts quickadding one URL at once", results)
-        shared = sum(len({stream_id(body) for _, body in round}) == 1 for round in rounds)
+        shared = sum(len({stream_id(body) for _, body, _ in round}) == 1 for round in rounds)
         print(f"  rounds where both got the same feed: {shared}/10")
 
     after = database_stats()
@@ -124,7 +124,7 @@ def send(url, body=None, headers=None):
 
 
 def race(requests):
-    """Release every request at once, one connection each, and collect (status, body) in order."""
+    """Release every request at once, one connection each, and collect (status, body, seconds) in order."""
     barrier = threading.Barrier(len(requests))
 
     def run(request):
@@ -134,16 +134,14 @@ def race(requests):
         return status, body, time.monotonic() - started
 
     with ThreadPoolExecutor(len(requests)) as pool:
-        results = list(pool.map(run, requests))
-    race.slowest = max(elapsed for *_, elapsed in results)
-
-    return [(status, body) for status, body, _ in results]
+        return list(pool.map(run, requests))
 
 
 def report(name, results):
-    statuses = Counter(status for status, _ in results)
-    bodies = Counter(body if len(body) <= 40 else body[:37] + "..." for _, body in results)
-    print(f"{name}: statuses {dict(statuses)} bodies {dict(bodies)} slowest {race.slowest * 1000:.0f} ms")
+    statuses = Counter(status for status, _, _ in results)
+    bodies = Counter(body if len(body) <= 40 else body[:37] + "..." for _, body, _ in results)
+    slowest = max(elapsed for _, _, elapsed in results)
+    print(f"{name}: statuses {dict(statuses)} bodies {dict(bodies)} slowest {slowest * 1000:.0f} ms")
 
 
 def database_stats():

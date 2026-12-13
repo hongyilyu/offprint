@@ -28,7 +28,6 @@ fn rss(items: &[(&str, &str)]) -> String {
     )
 }
 
-/// A feed due an hour ago with one subscriber.
 async fn due_feed(url: &str) -> (Feed, User) {
     let feed = create!(Feed::factory() {
         url: url,
@@ -480,14 +479,14 @@ async fn a_quickadded_feed_is_fetched_by_the_next_tick(app: Application) -> lara
 }
 
 #[laravel::test]
-async fn a_tick_skips_while_another_session_holds_the_poller_lock(_app: Application) -> laravel::Result<()> {
+async fn a_tick_skips_while_the_test_session_holds_the_poller_lock(_app: Application) -> laravel::Result<()> {
     due_feed("https://blog.example.org/feed.xml").await;
     let http = client::fake().with("*", rss(&[("a", "A")]));
 
-    let released = db::query!("SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
+    let acquired = db::query!("SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
         .scalar::<bool>()
         .await?;
-    assert_eq!(released, Some(true), "no tick holds the lock before it starts");
+    assert_eq!(acquired, Some(true), "the test session takes the lock first");
 
     assert_eq!(refresh().await, None);
     http.assert_nothing_sent();
