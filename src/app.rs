@@ -1,9 +1,12 @@
+use laravel::crypt::Encrypter;
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::middleware::{ConvertEmptyStringsToNull, HandleCors, SpoofMethods};
 use laravel::prelude::*;
 use laravel::{Application, model};
 
 use crate::actions::feeds;
+use crate::config::app::is_deployed_server;
+use crate::config::proxies::{Proxies, TrustedProxies};
 use crate::http::handlers::reader;
 use crate::http::middleware::{collapse_slash_runs, reader_api_errors, reader_api_responses, web_api_json};
 use crate::http::reader_api::MAX_FORM_FIELDS;
@@ -33,6 +36,16 @@ pub fn configure() -> ApplicationBuilder {
                 .assets("reader", reader::assets())
                 .health("/up");
         })
+        .booted(async |_| {
+            // A key the encrypter can't use passes `/up` and then fails every page with a 500. Reading it
+            // through `Env` would report it with the others, but print the key in the error...
+            let app = &laravel::config().app;
+            if is_deployed_server(app) {
+                Encrypter::from_config(app)?;
+            }
+
+            Ok(())
+        })
         .with_ticks(|ticks, _| {
             ticks
                 .every(60.seconds(), async || feeds::refresh_due_feeds().await.map(drop))
@@ -40,7 +53,7 @@ pub fn configure() -> ApplicationBuilder {
                 .when(|host| host.is_server())
                 .immediately();
         })
-        .with_middleware(|middleware, _| {
+        .with_middleware(|middleware, config| {
             // Nothing sends `_method`, and SpoofMethods reads a form before the Reader API shapes its errors...
             // A browser's empty folder name or title reaches its handler as text, which it refuses: only
             // `null` unfiles or goes back to the publisher's title, as the Reader API refuses an empty label...
@@ -51,6 +64,12 @@ pub fn configure() -> ApplicationBuilder {
                 .append(collapse_slash_runs)
                 .append(reader_api_responses)
                 .append(web_api_json);
+
+            // Trusting an empty list would trust no proxy even on Laravel Cloud, which otherwise trusts the one that calls it...
+            let TrustedProxies(proxies) = &config.section::<Proxies>().trusted;
+            if !proxies.is_empty() {
+                middleware.trust_proxies(proxies);
+            }
         })
 }
 

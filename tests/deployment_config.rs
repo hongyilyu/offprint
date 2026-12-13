@@ -1,0 +1,317 @@
+mod support;
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
+
+use laravel::testing::prelude::*;
+use support::ReaderRequest;
+
+fn on_a_platform_port() -> Application {
+    app::testing::configure()
+        .with_envs([("PORT", "18123"), ("SERVER_PORT", "")])
+        .create()
+}
+
+#[laravel::test(app = on_a_platform_port)]
+async fn the_server_listens_on_the_port_the_platform_injects(app: Application) {
+    assert_eq!(app.config().server.port, 18123);
+}
+
+fn on_a_platform_port_with_server_port() -> Application {
+    app::testing::configure()
+        .with_envs([("PORT", "18123"), ("SERVER_PORT", "18124")])
+        .create()
+}
+
+#[laravel::test(app = on_a_platform_port_with_server_port)]
+async fn server_port_wins_over_the_platform_port(app: Application) {
+    assert_eq!(app.config().server.port, 18124);
+}
+
+fn on_a_platform_port_that_isnt_a_port() -> Application {
+    app::testing::configure()
+        .with_envs([("PORT", "http"), ("SERVER_PORT", "")])
+        .create()
+}
+
+#[laravel::test(app = on_a_platform_port_that_isnt_a_port)]
+async fn a_platform_port_that_isnt_a_port_keeps_the_default(app: Application) {
+    assert_eq!(app.config().server.port, 8000);
+}
+
+/// Start the real binary from `/`, where there's no `.env`, as production with only `env` besides, on a
+/// free port of 127.0.0.1 should it serve.
+fn in_production(arguments: &[&str], env: &[(&str, &str)]) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_offprint"))
+        .args(arguments)
+        .current_dir("/")
+        .env_clear()
+        .envs([
+            ("APP_ENV", "production"),
+            ("LOG_LEVEL", "off"),
+            ("SERVER_HOST", "127.0.0.1"),
+            ("SERVER_PORT", "0"),
+        ])
+        .envs(env.iter().copied())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+fn errors_of(mut process: Child) -> String {
+    let mut errors = String::new();
+    process.stderr.take().unwrap().read_to_string(&mut errors).unwrap();
+
+    errors
+}
+
+/// Wait for `process` to exit, or kill it after ten seconds, as a server that started would never exit.
+fn exit_of(mut process: Child, arguments: &[&str]) -> (ExitStatus, String) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = process.try_wait().unwrap() {
+            return (status, errors_of(process));
+        }
+        if Instant::now() > deadline {
+            process.kill().unwrap();
+            panic!("`offprint {arguments:?}` is still running after ten seconds");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A key, a URL and a database every server needs, except in `local` and `testing`; the database is
+/// unreachable, which `/up` never notices.
+const SETTINGS: [(&str, &str); 3] = [
+    ("APP_KEY", "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
+    ("APP_URL", "https://reader.example.org"),
+    ("DATABASE_URL", "postgres://offprint@127.0.0.1:1/offprint"),
+];
+
+#[test]
+fn a_production_server_refuses_to_start_without_a_key_a_url_or_a_database() {
+    for arguments in [&[][..], &["serve"], &["-q"], &["-q", "serve"], &["--port", "18432"]] {
+        let (status, errors) = exit_of(in_production(arguments, &[]), arguments);
+
+        assert!(!status.success(), "{arguments:?}");
+        for variable in ["APP_KEY", "APP_URL", "DATABASE_URL"] {
+            assert!(
+                errors.contains(&format!("`{variable}` is required, but isn't set")),
+                "{arguments:?}: {errors}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_environment_but_local_and_testing_needs_the_settings_to_serve() {
+    for environment in ["staging", "prod", "Production", "preview"] {
+        let (status, errors) = exit_of(in_production(&["serve"], &[("APP_ENV", environment)]), &["serve"]);
+
+        assert!(!status.success(), "{environment}");
+        assert!(
+            errors.contains("`APP_URL` is required, but isn't set"),
+            "{environment}: {errors}"
+        );
+    }
+}
+
+#[test]
+fn a_server_refuses_a_key_it_could_not_encrypt_with_and_never_prints_it() {
+    // `openssl rand -base64 32` without the `base64:` prefix is 44 bytes, not 32...
+    for (key, length) in [("abc", 3), ("s3cretAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", 44)] {
+        let arguments = ["serve"];
+        let server = in_production(&arguments, &[SETTINGS[0], SETTINGS[1], SETTINGS[2], ("APP_KEY", key)]);
+        let (status, errors) = exit_of(server, &arguments);
+
+        assert!(!status.success(), "{key}");
+        assert!(
+            errors.contains(&format!(
+                "the application encryption key is {length} bytes, but AES-256-CBC needs 32"
+            )),
+            "{key}: {errors}"
+        );
+        assert!(!errors.contains(key), "{errors}");
+    }
+}
+
+#[test]
+fn production_commands_run_without_a_key_a_url_or_a_database() {
+    for arguments in [&["list"][..], &["-q", "list"], &["-n", "list"], &["--help"]] {
+        let (status, errors) = exit_of(in_production(arguments, &[]), arguments);
+
+        assert!(status.success(), "{arguments:?}: {errors}");
+    }
+}
+
+/// `PORT` belongs to the platform, so a value that isn't a port, such as one exported for another tool,
+/// leaves the default rather than stopping every command.
+#[test]
+fn commands_run_with_a_platform_port_that_isnt_a_port() {
+    for port in ["abc", "0"] {
+        let (status, errors) = exit_of(
+            in_production(&["list"], &[("PORT", port), ("SERVER_PORT", "")]),
+            &["list"],
+        );
+
+        assert!(status.success(), "PORT={port}: {errors}");
+    }
+}
+
+#[test]
+fn a_mistyped_trusted_proxy_stops_startup_with_the_other_configuration_problems() {
+    let arguments = ["serve"];
+    let server = in_production(
+        &arguments,
+        &[
+            SETTINGS[0],
+            SETTINGS[1],
+            SETTINGS[2],
+            ("TRUSTED_PROXIES", "10.0.0.0/8, railway"),
+        ],
+    );
+    let (status, errors) = exit_of(server, &arguments);
+
+    assert!(!status.success());
+    assert!(errors.contains("the environment is invalid"), "{errors}");
+    assert!(
+        errors.contains("`TRUSTED_PROXIES` is set to `10.0.0.0/8, railway`, which is invalid"),
+        "{errors}"
+    );
+    assert!(!errors.contains("panicked"), "{errors}");
+}
+
+#[test]
+fn a_server_starts_with_its_settings_and_a_local_one_without_them() {
+    for (environment, settings) in [
+        ("production", &SETTINGS[..]),
+        ("staging", &SETTINGS[..]),
+        ("local", &SETTINGS[2..]),
+    ] {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+            .to_string();
+        let mut env = vec![("APP_ENV", environment), ("SERVER_PORT", port.as_str())];
+        env.extend_from_slice(settings);
+        let mut server = in_production(&[], &env);
+
+        let answer = up(&port, &mut server);
+        let _ = server.kill();
+        server.wait().unwrap();
+
+        assert!(
+            answer.starts_with("HTTP/1.1 200"),
+            "{environment}: {answer}{}",
+            errors_of(server)
+        );
+    }
+}
+
+/// `GET /up` on `port`, as soon as the server answers, or nothing once it exits or ten seconds pass.
+fn up(port: &str, server: &mut Child) -> String {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Ok(mut connection) = TcpStream::connect(format!("127.0.0.1:{port}")) {
+            connection
+                .write_all(b"GET /up HTTP/1.1\r\nHost: reader.example.org\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            let mut answer = String::new();
+            connection.read_to_string(&mut answer).unwrap();
+            return answer;
+        }
+        if Instant::now() > deadline || server.try_wait().unwrap().is_some() {
+            return String::new();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+const FAILED_LOGIN: &str = "Email=alice%40example.org&Passwd=wrong";
+
+async fn fail_to_sign_in_ten_times(app: &Application) {
+    for _ in 0..10 {
+        let response = app
+            .post("/accounts/ClientLogin")
+            .with_ip([10, 0, 0, 1])
+            .header("x-forwarded-for", "203.0.113.7")
+            .form_body(FAILED_LOGIN)
+            .await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+}
+
+fn behind_a_trusted_proxy() -> Application {
+    app::testing::configure().with_env("TRUSTED_PROXIES", "*").create()
+}
+
+#[laravel::test(app = behind_a_trusted_proxy)]
+async fn behind_a_trusted_proxy_sign_in_attempts_count_against_the_forwarded_client(app: Application) {
+    fail_to_sign_in_ten_times(&app).await;
+
+    let same_client = app
+        .post("/accounts/ClientLogin")
+        .with_ip([10, 0, 0, 1])
+        .header("x-forwarded-for", "203.0.113.7")
+        .form_body(FAILED_LOGIN)
+        .await;
+    let other_client = app
+        .post("/accounts/ClientLogin")
+        .with_ip([10, 0, 0, 1])
+        .header("x-forwarded-for", "203.0.113.8")
+        .form_body(FAILED_LOGIN)
+        .await;
+
+    assert_eq!(same_client.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(other_client.status(), StatusCode::UNAUTHORIZED);
+}
+
+fn behind_trusted_networks() -> Application {
+    app::testing::configure()
+        .with_env("TRUSTED_PROXIES", "10.0.0.0/8, 192.0.2.1")
+        .create()
+}
+
+#[laravel::test(app = behind_trusted_networks)]
+async fn only_the_listed_proxies_say_which_client_signs_in(app: Application) {
+    fail_to_sign_in_ten_times(&app).await;
+
+    let sign_in = |peer: [u8; 4], client: &'static str| {
+        app.post("/accounts/ClientLogin")
+            .with_ip(peer)
+            .header("x-forwarded-for", client)
+            .form_body(FAILED_LOGIN)
+    };
+
+    assert_eq!(
+        sign_in([10, 0, 0, 1], "203.0.113.8").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        sign_in([192, 0, 2, 1], "203.0.113.7").await.status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        sign_in([198, 51, 100, 1], "203.0.113.7").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[laravel::test]
+async fn without_trusted_proxies_a_forwarded_address_cannot_dodge_the_limit(app: Application) {
+    fail_to_sign_in_ten_times(&app).await;
+
+    let spoofed = app
+        .post("/accounts/ClientLogin")
+        .with_ip([10, 0, 0, 1])
+        .header("x-forwarded-for", "203.0.113.8")
+        .form_body(FAILED_LOGIN)
+        .await;
+
+    assert_eq!(spoofed.status(), StatusCode::TOO_MANY_REQUESTS);
+}

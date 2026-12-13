@@ -13,7 +13,7 @@ cargo run -- db:seed demo   # optional: alice@example.org and bob@example.org, p
 npm run dev
 ```
 
-`npm run dev` runs the Rust server (default `127.0.0.1:8000`, or `SERVER_PORT` from `.env`) and Vite's dev server on `127.0.0.1:5173`. Open <http://127.0.0.1:5173/app> to work on the web reader with hot reloading: Vite serves the reader and forwards `/web-api`, the Reader API and `/up` to the Rust server.
+`npm run dev` runs the Rust server on `127.0.0.1`, on port `SERVER_PORT`, else `PORT`, else 8000, and Vite's dev server on `127.0.0.1:5173`. Open <http://127.0.0.1:5173/app> to work on the web reader with hot reloading: Vite serves the reader and forwards `/web-api`, the Reader API and `/up` to the Rust server, on the same port.
 
 The binary embeds the reader's production build from `dist/`, which `npm run build` writes. Run it before `cargo build` or `cargo test`; without it a development build answers `/app` with a message saying so and the shell tests fail, and a release build stops with an error.
 
