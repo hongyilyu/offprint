@@ -151,6 +151,50 @@ async fn each_subscription_says_where_its_feeds_polling_stands(app: Application)
     Ok(())
 }
 
+/// A failure's own text can name hosts the server resolved, so the reader gets one fixed sentence per kind
+/// and the feed keeps the original for the operator.
+#[laravel::test]
+async fn a_failure_reaches_the_reader_as_a_fixed_sentence_for_its_kind(app: Application) -> laravel::Result<()> {
+    let library = library().await;
+    let unreachable = "the server couldn't be reached";
+    for (raw, shown) in [
+        (
+            "error sending request for url (http://postgres.railway.internal/x): `postgres.railway.internal` has no public address",
+            unreachable,
+        ),
+        (
+            "error sending request for url (http://intranet.corp/feed): dns error: failed to lookup address information: Name or service not known",
+            unreachable,
+        ),
+        ("the server answered 503", "the server answered 503"),
+        (
+            "the server took too long to answer",
+            "the server took too long to answer",
+        ),
+        ("the host isn't a public address", "the host isn't a public address"),
+        (
+            "the response isn't a feed: unable to parse feed: no root element",
+            "the response isn't a feed",
+        ),
+        (
+            "the feed parser stopped: thread 'main' panicked at src/x.rs:1:1",
+            "the feed couldn't be parsed",
+        ),
+    ] {
+        db::query!("UPDATE feeds SET last_error = {raw} WHERE id = {library.blog.id}")
+            .update()
+            .await?;
+
+        let listed = app.get("/web-api/subscriptions").acting_as(&library.alice).await.json();
+
+        assert_eq!(listed["subscriptions"][0]["status"]["error"], shown, "{raw}");
+        let feed = Feed::find(library.blog.id).await?.unwrap();
+        assert_eq!(feed.last_error.as_deref(), Some(raw));
+    }
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn subscribing_to_a_failing_shared_feed_makes_it_due_at_once(app: Application) -> laravel::Result<()> {
     app.freeze_second();

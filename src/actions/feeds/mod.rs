@@ -16,7 +16,7 @@ use laravel::time::{Span, Timestamp};
 use serde::Serialize;
 use url::Url;
 
-use self::outbound::{FetchError, Fetched, Validators};
+use self::outbound::{Blocked, FetchError, Fetched, Validators};
 use self::parse::{ParsedEntry, ParsedFeed};
 use crate::models::{Enclosure, Feed};
 
@@ -46,7 +46,8 @@ pub enum Status {
     Waiting,
     /// A refresh claimed the feed and hasn't said how it went: it's running, or its process stopped.
     Refreshing,
-    /// The last refresh failed, and the poller tries again from `retry_at`.
+    /// The last refresh failed, for a reason in words fit to show any subscriber, and the poller tries again
+    /// from `retry_at`.
     Failing { error: String, retry_at: Timestamp },
     /// The last refresh succeeded.
     Fetched { at: Timestamp },
@@ -57,13 +58,44 @@ impl Status {
         match (last_error, last_fetched_at) {
             (Some(error), _) if error == UNFINISHED => Self::Refreshing,
             (Some(error), _) => Self::Failing {
-                error,
+                error: shown(&error),
                 retry_at: next_fetch_at,
             },
             (None, Some(at)) => Self::Fetched { at },
             (None, None) => Self::Waiting,
         }
     }
+}
+
+/// A failure as a reader is told it: the poller's own sentences as they are, and one fixed sentence per kind for
+/// text in the network's or the publisher's words, such as a resolver naming a host only the server can see.
+/// `last_error` keeps the original for the operator.
+fn shown(error: &str) -> String {
+    let own = [
+        FetchError::InvalidUrl,
+        FetchError::Blocked(Blocked::Scheme),
+        FetchError::Blocked(Blocked::PrivateHost),
+        FetchError::TooManyRedirects,
+        FetchError::TooLarge,
+        FetchError::TimedOut,
+    ]
+    .map(|failure| failure.to_string());
+    let answered = error
+        .strip_prefix("the server answered ")
+        .and_then(|code| code.parse().ok())
+        .is_some_and(|code| FetchError::Status(code).to_string() == error);
+
+    let shown = if answered || error == NOT_STORED || own.iter().any(|sentence| sentence == error) {
+        error
+    } else if error.starts_with("the response isn't a feed") {
+        "the response isn't a feed"
+    } else if error.starts_with("the feed") || error.starts_with("the parsed feed") {
+        "the feed couldn't be parsed"
+    } else {
+        "the server couldn't be reached"
+    };
+
+    shown.to_owned()
 }
 
 /// What one refresh did: `Err` holds why it failed, which the feed also keeps as `last_error`.
@@ -204,9 +236,11 @@ async fn fetch_and_store(feed: &Feed) -> Result<(), String> {
     store(feed.id, &parsed, &validators).await.map_err(not_stored)
 }
 
+const NOT_STORED: &str = "the feed couldn't be stored";
+
 fn not_stored(error: laravel::Error) -> String {
     laravel::report(error);
-    "the feed couldn't be stored".to_owned()
+    NOT_STORED.to_owned()
 }
 
 /// A failure's reason as `last_error` keeps it. Part of it can be the publisher's text, such as a JSON
