@@ -36,6 +36,7 @@ async fn creating_an_account_prints_a_generated_browser_password_once(app: Appli
 async fn an_account_may_be_created_with_a_typed_browser_password(app: Application) -> laravel::Result<()> {
     app.command("user:create Bob bob@example.org")
         .expects_password("Browser password (leave blank to generate one)", "correct horse")
+        .expects_password("Type it again", "correct horse")
         .await
         .assert_successful()
         .assert_output_missing("Browser password");
@@ -44,6 +45,18 @@ async fn an_account_may_be_created_with_a_typed_browser_password(app: Applicatio
     assert!(hash::check("correct horse", &user.password).await);
 
     Ok(())
+}
+
+#[laravel::test]
+async fn an_account_is_not_created_when_its_typed_password_is_mistyped(app: Application) {
+    app.command("user:create Bob bob@example.org")
+        .expects_password("Browser password (leave blank to generate one)", "correct horse")
+        .expects_password("Type it again", "correct hrose")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("The passwords don't match");
+
+    app.assert_database_count("users", 0).await;
 }
 
 #[laravel::test]
@@ -128,11 +141,28 @@ async fn a_browser_password_may_be_reset_to_a_typed_one(app: Application) -> lar
 
     app.command("user:password bob@example.org")
         .expects_password("New browser password (leave blank to generate one)", "correct horse")
+        .expects_password("Type it again", "correct horse")
         .await
         .assert_successful()
         .assert_output_missing("Browser password");
 
     browser_sign_in(&app, "bob@example.org", "correct horse").await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_mistyped_new_browser_password_changes_nothing(app: Application) -> laravel::Result<()> {
+    create!(User::factory() { email: "bob@example.org", password: "old password" }).await?;
+
+    app.command("user:password bob@example.org")
+        .expects_password("New browser password (leave blank to generate one)", "correct horse")
+        .expects_password("Type it again", "correct hrose")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("The passwords don't match");
+
+    browser_sign_in(&app, "bob@example.org", "old password").await;
 
     Ok(())
 }
