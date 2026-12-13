@@ -13,6 +13,7 @@ use laravel::db::{self, Transaction, col};
 use laravel::prelude::*;
 use laravel::task;
 use laravel::time::{Span, Timestamp};
+use serde::Serialize;
 use url::Url;
 
 use self::outbound::{FetchError, Fetched, Validators};
@@ -36,6 +37,34 @@ const MAX_ERROR_CHARS: usize = 500;
 /// The `last_error` a refresh claims its feed with, which reads true both while the refresh runs and
 /// after a crash cut it off.
 const UNFINISHED: &str = "the last refresh didn't finish";
+
+/// Where a feed's polling stands, as a reader shows it beside the feed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Status {
+    /// No refresh has started yet.
+    Waiting,
+    /// A refresh claimed the feed and hasn't said how it went: it's running, or its process stopped.
+    Refreshing,
+    /// The last refresh failed, and the poller tries again from `retry_at`.
+    Failing { error: String, retry_at: Timestamp },
+    /// The last refresh succeeded.
+    Fetched { at: Timestamp },
+}
+
+impl Status {
+    pub fn of(last_fetched_at: Option<Timestamp>, next_fetch_at: Timestamp, last_error: Option<String>) -> Self {
+        match (last_error, last_fetched_at) {
+            (Some(error), _) if error == UNFINISHED => Self::Refreshing,
+            (Some(error), _) => Self::Failing {
+                error,
+                retry_at: next_fetch_at,
+            },
+            (None, Some(at)) => Self::Fetched { at },
+            (None, None) => Self::Waiting,
+        }
+    }
+}
 
 /// What one refresh did: `Err` holds why it failed, which the feed also keeps as `last_error`.
 #[derive(Debug)]

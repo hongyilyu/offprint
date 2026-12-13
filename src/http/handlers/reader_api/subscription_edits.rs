@@ -39,7 +39,7 @@ async fn edit(user: &User, streams: &[&str], form: &Form) -> laravel::Result<Res
         .collect();
     let change = Change {
         leave: leave.as_ref(),
-        file: file.as_ref(),
+        file: file.as_ref().map(Some),
     };
 
     if !subscriptions::change(user.id, &titled, &change).await? {

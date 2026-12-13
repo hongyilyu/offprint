@@ -2,7 +2,7 @@ use laravel::auth::Authenticate;
 use laravel::prelude::*;
 
 use crate::http::handlers::reader;
-use crate::http::handlers::web_api::sessions;
+use crate::http::handlers::web_api::{folders, sessions, subscriptions};
 
 pub fn routes(route: &mut Router) {
     route.redirect("/", "/app");
@@ -15,6 +15,15 @@ pub fn routes(route: &mut Router) {
         route.middleware(Authenticate).group(|route| {
             route.get("/session", sessions::show);
             route.delete("/session", sessions::destroy);
+
+            route.get("/subscriptions", subscriptions::index);
+            route.post("/subscriptions", subscriptions::store);
+            route.patch("/subscriptions/{feed}", subscriptions::update);
+            route.delete("/subscriptions/{feed}", subscriptions::destroy);
+
+            route.get("/folders", folders::index);
+            route.patch("/folders/{folder}", folders::update);
+            route.delete("/folders/{folder}", folders::destroy);
         });
     });
 

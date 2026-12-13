@@ -1,0 +1,546 @@
+//! The browser's subscriptions and folders: listing, subscribing, renaming, refiling and removing them, for
+//! the signed-in account only.
+
+mod support;
+
+use app::actions::feeds;
+use app::models::{Feed, Folder, Subscription, User};
+use laravel::db;
+use laravel::http::client::{self, Request};
+use laravel::model::create;
+use laravel::task;
+use laravel::testing::prelude::*;
+use support::{Client, assert_bad_request, assert_json_error, assert_ok_body, library, parser};
+
+/// Every endpoint here, with a body for the ones that write.
+const ENDPOINTS: [(&str, &str, Option<&str>); 7] = [
+    ("GET", "/web-api/subscriptions", None),
+    (
+        "POST",
+        "/web-api/subscriptions",
+        Some(r#"{"url":"https://example.org/new.xml"}"#),
+    ),
+    ("PATCH", "/web-api/subscriptions/1", Some(r#"{"title":"Renamed"}"#)),
+    ("DELETE", "/web-api/subscriptions/1", None),
+    ("GET", "/web-api/folders", None),
+    ("PATCH", "/web-api/folders/Tech", Some(r#"{"name":"Renamed"}"#)),
+    ("DELETE", "/web-api/folders/Tech", None),
+];
+
+#[laravel::test]
+async fn a_guest_gets_a_json_401_from_every_endpoint(app: Application) {
+    for (method, path, body) in ENDPOINTS {
+        let response = app
+            .request(method.parse().unwrap(), path)
+            .header("content-type", "application/json")
+            .body(body.unwrap_or_default())
+            .await;
+
+        assert_json_error(&response, 401, &format!("{method} {path}"));
+    }
+}
+
+#[laravel::test]
+async fn a_cross_site_write_without_the_xsrf_token_changes_nothing(app: Application) -> laravel::Result<()> {
+    let library = library().await;
+    let path = |path: &str| path.replace("/1", &format!("/{}", library.blog.id));
+
+    for (method, raw_path, body) in ENDPOINTS.into_iter().filter(|(method, ..)| *method != "GET") {
+        let path = path(raw_path);
+        let response = app
+            .request(method.parse().unwrap(), &path)
+            .acting_as(&library.alice)
+            .header("sec-fetch-site", "cross-site")
+            .header("content-type", "application/json")
+            .body(body.unwrap_or_default())
+            .await;
+
+        assert_json_error(&response, 403, &format!("{method} {path}"));
+    }
+
+    app.assert_database_has(
+        "subscriptions",
+        json!({ "user_id": library.alice.id, "feed_id": library.blog.id, "title": null }),
+    )
+    .await;
+    app.assert_database_has("folders", json!({ "user_id": library.alice.id, "name": "Tech" }))
+        .await;
+    app.assert_database_missing("feeds", json!({ "url": "https://example.org/new.xml" }))
+        .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn subscriptions_list_the_accounts_own_feeds_with_folders_and_unread_counts(app: Application) {
+    let library = library().await;
+
+    app.get("/web-api/subscriptions")
+        .acting_as(&library.alice)
+        .await
+        .assert_ok()
+        .assert_json_count_at("subscriptions", 1)
+        .assert_json(json!({
+            "subscriptions": [{
+                "feed_id": library.blog.id,
+                "title": "Example Blog",
+                "url": "https://example.org/feed.xml",
+                "site_url": "https://example.org/",
+                "folder": "Tech",
+                "unread": 4,
+                "status": { "state": "waiting" },
+            }]
+        }));
+
+    app.get("/web-api/subscriptions")
+        .acting_as(&library.bob)
+        .await
+        .assert_json_count_at("subscriptions", 1)
+        .assert_json_path("subscriptions.0.feed_id", library.bob_feed.id)
+        .assert_json_path("subscriptions.0.unread", 3)
+        .assert_json_path("subscriptions.0.folder", json!(null));
+}
+
+/// The poller's claim on a feed reads as an error in the database, so the browser API says what each
+/// state means rather than handing the reader the raw text.
+#[laravel::test]
+async fn each_subscription_says_where_its_feeds_polling_stands(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let user = User::factory().create().await?;
+    let url = "https://flaky.example.org/feed.xml";
+    app.post("/web-api/subscriptions")
+        .acting_as(&user)
+        .json(json!({ "url": url }))
+        .await
+        .assert_created();
+    let status =
+        async || app.get("/web-api/subscriptions").acting_as(&user).await.json()["subscriptions"][0]["status"].clone();
+    let feed = async || Feed::first_where(Feed::url.eq(url)).await.unwrap().unwrap();
+    let _parser = parser();
+    assert_eq!(status().await, json!({ "state": "waiting" }));
+
+    let crashing = client::fake().with("flaky.example.org/*", |_: &Request| -> String {
+        panic!("the process dies while refreshing this feed")
+    });
+    assert!(task::spawn(feeds::refresh_due_feeds()).await.is_err());
+    drop(crashing);
+    assert_eq!(status().await, json!({ "state": "refreshing" }));
+
+    app.travel_to(feed().await.next_fetch_at);
+    let failing = client::fake().with("flaky.example.org/*", client::response().status(503));
+    feeds::refresh_due_feeds().await?;
+    drop(failing);
+    let failed = feed().await;
+    assert!(failed.next_fetch_at > laravel::now().timestamp());
+    assert_eq!(
+        status().await,
+        json!({ "state": "failing", "error": failed.last_error, "retry_at": failed.next_fetch_at })
+    );
+
+    app.travel_to(failed.next_fetch_at);
+    let _http = client::fake().with(
+        "flaky.example.org/*",
+        r#"<rss version="2.0"><channel><title>Flaky</title></channel></rss>"#,
+    );
+    feeds::refresh_due_feeds().await?;
+    assert_eq!(
+        status().await,
+        json!({ "state": "fetched", "at": laravel::now().timestamp() })
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn subscribing_to_a_failing_shared_feed_makes_it_due_at_once(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    let later = laravel::now().timestamp() + 1.hour();
+    db::query!(
+        "UPDATE feeds SET last_error = 'the server answered 503', failure_count = 3, next_fetch_at = {later}
+         WHERE id = {library.blog.id}"
+    )
+    .update()
+    .await?;
+
+    app.post("/web-api/subscriptions")
+        .acting_as(&library.bob)
+        .json(json!({ "url": "https://example.org/feed.xml" }))
+        .await
+        .assert_created()
+        .assert_json_path("feed_id", library.blog.id);
+
+    let feed = Feed::find(library.blog.id).await?.unwrap();
+    assert_eq!(feed.next_fetch_at, laravel::now().timestamp());
+
+    Ok(())
+}
+
+/// Both APIs parse text into the same types, so a native client and the browser are refused the same
+/// input and allowed the same longest one.
+#[laravel::test]
+async fn the_browser_is_refused_what_the_reader_api_refuses(app: Application) -> laravel::Result<()> {
+    let library = library().await;
+    let native = Client::new(&app, &library.alice).await;
+    let blog = format!("feed/{}", library.blog.id);
+    let subscription = format!("/web-api/subscriptions/{}", library.blog.id);
+    let browser_patch =
+        async |path: &str, body: serde_json::Value| app.patch(path).acting_as(&library.alice).json(body).await;
+    let longest = "é".repeat(255);
+    let too_long = "é".repeat(256);
+
+    for (encoded, url) in [
+        ("http:%2F%2F10.0.0.8%2Ffeed.xml", "http://10.0.0.8/feed.xml"),
+        ("https:%2F%2Fexample.org%2F%00.xml", "https://example.org/\u{0}.xml"),
+    ] {
+        assert_eq!(native.quickadd(encoded).await["numResults"], json!(0), "{url}");
+        app.post("/web-api/subscriptions")
+            .acting_as(&library.alice)
+            .json(json!({ "url": url }))
+            .await
+            .assert_invalid(&["url"]);
+    }
+    app.assert_database_count("feeds", 2).await;
+
+    for (encoded, text) in [(too_long.as_str(), too_long.as_str()), ("Te%00ch", "Te\u{0}ch")] {
+        let filed = native
+            .post(
+                "subscription/edit",
+                format!("s={blog}&ac=edit&a=user/-/label/{encoded}"),
+            )
+            .await;
+        assert_bad_request(&filed, "filing in the folder");
+        browser_patch(&subscription, json!({ "folder": text }))
+            .await
+            .assert_invalid(&["folder"]);
+
+        let renamed = native
+            .post("rename-tag", format!("s=user/-/label/Tech&dest=user/-/label/{encoded}"))
+            .await;
+        assert_bad_request(&renamed, "renaming the folder");
+        browser_patch("/web-api/folders/Tech", json!({ "name": text }))
+            .await
+            .assert_invalid(&["name"]);
+
+        let titled = native
+            .post("subscription/edit", format!("s={blog}&ac=edit&t={encoded}"))
+            .await;
+        assert_bad_request(&titled, "renaming the subscription");
+        browser_patch(&subscription, json!({ "title": text }))
+            .await
+            .assert_invalid(&["title"]);
+    }
+    app.assert_database_has(
+        "subscriptions",
+        json!({ "user_id": library.alice.id, "feed_id": library.blog.id, "title": null }),
+    )
+    .await;
+    assert_eq!(native.folders().await, ["user/-/label/Empty", "user/-/label/Tech"]);
+
+    assert_ok_body(
+        &native
+            .post(
+                "subscription/edit",
+                format!("s={blog}&ac=edit&a=user/-/label/{longest}&t={longest}"),
+            )
+            .await,
+    );
+    browser_patch(&subscription, json!({ "folder": longest, "title": longest }))
+        .await
+        .assert_no_content();
+    app.get("/web-api/subscriptions")
+        .acting_as(&library.alice)
+        .await
+        .assert_json_path("subscriptions.0.folder", longest.as_str())
+        .assert_json_path("subscriptions.0.title", longest.as_str());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn subscribing_shares_one_feed_per_url_and_files_it_in_a_folder(app: Application) -> laravel::Result<()> {
+    let library = library().await;
+    let url = "https://news.example.org/feed.xml?format=rss";
+
+    let alice = app
+        .post("/web-api/subscriptions")
+        .acting_as(&library.alice)
+        .json(json!({ "url": format!("  {url} "), "folder": "News" }))
+        .await;
+    alice.assert_created().assert_json_path("title", url);
+    let feed = Feed::first_where(Feed::url.eq(url)).await?.unwrap();
+    alice.assert_json_path("feed_id", feed.id);
+
+    app.post("/web-api/subscriptions")
+        .acting_as(&library.bob)
+        .json(json!({ "url": url }))
+        .await
+        .assert_created()
+        .assert_json_path("feed_id", feed.id);
+
+    app.assert_database_count("feeds", 3).await;
+    let news = Folder::first_where(Folder::user_id.eq(library.alice.id) & Folder::name.eq("News"))
+        .await?
+        .unwrap();
+    app.assert_database_has(
+        "subscriptions",
+        json!({ "user_id": library.alice.id, "feed_id": feed.id, "folder_id": news.id }),
+    )
+    .await;
+    app.assert_database_has(
+        "subscriptions",
+        json!({ "user_id": library.bob.id, "feed_id": feed.id, "folder_id": null }),
+    )
+    .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_public_web_feed_urls_can_be_subscribed_to(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let too_long = format!("https://example.org/{}", "a".repeat(2_048));
+
+    for url in [
+        "",
+        "not a url",
+        "ftp://example.org/feed.xml",
+        "javascript:alert(1)",
+        "http://localhost/feed.xml",
+        "http://127.0.0.1/feed.xml",
+        "http://10.0.0.8/feed.xml",
+        "https://router.internal/feed.xml",
+        "https://example.org/\u{0}.xml",
+        too_long.as_str(),
+    ] {
+        app.post("/web-api/subscriptions")
+            .acting_as(&user)
+            .json(json!({ "url": url }))
+            .await
+            .assert_invalid(&["url"]);
+    }
+    app.assert_database_count("feeds", 0).await;
+
+    app.post("/web-api/subscriptions")
+        .acting_as(&user)
+        .json(json!({ "url": "https://example.org/feed.xml", "folder": "a\u{0}b" }))
+        .await
+        .assert_invalid(&["folder"]);
+    app.assert_database_count("feeds", 0).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_subscription_is_renamed_refiled_and_unfiled(app: Application) -> laravel::Result<()> {
+    let library = library().await;
+    let path = format!("/web-api/subscriptions/{}", library.blog.id);
+    let subscription = async || {
+        Subscription::first_where(
+            Subscription::user_id.eq(library.alice.id) & Subscription::feed_id.eq(library.blog.id),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    };
+
+    app.patch(&path)
+        .acting_as(&library.alice)
+        .json(json!({ "title": "My Blog" }))
+        .await
+        .assert_no_content();
+    let renamed = subscription().await;
+    assert_eq!(renamed.title.as_deref(), Some("My Blog"));
+    let tech_id = renamed.folder_id;
+
+    app.patch(&path)
+        .acting_as(&library.alice)
+        .json(json!({ "folder": "Reading" }))
+        .await
+        .assert_no_content();
+    let refiled = subscription().await;
+    let reading = Folder::first_where(Folder::user_id.eq(library.alice.id) & Folder::name.eq("Reading"))
+        .await?
+        .unwrap();
+    assert_eq!(refiled.folder_id, Some(reading.id));
+    assert_ne!(refiled.folder_id, tech_id);
+    assert_eq!(refiled.title.as_deref(), Some("My Blog"));
+
+    app.patch(&path)
+        .acting_as(&library.alice)
+        .json(json!({ "folder": null }))
+        .await
+        .assert_no_content();
+    assert_eq!(subscription().await.folder_id, None);
+
+    for body in [
+        json!({ "title": "" }),
+        json!({ "title": "x\u{0}y" }),
+        json!({ "folder": "y\u{0}z" }),
+    ] {
+        let response = app.patch(&path).acting_as(&library.alice).json(&body).await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    assert_eq!(subscription().await.title.as_deref(), Some("My Blog"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn another_accounts_subscription_is_not_found(app: Application) -> laravel::Result<()> {
+    let library = library().await;
+    let bobs = format!("/web-api/subscriptions/{}", library.bob_feed.id);
+
+    for path in [bobs.as_str(), "/web-api/subscriptions/999999999"] {
+        for change in [
+            json!({ "title": "Mine now", "folder": null }),
+            json!({ "folder": "Stolen" }),
+        ] {
+            let changed = app.patch(path).acting_as(&library.alice).json(change).await;
+            assert_json_error(&changed, 404, &format!("PATCH {path}"));
+        }
+
+        let removed = app.delete(path).acting_as(&library.alice).await;
+        assert_json_error(&removed, 404, &format!("DELETE {path}"));
+    }
+    app.assert_database_has(
+        "subscriptions",
+        json!({ "user_id": library.bob.id, "feed_id": library.bob_feed.id, "title": null }),
+    )
+    .await;
+    app.assert_database_missing("folders", json!({ "name": "Stolen" }))
+        .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn unsubscribing_removes_only_this_accounts_subscription(app: Application) -> laravel::Result<()> {
+    let library = library().await;
+    create!(Subscription {
+        user: &library.bob,
+        feed: &library.blog
+    })
+    .await?;
+    let path = format!("/web-api/subscriptions/{}", library.blog.id);
+
+    app.delete(&path).acting_as(&library.alice).await.assert_no_content();
+
+    app.assert_database_missing(
+        "subscriptions",
+        json!({ "user_id": library.alice.id, "feed_id": library.blog.id }),
+    )
+    .await;
+    app.assert_database_has(
+        "subscriptions",
+        json!({ "user_id": library.bob.id, "feed_id": library.blog.id }),
+    )
+    .await;
+    let again = app.delete(&path).acting_as(&library.alice).await;
+    assert_json_error(&again, 404, "unsubscribing twice");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn folders_list_every_folder_with_its_unread_count(app: Application) {
+    let library = library().await;
+
+    app.get("/web-api/folders")
+        .acting_as(&library.alice)
+        .await
+        .assert_ok()
+        .assert_exact_json(json!({
+            "folders": [{ "name": "Empty", "unread": 0 }, { "name": "Tech", "unread": 4 }]
+        }));
+
+    app.get("/web-api/folders")
+        .acting_as(&library.bob)
+        .await
+        .assert_exact_json(json!({ "folders": [] }));
+}
+
+#[laravel::test]
+async fn a_folder_is_renamed_by_name_even_with_a_slash_or_space(app: Application) -> laravel::Result<()> {
+    let library = library().await;
+
+    app.patch("/web-api/folders/Tech")
+        .acting_as(&library.alice)
+        .json(json!({ "name": "Tech / Science" }))
+        .await
+        .assert_no_content();
+    app.assert_database_has(
+        "folders",
+        json!({ "user_id": library.alice.id, "name": "Tech / Science" }),
+    )
+    .await;
+
+    app.patch("/web-api/folders/Tech%20%2F%20Science")
+        .acting_as(&library.alice)
+        .json(json!({ "name": "Science" }))
+        .await
+        .assert_no_content();
+
+    app.get("/web-api/subscriptions")
+        .acting_as(&library.alice)
+        .await
+        .assert_json_path("subscriptions.0.folder", "Science");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn renaming_onto_another_folder_is_invalid_and_a_missing_folder_is_not_found(app: Application) {
+    let library = library().await;
+    create!(Folder {
+        user: &library.bob,
+        name: "Bob's"
+    })
+    .await
+    .unwrap();
+
+    app.patch("/web-api/folders/Tech")
+        .acting_as(&library.alice)
+        .json(json!({ "name": "Empty" }))
+        .await
+        .assert_invalid(&["name"]);
+
+    for path in [
+        "/web-api/folders/Bob's",
+        "/web-api/folders/Nope",
+        "/web-api/folders/a%00b",
+    ] {
+        let renamed = app
+            .patch(path)
+            .acting_as(&library.alice)
+            .json(json!({ "name": "Mine" }))
+            .await;
+        assert_json_error(&renamed, 404, &format!("PATCH {path}"));
+
+        let deleted = app.delete(path).acting_as(&library.alice).await;
+        assert_json_error(&deleted, 404, &format!("DELETE {path}"));
+    }
+
+    app.assert_database_has("folders", json!({ "user_id": library.alice.id, "name": "Tech" }))
+        .await;
+    app.assert_database_has("folders", json!({ "user_id": library.bob.id, "name": "Bob's" }))
+        .await;
+}
+
+#[laravel::test]
+async fn deleting_a_folder_unfiles_its_subscriptions(app: Application) {
+    let library = library().await;
+
+    app.delete("/web-api/folders/Tech")
+        .acting_as(&library.alice)
+        .await
+        .assert_no_content();
+
+    app.assert_database_missing("folders", json!({ "user_id": library.alice.id, "name": "Tech" }))
+        .await;
+    app.assert_database_has(
+        "subscriptions",
+        json!({ "user_id": library.alice.id, "feed_id": library.blog.id, "folder_id": null }),
+    )
+    .await;
+}

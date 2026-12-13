@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use laravel::db;
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
-use laravel::time::Span;
+use laravel::time::{Span, Timestamp};
 use url::Url;
 
 use crate::actions::feeds::{self, outbound};
@@ -11,6 +11,7 @@ use crate::actions::folders::{self, FolderName};
 use crate::actions::{DEADLOCK_ATTEMPTS, sql_text};
 use crate::models::{Feed, Subscription};
 
+/// One of the account's subscriptions, with its feed's polling state.
 #[derive(Debug, db::FromRow)]
 pub struct Listing {
     pub feed_id: i64,
@@ -18,11 +19,15 @@ pub struct Listing {
     pub url: String,
     pub site_url: Option<String>,
     pub folder: Option<String>,
+    pub last_fetched_at: Option<Timestamp>,
+    pub next_fetch_at: Timestamp,
+    pub last_error: Option<String>,
 }
 
 pub async fn list(user_id: i64) -> laravel::Result<Vec<Listing>> {
     db::query!(
-        "SELECT s.feed_id, COALESCE(s.title, f.title) AS title, f.url, f.site_url, fo.name AS folder
+        "SELECT s.feed_id, COALESCE(s.title, f.title) AS title, f.url, f.site_url, fo.name AS folder,
+                f.last_fetched_at, f.next_fetch_at, f.last_error
          FROM subscriptions s
          JOIN feeds f ON f.id = s.feed_id
          LEFT JOIN folders fo ON fo.id = s.folder_id
@@ -127,7 +132,7 @@ pub async fn subscribe(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>)
         if let Some(name) = folder {
             let file = Change {
                 leave: None,
-                file: Some(name),
+                file: Some(Some(name)),
             };
             change(user_id, &[(feed_id, None)], &file).await?;
         }
@@ -212,11 +217,12 @@ impl SubscriptionTitle {
 }
 
 /// Where a change moves subscriptions: out of a folder, into a folder, or both. A subscription is in at
-/// most one folder, so filing it replaces its folder.
+/// most one folder, so filing it replaces its folder, and filing it in `None` takes it out of whichever
+/// folder it's in.
 #[derive(Debug)]
 pub struct Change<'a> {
     pub leave: Option<&'a FolderName>,
-    pub file: Option<&'a FolderName>,
+    pub file: Option<Option<&'a FolderName>>,
 }
 
 /// Apply the change to the account's subscriptions to these feeds in Google Reader's order: leave a
@@ -255,8 +261,11 @@ pub async fn change(
             .update()
             .await?;
         }
-        if let Some(name) = change.file {
-            let folder_id = folders::find_or_create(user_id, name).await?;
+        if let Some(folder) = change.file {
+            let folder_id = match folder {
+                Some(name) => Some(folders::find_or_create(user_id, name).await?),
+                None => None,
+            };
             db::query!(
                 "UPDATE subscriptions SET folder_id = {folder_id}, updated_at = {now}
                  WHERE user_id = {user_id} AND feed_id IN ({...feed_ids})"
@@ -280,16 +289,15 @@ pub async fn change(
     .await
 }
 
-/// Remove the account's subscriptions to these feeds, ignoring feeds it doesn't subscribe to. Its read
-/// and starred states stay, so subscribing again restores them, and other accounts keep the feed.
-pub async fn unsubscribe(user_id: i64, feed_ids: &[i64]) -> laravel::Result<()> {
+/// Remove the account's subscriptions to these feeds, ignoring feeds it doesn't subscribe to, and return
+/// how many it removed. Its read and starred states stay, so subscribing again restores them, and other
+/// accounts keep the feed.
+pub async fn unsubscribe(user_id: i64, feed_ids: &[i64]) -> laravel::Result<u64> {
     if feed_ids.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
 
     db::query!("DELETE FROM subscriptions WHERE user_id = {user_id} AND feed_id IN ({...feed_ids})")
         .delete()
-        .await?;
-
-    Ok(())
+        .await
 }
