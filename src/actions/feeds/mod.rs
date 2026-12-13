@@ -12,7 +12,6 @@ use laravel::time::{Span, Timestamp};
 use self::outbound::{Fetched, Validators};
 use self::parse::{ParsedEntry, ParsedFeed};
 
-/// How many due feeds one tick refreshes, oldest due first.
 const BATCH_SIZE: i64 = 50;
 const CONCURRENT_FETCHES: usize = 8;
 /// The key of the advisory lock that lets one process at a time poll. Its bytes spell `offprint`.

@@ -187,8 +187,8 @@ pub fn long_item_id(id: i64) -> String {
     format!("{LONG_ITEM_ID_PREFIX}{id:016x}")
 }
 
-/// A feed URL an account may subscribe to: a public `http` or `https` URL of at most 2,048 bytes, which
-/// fits the unique index on `feeds.url`. Only trimming normalizes it, so the full URL, query string
+/// A feed URL an account may subscribe to: a public `http` or `https` URL short enough to fit the
+/// unique index on `feeds.url`. Only trimming normalizes it, so the full URL, query string
 /// included, names the shared feed.
 pub fn feed_url(raw: &str) -> Option<&str> {
     let url = sql_text(raw.trim()).filter(|url| url.len() <= MAX_FEED_URL_BYTES)?;

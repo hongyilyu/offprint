@@ -153,7 +153,6 @@ pub async fn unsubscribe(user_id: i64, feed_ids: &[i64]) -> laravel::Result<()> 
     Ok(())
 }
 
-/// The id of the account's folder with this name, creating the folder when it doesn't exist.
 async fn folder(user_id: i64, name: &str) -> laravel::Result<i64> {
     let now = laravel::now().timestamp();
 

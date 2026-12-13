@@ -95,8 +95,8 @@ pub fn is_public(ip: IpAddr) -> bool {
     }
 }
 
-/// Fetch a feed, following up to five redirects and reading at most 10 MiB after decompression,
-/// within 30 seconds overall.
+/// Fetch a feed, following redirects, with its body size limited after decompression and its time
+/// limited overall.
 pub async fn fetch(url: &str, validators: &Validators) -> Result<Fetched, FetchError> {
     let url = Url::parse(url).map_err(|_| FetchError::InvalidUrl)?;
 
