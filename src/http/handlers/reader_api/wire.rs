@@ -3,9 +3,9 @@
 use laravel::time::{Timestamp, ToSpan};
 use serde::Serialize;
 
-use super::Form;
 use crate::actions::entry_states::StateChange;
 use crate::actions::streams::{EntryView, Order, Scope, Selection, Window};
+use crate::http::reader_api::Form;
 
 pub const READING_LIST: &str = "user/-/state/com.google/reading-list";
 pub const READ: &str = "user/-/state/com.google/read";

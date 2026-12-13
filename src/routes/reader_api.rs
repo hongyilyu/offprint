@@ -4,10 +4,11 @@ use laravel::prelude::*;
 
 use crate::http::guards::GoogleLogin;
 use crate::http::handlers::reader_api::{
-    bad_request, client_logins, item_contents, item_ids, item_tags, stream_contents, stream_reads, subscriptions, tags,
-    tokens, unread_counts, user_info,
+    client_logins, item_contents, item_ids, item_tags, stream_contents, stream_reads, subscriptions, tags, tokens,
+    unread_counts, user_info,
 };
-use crate::http::middleware::reader_api_responses;
+use crate::http::middleware::{reader_api_responses, require_action_token};
+use crate::http::reader_api::bad_request;
 
 const GET_OR_POST: &[Method] = &[Method::GET, Method::POST];
 
@@ -28,8 +29,11 @@ pub fn routes(route: &mut Router) {
                 route.on(GET_OR_POST, "/stream/items/contents", item_contents::index);
                 route.on(GET_OR_POST, "/stream/contents", stream_contents::show);
                 route.on(GET_OR_POST, "/stream/contents/{*stream}", stream_contents::show);
-                route.post("/edit-tag", item_tags::store);
-                route.post("/mark-all-as-read", stream_reads::store);
+
+                route.middleware(require_action_token).group(|route| {
+                    route.post("/edit-tag", item_tags::store);
+                    route.post("/mark-all-as-read", stream_reads::store);
+                });
 
                 route.any("/{*path}", async || bad_request());
             });

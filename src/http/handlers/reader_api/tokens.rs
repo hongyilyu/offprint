@@ -1,7 +1,7 @@
 use laravel::prelude::*;
 
-use super::{action_token, text};
 use crate::http::guards::google_login_token;
+use crate::http::reader_api::{action_token, text};
 
 /// Issue the write token `T` that edit requests send back.
 pub async fn show(request: Request) -> laravel::Result<Response> {

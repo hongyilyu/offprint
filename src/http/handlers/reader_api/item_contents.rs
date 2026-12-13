@@ -2,8 +2,8 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use super::wire::{self, Item, READING_LIST};
-use super::{Form, MAX_ITEM_IDS, bad_request};
 use crate::actions::streams;
+use crate::http::reader_api::{Form, MAX_ITEM_IDS, bad_request};
 use crate::models::User;
 
 #[derive(Serialize)]

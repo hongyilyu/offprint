@@ -2,8 +2,8 @@ use laravel::foundation::ApplicationBuilder;
 use laravel::http::middleware::HandleCors;
 use laravel::{Application, model};
 
-use crate::http::handlers::reader_api::MAX_FORM_FIELDS;
 use crate::http::middleware::collapse_leading_slashes;
+use crate::http::reader_api::MAX_FORM_FIELDS;
 use crate::models::User;
 use crate::routes;
 
