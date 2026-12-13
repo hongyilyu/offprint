@@ -477,6 +477,52 @@ fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_
 }
 
 #[test]
+fn enclosures_a_client_would_misplay_come_typed_audio_first_or_not_at_all() {
+    let long = format!("https://cast.example.org/{}.mp3", "a".repeat(2_048));
+    let rss = format!(
+        r#"<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Cast</title>
+        <item><guid>ep-1</guid><title>Cover first</title>
+          <media:content url="https://cast.example.org/cover.JPG?w=600" medium="image"/>
+          <media:content url="https://cast.example.org/art.png" type="image/png"/>
+          <enclosure url="https://cast.example.org/ep1.mp3" length="9" type="audio/mpeg"/></item>
+        <item><guid>ep-2</guid><title>Empty</title><enclosure url="" length="0" type="image/jpeg"/>
+          <enclosure url="{long}" type="audio/mpeg"/><enclosure url="https://cast.example.org/2.mp3" type="audio/mpeg"/></item>
+        </channel></rss>"#
+    );
+    let json = format!(
+        r#"{{"version":"https://jsonfeed.org/version/1.1","title":"J","items":[{{"id":"1","url":"https://json.example.org/1","attachments":[{{"url":"https://json.example.org/1.bin","mime_type":"{}"}}]}}]}}"#,
+        "x".repeat(300)
+    );
+
+    let feed = parsed_body(&rss, "https://cast.example.org/feed.xml");
+    let entry = |title: &str| feed.entries.iter().find(|entry| entry.title == title).unwrap();
+    let files = |title: &str| -> Vec<(String, String)> {
+        entry(title)
+            .enclosures
+            .iter()
+            .map(|enclosure| (enclosure.href.clone(), enclosure.media_type.clone()))
+            .collect()
+    };
+    let file = |href: &str, media_type: &str| (href.to_owned(), media_type.to_owned());
+
+    assert_eq!(
+        files("Cover first"),
+        [
+            file("https://cast.example.org/ep1.mp3", "audio/mpeg"),
+            file("https://cast.example.org/cover.JPG?w=600", "image"),
+            file("https://cast.example.org/art.png", "image/png"),
+        ]
+    );
+    assert_eq!(
+        entry("Cover first").url.as_deref(),
+        Some("https://cast.example.org/ep1.mp3")
+    );
+    assert_eq!(files("Empty"), [file("https://cast.example.org/2.mp3", "audio/mpeg")]);
+    let json = parsed_body(&json, "https://json.example.org/feed.json");
+    assert_eq!(json.entries[0].enclosures[0].media_type, "x".repeat(255));
+}
+
+#[test]
 fn plain_text_bodies_keep_their_paragraphs_and_line_breaks() {
     let body = r#"{"version":"https://jsonfeed.org/version/1.1","title":"Text","items":[
         {"id":"1","content_text":"First line\r\nsecond <line>\n\n  \nNext & last\n"}]}"#;

@@ -13,7 +13,7 @@ use url::Url;
 
 use super::html::{decoded, sanitize, too_long};
 use super::repair;
-use crate::models::Enclosure;
+use crate::models::{Enclosure, Feed};
 
 /// The longest publisher id kept as is. Longer ones are hashed so they fit the unique btree index on
 /// `(feed_id, source_item_key)`, which refuses keys of more than about 2.7 KB.
@@ -26,6 +26,9 @@ const MAX_CONTENT_BYTES: usize = 1024 * 1024;
 /// The most files an entry keeps. A real episode carries one, often listed twice, as an `<enclosure>`
 /// and as Media RSS content, and clients play the first.
 const MAX_ENCLOSURES: usize = 8;
+
+/// The longest media type kept: RFC 6838 caps a type and its subtype at 127 characters each.
+const MAX_MEDIA_TYPE_CHARS: usize = 255;
 
 /// The most entries one refresh keeps, the first a document lists: over four times the most a real
 /// feed on record lists, BBC In Our Time's 1,129. A feed that mints new ids on every fetch then adds
@@ -202,9 +205,10 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
     }
 }
 
-/// The files an entry carries, each web address once, at most `MAX_ENCLOSURES`: RSS `<enclosure>`
-/// and Media RSS content, Atom `rel="enclosure"` links, and JSON Feed attachments, which feed-rs lists
-/// as links with a media type.
+/// The files an entry carries, each web address once, at most `MAX_ENCLOSURES`, audio and video
+/// first: RSS `<enclosure>` and Media RSS content, Atom `rel="enclosure"` links, and JSON Feed
+/// attachments, which feed-rs lists as links with a media type. A file at the feed's own address, as
+/// an empty `url` resolves to, or at one too long to be a feed's isn't one.
 fn enclosures(entry: &model::Entry, base: &Url, feed_type: &FeedType) -> Vec<Enclosure> {
     let media = entry
         .media
@@ -224,18 +228,47 @@ fn enclosures(entry: &model::Entry, base: &Url, feed_type: &FeedType) -> Vec<Enc
         .map(|link| (link.href.as_str(), link.media_type.clone(), link.length));
 
     let mut seen = HashSet::new();
-    media
+    let mut enclosures: Vec<Enclosure> = media
         .chain(links)
         .filter_map(|(href, media_type, length)| {
-            let href = String::from(web_url(href, base)?);
-            seen.insert(href.clone()).then(|| Enclosure {
-                href,
-                media_type: without_nul(media_type.as_deref().unwrap_or_default().trim()),
+            let url = web_url(href, base).filter(|url| url != base && url.as_str().len() <= Feed::MAX_URL_BYTES)?;
+            let media_type: String = without_nul(media_type.as_deref().unwrap_or_default().trim())
+                .chars()
+                .take(MAX_MEDIA_TYPE_CHARS)
+                .collect();
+            seen.insert(url.clone()).then(|| Enclosure {
+                media_type: if media_type.is_empty() && is_image(&url) {
+                    "image".to_owned()
+                } else {
+                    media_type
+                },
+                href: url.into(),
                 length: length.unwrap_or_default(),
             })
         })
-        .take(MAX_ENCLOSURES)
-        .collect()
+        .collect();
+    enclosures.sort_by_key(|enclosure| !plays(enclosure));
+    enclosures.truncate(MAX_ENCLOSURES);
+
+    enclosures
+}
+
+/// Whether a file is audio or video, as a podcast episode's is.
+fn plays(enclosure: &Enclosure) -> bool {
+    ["audio/", "video/"]
+        .iter()
+        .any(|kind| enclosure.media_type.starts_with(kind))
+}
+
+/// Whether a file's address ends in an image's extension. feed-rs keeps no Media RSS `medium`, so
+/// this is how a file without a type is still known as an image, which Newsboat would otherwise queue
+/// as a podcast.
+fn is_image(url: &Url) -> bool {
+    let path = url.path().to_ascii_lowercase();
+
+    [".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"]
+        .iter()
+        .any(|extension| path.ends_with(extension))
 }
 
 /// What an entry says: its content, else its summary, else what its first media object holds, and
@@ -311,9 +344,7 @@ fn author(
     feed_authors: &[Person],
 ) -> Option<String> {
     let named = |people: &[Person]| people.iter().find_map(|person| byline(person, feed_type));
-    let episode = enclosures
-        .iter()
-        .any(|enclosure| enclosure.media_type.starts_with("audio/") || enclosure.media_type.starts_with("video/"));
+    let episode = enclosures.iter().any(plays);
     let credited = || {
         entry
             .media
