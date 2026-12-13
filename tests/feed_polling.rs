@@ -59,8 +59,12 @@ async fn reload(feed: &Feed) -> Feed {
     Feed::find(feed.id).await.unwrap().unwrap()
 }
 
+/// Run one poll, returning how many feeds it refreshed, or `None` when another process polls.
 async fn refresh() -> Option<usize> {
-    feeds::refresh_due_feeds().await.unwrap()
+    feeds::refresh_due_feeds()
+        .await
+        .unwrap()
+        .map(|refreshed| refreshed.len())
 }
 
 #[laravel::test]
@@ -210,6 +214,10 @@ async fn a_304_moves_only_the_schedule(app: Application) -> laravel::Result<()> 
             .push(|request: &Request| {
                 assert_eq!(request.header("if-none-match"), Some("\"v1\""));
                 client::response().status(304)
+            })
+            .push(|request: &Request| {
+                assert_eq!(request.header("if-none-match"), Some("\"v1\""));
+                client::response().status(304).header("etag", "\"v2\"")
             }),
     );
 
@@ -226,6 +234,15 @@ async fn a_304_moves_only_the_schedule(app: Application) -> laravel::Result<()> 
     assert_eq!(feed.last_fetched_at, Some(now));
     assert_eq!(feed.next_fetch_at, now + 30.minutes());
     assert_eq!(feed.etag.as_deref(), Some("\"v1\""));
+
+    app.travel(31.minutes());
+    refresh().await;
+    assert_eq!(
+        reload(&feed).await.etag.as_deref(),
+        Some("\"v2\""),
+        "a 304 refreshes the validators it sends"
+    );
+    assert_eq!(format!("{:?}", entries_of(&feed).await), format!("{before:?}"));
 
     Ok(())
 }

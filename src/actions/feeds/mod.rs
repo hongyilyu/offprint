@@ -6,7 +6,7 @@ pub mod parse;
 
 use std::convert::Infallible;
 
-use laravel::db::{self, Transaction};
+use laravel::db::{self, Transaction, col};
 use laravel::prelude::*;
 use laravel::task;
 use laravel::time::{Span, Timestamp};
@@ -14,106 +14,101 @@ use url::Url;
 
 use self::outbound::{FetchError, Fetched, Validators};
 use self::parse::{ParsedEntry, ParsedFeed};
+use crate::models::Feed;
 
-const BATCH_SIZE: i64 = 50;
+/// The most feeds one poll refreshes.
+pub const BATCH_SIZE: usize = 50;
 const CONCURRENT_FETCHES: usize = 8;
 /// The key of the advisory lock that lets one process at a time poll. Its bytes spell `offprint`.
 pub const POLLER_LOCK: i64 = 0x6f66_6670_7269_6e74;
 const ENTRIES_PER_INSERT: usize = 1_000;
 const MAX_ERROR_CHARS: usize = 500;
 
-/// A feed the poller is about to refresh.
-#[derive(Debug, db::FromRow)]
-struct DueFeed {
-    id: i64,
-    url: String,
-    etag: Option<String>,
-    last_modified: Option<String>,
-    failure_count: i32,
+/// What one refresh did: `Err` holds why it failed, which the feed also keeps as `last_error`.
+#[derive(Debug)]
+pub struct Refreshed {
+    pub url: String,
+    pub result: Result<(), String>,
 }
 
-/// Refresh a batch of due feeds that at least one account subscribes to, returning how many, or
-/// `None` when another process is polling. It returns only once every fetch in the batch has
-/// finished, so the next tick never overlaps a slow one.
-pub async fn refresh_due_feeds() -> laravel::Result<Option<usize>> {
+/// Refresh a batch of due feeds that at least one account subscribes to, oldest due first, or `None`
+/// when another process is polling. It returns only once every fetch in the batch has finished, so
+/// the next tick never overlaps a slow one.
+pub async fn refresh_due_feeds() -> laravel::Result<Option<Vec<Refreshed>>> {
     let Some(lock) = PollerLock::take().await? else {
         return Ok(None);
     };
 
     let now = laravel::now().timestamp();
-    let due: Vec<DueFeed> = db::query!(
-        "SELECT f.id, f.url, f.etag, f.last_modified, f.failure_count
-         FROM feeds f
-         WHERE f.next_fetch_at <= {now} AND EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = f.id)
-         ORDER BY f.next_fetch_at, f.id
-         LIMIT {BATCH_SIZE}"
-    )
-    .select_as()
-    .await?;
-    let count = due.len();
+    let subscribed = db::exists(db::table("subscriptions").filter(col("subscriptions.feed_id").eq(col("feeds.id"))));
+    let due = Feed::query()
+        .filter(Feed::next_fetch_at.le(now))
+        .filter(subscribed)
+        .order_by(Feed::next_fetch_at)
+        .order_by(Feed::id)
+        .limit(BATCH_SIZE as u64)
+        .get()
+        .await?;
 
-    let Ok(_) = task::map(due, CONCURRENT_FETCHES, async |feed| {
+    let Ok(refreshed) = task::map(due, CONCURRENT_FETCHES, async |feed| {
         Ok::<_, Infallible>(refresh(feed).await)
     })
     .await;
     lock.release().await?;
 
-    Ok(Some(count))
+    Ok(Some(refreshed))
 }
 
-/// Refresh one feed whether or not it's due or anyone subscribes to it, returning `false` when no feed
-/// has the id. Holding the poller's lock keeps a tick from refreshing the same feed at the same time.
-pub async fn refresh_feed(_lock: &PollerLock, feed_id: i64) -> laravel::Result<bool> {
-    let feed: Option<DueFeed> =
-        db::query!("SELECT id, url, etag, last_modified, failure_count FROM feeds WHERE id = {feed_id}")
-            .select_one_as()
-            .await?;
-    let Some(feed) = feed else {
-        return Ok(false);
+/// Refresh one feed whether or not it's due or anyone subscribes to it, or `None` when no feed has the
+/// id. Holding the poller's lock keeps a tick from refreshing the same feed at the same time.
+pub async fn refresh_feed(_lock: &PollerLock, feed_id: i64) -> laravel::Result<Option<Refreshed>> {
+    let Some(feed) = Feed::find(feed_id).await? else {
+        return Ok(None);
     };
-    let _ = refresh(feed).await;
 
-    Ok(true)
+    Ok(Some(refresh(feed).await))
 }
 
 /// Fetch one feed and store what changed, or back it off and record why it couldn't be. It never
 /// fails, so one feed can't end the batch it's in. Everything a refresh writes commits together, so
 /// one cut short leaves the feed due and the next tick repeats it.
-async fn refresh(feed: DueFeed) -> Result<(), String> {
-    let reason = match update(&feed).await {
-        Ok(()) => return Ok(()),
-        Err(reason) => last_error(&reason),
+async fn refresh(feed: Feed) -> Refreshed {
+    let result = match update(&feed).await {
+        Ok(()) => Ok(()),
+        Err(reason) => {
+            let reason = last_error(&reason);
+            if let Err(error) = failed(feed.id, feed.failure_count, &reason).await {
+                laravel::report(error);
+            }
+            Err(reason)
+        }
     };
-    if let Err(error) = failed(feed.id, feed.failure_count, &reason).await {
-        laravel::report(error);
-    }
 
-    Err(reason)
+    Refreshed { url: feed.url, result }
 }
 
-async fn update(feed: &DueFeed) -> Result<(), String> {
+async fn update(feed: &Feed) -> Result<(), String> {
+    let feed_url = Url::parse(&feed.url).map_err(|_| FetchError::InvalidUrl.to_string())?;
     let validators = Validators {
         etag: feed.etag.clone(),
         last_modified: feed.last_modified.clone(),
     };
 
-    let feed_url = Url::parse(&feed.url).map_err(|_| FetchError::InvalidUrl.to_string())?;
-
-    let stored = match outbound::fetch(&feed_url, &validators)
+    let (parsed, validators) = match outbound::fetch(&feed_url, &validators)
         .await
         .map_err(|error| error.to_string())?
     {
-        Fetched::NotModified => not_modified(feed.id).await,
+        Fetched::NotModified(validators) => (ParsedFeed::default(), validators),
         Fetched::Feed { body, url, validators } => {
             let now = laravel::now().timestamp();
             let parsed = task::spawn_blocking(move || parse::parse(&body, &feed_url, &url, now))
                 .await
                 .map_err(|_| "the response isn't a feed: the parser crashed on it".to_owned())??;
-            store(feed.id, &parsed, &validators).await
+            (parsed, validators)
         }
     };
 
-    stored.map_err(|error| {
+    store(feed.id, &parsed, &validators).await.map_err(|error| {
         laravel::report(error);
         "the feed couldn't be stored".to_owned()
     })
@@ -166,7 +161,8 @@ struct EntryRow<'a> {
 }
 
 /// Insert new entries oldest first and update replayed ones only where they changed, so an entry
-/// keeps its id, its arrival time and every account's state for it.
+/// keeps its id, its arrival time and every account's state for it. A `304` stores no entries, so
+/// only the feed's validators and schedule move.
 async fn store(feed_id: i64, parsed: &ParsedFeed, validators: &Validators) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
     let next_fetch_at = now + refresh_interval();
@@ -222,22 +218,6 @@ async fn insert(tx: &mut Transaction<'_>, rows: &[EntryRow<'_>]) -> laravel::Res
                IS DISTINCT FROM (EXCLUDED.url, EXCLUDED.title, EXCLUDED.author, EXCLUDED.content_html, EXCLUDED.published_at)"
     )
     .insert()
-    .await?;
-
-    Ok(())
-}
-
-/// A `304`: the stored entries stand, and only the schedule moves.
-async fn not_modified(feed_id: i64) -> laravel::Result<()> {
-    let now = laravel::now().timestamp();
-    let next_fetch_at = now + refresh_interval();
-
-    db::query!(
-        "UPDATE feeds SET last_fetched_at = {now}, next_fetch_at = {next_fetch_at}, failure_count = 0,
-             last_error = NULL, updated_at = {now}
-         WHERE id = {feed_id}"
-    )
-    .update()
     .await?;
 
     Ok(())

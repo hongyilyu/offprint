@@ -1,9 +1,9 @@
 use laravel::console::{Console, command};
 
-use crate::actions::feeds::{self, PollerLock};
-use crate::models::Feed;
+use crate::actions::feeds::{self, BATCH_SIZE, PollerLock, Refreshed};
 
-/// Refresh the feeds that are due now, as the server's poller does, or one feed whether or not it's due.
+/// Refresh every feed that's due now, batch after batch as the server's poller would, or one feed
+/// whether or not it's due.
 #[command("feeds:refresh")]
 pub async fn refresh_feeds(
     /// Refresh only the feed with this id, even when nobody subscribes to it or it isn't due.
@@ -12,40 +12,73 @@ pub async fn refresh_feeds(
     console: &mut Console,
 ) -> laravel::Result<u8> {
     let Some(feed_id) = feed else {
-        return match feeds::refresh_due_feeds().await? {
-            Some(count) => {
-                console.success(format!("Refreshed {count} due feeds."));
-                Ok(0)
-            }
-            None => {
-                console.warn("Another process is polling feeds right now.");
-                Ok(1)
-            }
-        };
+        return refresh_due_feeds(console).await;
     };
 
     let Some(lock) = PollerLock::take().await? else {
         console.warn("Another process is polling feeds right now.");
         return Ok(1);
     };
-    let found = feeds::refresh_feed(&lock, feed_id).await?;
+    let refreshed = feeds::refresh_feed(&lock, feed_id).await?;
     lock.release().await?;
-    if !found {
-        console.error(format!("No feed has the id {feed_id}."));
-        return Ok(1);
-    }
 
-    let feed = Feed::find(feed_id).await?.expect("the feed was just refreshed");
-    match feed.last_error {
-        None => console.success(format!("Refreshed `{}`.", feed.url)),
-        Some(error) => {
-            console.error(format!(
-                "`{}` failed: {error}. Next try at {}.",
-                feed.url, feed.next_fetch_at
-            ));
-            return Ok(1);
+    match refreshed {
+        None => {
+            console.error(format!("No feed has the id {feed_id}."));
+            Ok(1)
+        }
+        Some(Refreshed { url, result: Ok(()) }) => {
+            console.success(format!("Refreshed `{url}`."));
+            Ok(0)
+        }
+        Some(Refreshed {
+            url,
+            result: Err(reason),
+        }) => {
+            console.error(format!("`{url}` failed: {reason}."));
+            Ok(1)
+        }
+    }
+}
+
+async fn refresh_due_feeds(console: &mut Console) -> laravel::Result<u8> {
+    let mut refreshed = Vec::new();
+    loop {
+        let Some(batch) = feeds::refresh_due_feeds().await? else {
+            console.warn("Another process is polling feeds right now.");
+            if refreshed.is_empty() {
+                return Ok(1);
+            }
+            break;
+        };
+        let last = batch.len() < BATCH_SIZE;
+        refreshed.extend(batch);
+        if last {
+            break;
         }
     }
 
-    Ok(0)
+    let failed: Vec<(&str, &str)> = refreshed
+        .iter()
+        .filter_map(|feed| Some((feed.url.as_str(), feed.result.as_ref().err()?.as_str())))
+        .collect();
+    let count = match refreshed.len() {
+        0 => {
+            console.success("No feeds are due.");
+            return Ok(0);
+        }
+        1 => "1 due feed".to_owned(),
+        count => format!("{count} due feeds"),
+    };
+    if failed.is_empty() {
+        console.success(format!("Refreshed {count}."));
+        return Ok(0);
+    }
+
+    console.error(format!("Refreshed {count}; {} failed:", failed.len()));
+    for (url, reason) in failed {
+        console.error(format!("  `{url}`: {reason}"));
+    }
+
+    Ok(1)
 }

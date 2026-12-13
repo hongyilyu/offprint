@@ -14,7 +14,7 @@ use url::Url;
 /// `(feed_id, source_item_key)`, which refuses keys of more than about 2.7 KB.
 const MAX_KEY_BYTES: usize = 512;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedFeed {
     pub title: Option<String>,
     pub site_url: Option<String>,

@@ -43,7 +43,8 @@ pub struct Validators {
 
 #[derive(Debug)]
 pub enum Fetched {
-    NotModified,
+    /// A `304`, with the validators to keep: those it sent, or else the ones it was asked with.
+    NotModified(Validators),
     Feed {
         body: Vec<u8>,
         /// The URL that answered, after redirects, which relative links resolve against.
@@ -118,7 +119,16 @@ async fn follow(mut url: Url, validators: &Validators) -> Result<Fetched, FetchE
 
         let status = response.status();
         if status == StatusCode::NOT_MODIFIED {
-            return Ok(Fetched::NotModified);
+            return Ok(Fetched::NotModified(Validators {
+                etag: response
+                    .header("etag")
+                    .map(str::to_owned)
+                    .or_else(|| validators.etag.clone()),
+                last_modified: response
+                    .header("last-modified")
+                    .map(str::to_owned)
+                    .or_else(|| validators.last_modified.clone()),
+            }));
         }
         if status.is_redirection() {
             let location = response.header("location").ok_or(FetchError::Status(status.as_u16()))?;

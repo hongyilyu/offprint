@@ -190,7 +190,7 @@ async fn feeds_refresh_polls_due_feeds_or_one_feed_on_demand(app: Application) -
     app.command("feeds:refresh")
         .await
         .assert_successful()
-        .assert_error_output_contains("Refreshed 1 due feeds.");
+        .assert_error_output_contains("Refreshed 1 due feed.");
     http.assert_sent_count(1);
     assert_eq!(Feed::find(due.id).await?.unwrap().title, "Due");
 
@@ -225,6 +225,48 @@ async fn refreshing_one_feed_waits_its_turn_behind_the_poller(app: Application) 
         .assert_error_output_contains("Another process is polling feeds right now.");
     http.assert_nothing_sent();
     assert_eq!(Feed::find(feed.id).await?.unwrap().failure_count, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn refreshing_due_feeds_runs_every_batch_and_names_the_feeds_that_failed(
+    app: Application,
+) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let overdue = laravel::now().timestamp() - 1.hour();
+    for index in 0..51 {
+        let feed = create!(Feed::factory() {
+            url: format!("https://feed{index}.example.org/feed.xml"),
+            next_fetch_at: overdue,
+        })
+        .await?;
+        create!(Subscription {
+            user: &user,
+            feed: &feed
+        })
+        .await?;
+    }
+    let http = client::fake()
+        .with("feed7.example.org/*", 404)
+        .with("feed8.example.org/*", 503)
+        .with(
+            "*",
+            r#"<rss version="2.0"><channel><title>Due</title><item><guid>a</guid><title>A</title></item></channel></rss>"#,
+        );
+
+    app.command("feeds:refresh")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("Refreshed 51 due feeds; 2 failed:")
+        .assert_error_output_contains("`https://feed7.example.org/feed.xml`: the server answered 404")
+        .assert_error_output_contains("`https://feed8.example.org/feed.xml`: the server answered 503");
+    http.assert_sent_count(51);
+
+    app.command("feeds:refresh")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("No feeds are due.");
 
     Ok(())
 }
