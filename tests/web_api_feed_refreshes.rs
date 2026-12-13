@@ -404,6 +404,60 @@ async fn fetch_now_isnt_held_off_by_a_write_that_isnt_a_refresh(app: Application
     Ok(())
 }
 
+/// A database that ran the migration adding failure kinds before it also added refresh times gets them
+/// from a later migration, which counts the last fetch or failed attempt from before the upgrade as the
+/// feed's last refresh, so an upgrade doesn't open the minute early.
+#[laravel::test]
+async fn fetch_now_after_an_upgrade_waits_a_minute_from_the_last_refresh_before_it(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    let (fetched_at, failed_at, earlier) = (
+        laravel::now().timestamp() - 10.seconds(),
+        laravel::now().timestamp() - 20.seconds(),
+        laravel::now().timestamp() - 2.hours(),
+    );
+    db::query!(
+        "UPDATE feeds SET last_fetched_at = {fetched_at}, updated_at = {fetched_at} WHERE id = {library.blog.id}"
+    )
+    .update()
+    .await?;
+    db::query!(
+        "UPDATE feeds SET last_fetched_at = {earlier}, failure_count = 2, updated_at = {failed_at}
+         WHERE id = {library.bob_feed.id}"
+    )
+    .update()
+    .await?;
+    db::query!(
+        "ALTER TABLE feeds DROP CONSTRAINT feeds_failing_since_with_kind,
+             DROP COLUMN last_refresh_at, DROP COLUMN refresh_requested_at"
+    )
+    .statement()
+    .await?;
+    db::query!("DELETE FROM migrations WHERE migration = '2026_12_13_100600_add_refresh_times_to_feeds_table'")
+        .delete()
+        .await?;
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+
+    app.command("migrate").await.assert_successful();
+
+    for (user, feed, left) in [
+        (&library.alice, &library.blog, "50"),
+        (&library.bob, &library.bob_feed, "40"),
+    ] {
+        app.post(format!("/web-api/subscriptions/{}/refresh", feed.id))
+            .acting_as(user)
+            .await
+            .assert_too_many_requests()
+            .assert_header("retry-after", left);
+    }
+    http.assert_nothing_sent();
+
+    Ok(())
+}
+
 /// The test session takes the poller's lock as another process would. The request's own attempt runs on
 /// a connection of its own, so it finds the lock taken rather than waiting for the test's one connection.
 #[laravel::test]
