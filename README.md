@@ -4,6 +4,8 @@ offprint is a self-hosted, multi-user feed reader. NetNewsWire and Newsboat sync
 
 It ships as one binary, or one container image, with the web reader and the database migrations compiled in. Its only dependency is PostgreSQL 15 or later. The server polls feeds itself, so it needs no queue, cron job or cache server. It parses each fetched feed in a short-lived child process of the same binary, under operating-system limits on memory and CPU time. The server starts that child through `/proc`, so polling works only on Linux. The Docker image polls on any host, Docker Desktop on macOS and Windows included, because its containers run on Linux.
 
+Give offprint 512 MiB for ordinary feeds and 1 GiB to be safe from hostile ones. The server idles near 40 MiB; polling the 41-feed test corpus it settles near 135 MiB and peaks near 220 MiB, while its two parse children add up to about 130 MiB during a poll. Feeds at the 10 MiB body cap raise its peak to about 320 MiB, and each parse child can reach about 300 MiB before its own limit stops it.
+
 ## Quick start with Docker
 
 Build the image from a checkout, then keep its secrets in a directory outside the checkout:
