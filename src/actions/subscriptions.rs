@@ -5,7 +5,7 @@ use url::Url;
 
 use crate::actions::feeds::outbound;
 use crate::actions::folders::{self, FolderName};
-use crate::actions::sql_text;
+use crate::actions::{DEADLOCK_ATTEMPTS, sql_text};
 use crate::models::Feed;
 
 #[derive(Debug, db::FromRow)]
@@ -135,11 +135,14 @@ pub struct Change<'a> {
 /// Apply the change to the account's subscriptions to these feeds, renaming each to the title paired
 /// with it, and create the folder they're filed in on demand. It's all or nothing: it returns `false`,
 /// changing nothing, when the account doesn't subscribe to one of the feeds.
+///
+/// It locks the subscriptions and then the folder, the reverse of deleting a folder, so the two can
+/// deadlock; PostgreSQL then aborts one, and it runs again.
 pub async fn change(user_id: i64, titled: &[(i64, Option<&str>)], change: &Change<'_>) -> laravel::Result<bool> {
     let feed_ids: Vec<i64> = titled.iter().map(|(feed_id, _)| *feed_id).collect();
     let distinct = feed_ids.iter().collect::<HashSet<_>>().len();
 
-    db::transaction(async |_| {
+    db::transaction_with_attempts(DEADLOCK_ATTEMPTS, async |_| {
         let now = laravel::now().timestamp();
         let subscribed = db::query!(
             "SELECT feed_id FROM subscriptions WHERE user_id = {user_id} AND feed_id IN ({...feed_ids}) FOR UPDATE"

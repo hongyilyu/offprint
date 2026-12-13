@@ -10,8 +10,8 @@ can't show what concurrent requests do. This script sends them for real:
      leave one feed row with two subscriptions each round.
   D. With OFFPRINT_REFRESH and OFFPRINT_PSQL, every subscribed feed made due and two `feeds:refresh`
      processes started at once, of which exactly one must skip because the other holds the poller lock.
-  E. 10 rounds of one account quickadding a feed while unsubscribing from it, and filing a feed in a
-     folder while deleting that folder, none of which may answer 500.
+  E. 10 rounds of one account quickadding a feed while unsubscribing from it, and re-filing a feed in
+     the folder it's already in while deleting that folder, none of which may answer 500.
 
 It talks only to a loopback server and reads credentials from the environment:
 
@@ -84,8 +84,10 @@ def main():
         url = f"https://feeds.example.org/churn-{int(time.time() * 1000)}-{round}.xml"
         stream = json.loads(alice.quickadd(url)()[1])["streamId"]
         races += race([alice.quickadd(url), alice.unsubscribe(stream)])
+        alice.quickadd(url)()
+        alice.file(stream, f"Race {round}")()
         races += race([alice.file(stream, f"Race {round}"), alice.disable(f"Race {round}")])
-    report("E 10 rounds of quickadd against unsubscribe and filing against deleting the folder", races)
+    report("E 10 rounds of quickadd against unsubscribe and re-filing against deleting the folder", races)
 
     after = database_stats()
     if before and after:

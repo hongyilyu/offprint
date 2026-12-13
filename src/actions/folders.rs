@@ -1,6 +1,6 @@
 use laravel::db;
 
-use crate::actions::sql_text;
+use crate::actions::{DEADLOCK_ATTEMPTS, sql_text};
 use crate::models::Folder;
 
 /// A name a folder can have: not empty, short enough for the unique index on `folders (user_id, name)`,
@@ -63,13 +63,19 @@ pub async fn rename(user_id: i64, from: &FolderName, to: &FolderName) -> laravel
 
 /// Delete the account's folders with these names, returning how many it had. Their subscriptions
 /// stay, unfiled.
+///
+/// Unfiling them locks their subscriptions after the folders, the reverse of filing, so the two can
+/// deadlock; PostgreSQL then aborts one, and it runs again.
 pub async fn delete(user_id: i64, names: &[FolderName]) -> laravel::Result<u64> {
     if names.is_empty() {
         return Ok(0);
     }
     let names: Vec<&str> = names.iter().map(FolderName::as_str).collect();
 
-    db::query!("DELETE FROM folders WHERE user_id = {user_id} AND name IN ({...names})")
-        .delete()
-        .await
+    db::transaction_with_attempts(DEADLOCK_ATTEMPTS, async |_| {
+        db::query!("DELETE FROM folders WHERE user_id = {user_id} AND name IN ({...names})")
+            .delete()
+            .await
+    })
+    .await
 }
