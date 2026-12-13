@@ -167,19 +167,25 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
         authors,
     } = source;
 
-    let page = page_link(&entry.links, fetched_from);
+    // An attachment is no page. `key` still reads it, so no stored entry's key moves.
+    let page = page_link(
+        entry.links.iter().filter(|link| !is_attachment(link, feed_type)),
+        fetched_from,
+    );
     let guid = rss.then(|| permalink(&entry.id)).flatten();
     let enclosures = enclosures(&entry, fetched_from, feed_type);
     // An episode with no page of its own opens its file, as other readers do, before its guid, which
-    // may not be a page: feed-rs drops `isPermaLink="false"`...
+    // may not be a page: feed-rs drops `isPermaLink="false"`... A photo or a document is no page
+    // either, so it comes after the guid.
+    let file = enclosures
+        .first()
+        .and_then(|enclosure| Url::parse(&enclosure.href).ok());
+    let episode = enclosures.first().is_some_and(plays);
     let url = page
         .clone()
-        .or_else(|| {
-            enclosures
-                .first()
-                .and_then(|enclosure| Url::parse(&enclosure.href).ok())
-        })
-        .or_else(|| guid.clone());
+        .or_else(|| file.clone().filter(|_| episode))
+        .or_else(|| guid.clone())
+        .or(file);
     let content_base = page.or(guid).unwrap_or_else(|| site.clone());
     let content_html = body(&entry, *rss)
         .map(|(body, is_html)| {
@@ -230,7 +236,7 @@ fn enclosures(entry: &model::Entry, base: &Url, feed_type: &FeedType) -> Vec<Enc
         .iter()
         .filter(|link| match link.rel.as_deref() {
             Some(rel) => rel == "enclosure",
-            None => matches!(feed_type, FeedType::JSON) && link.media_type.is_some(),
+            None => is_attachment(link, feed_type),
         })
         .map(|link| (link.href.as_str(), link.media_type.clone(), link.length));
 
@@ -254,28 +260,45 @@ fn enclosures(entry: &model::Entry, base: &Url, feed_type: &FeedType) -> Vec<Enc
             })
         })
         .collect();
-    enclosures.sort_by_key(|enclosure| !plays(enclosure));
+    enclosures.sort_by_cached_key(|enclosure| !plays(enclosure));
     enclosures.truncate(MAX_ENCLOSURES);
 
     enclosures
 }
 
-/// Whether a file is audio or video, as a podcast episode's is.
+/// Whether a link is a JSON Feed attachment, which feed-rs lists among an item's links, as it does
+/// the item's `url`, telling them apart only by the attachment's media type.
+fn is_attachment(link: &Link, feed_type: &FeedType) -> bool {
+    matches!(feed_type, FeedType::JSON) && link.media_type.is_some()
+}
+
+/// Whether a file is audio or video, as a podcast episode's is: by its media type, in any letter
+/// case, or by its address's extension when it has none or only a generic one. `application/ogg` is
+/// audio as Newsboat counts it.
 fn plays(enclosure: &Enclosure) -> bool {
-    ["audio/", "video/"]
-        .iter()
-        .any(|kind| enclosure.media_type.starts_with(kind))
+    match enclosure.media_type.to_ascii_lowercase().as_str() {
+        "application/ogg" => true,
+        "" | "application/octet-stream" | "binary/octet-stream" => Url::parse(&enclosure.href).is_ok_and(|url| {
+            ends_in(
+                &url,
+                &[".mp3", ".m4a", ".aac", ".ogg", ".opus", ".mp4", ".m4v", ".webm", ".mov"],
+            )
+        }),
+        media_type => media_type.starts_with("audio/") || media_type.starts_with("video/"),
+    }
 }
 
 /// Whether a file's address ends in an image's extension. feed-rs keeps no Media RSS `medium`, so
 /// this is how a file without a type is still known as an image, which Newsboat would otherwise queue
 /// as a podcast.
 fn is_image(url: &Url) -> bool {
+    ends_in(url, &[".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"])
+}
+
+fn ends_in(url: &Url, extensions: &[&str]) -> bool {
     let path = url.path().to_ascii_lowercase();
 
-    [".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"]
-        .iter()
-        .any(|extension| path.ends_with(extension))
+    extensions.iter().any(|extension| path.ends_with(extension))
 }
 
 /// What an entry says: its content, else its summary, else what its first media object holds, and
@@ -387,9 +410,9 @@ fn byline(person: &Person, feed_type: &FeedType) -> Option<String> {
 }
 
 /// The first link to a web page rather than to the feed itself, made absolute, if it's http or https.
-fn page_link(links: &[Link], base: &Url) -> Option<Url> {
+fn page_link<'a>(links: impl IntoIterator<Item = &'a Link>, base: &Url) -> Option<Url> {
     links
-        .iter()
+        .into_iter()
         .filter(|link| link.rel.as_deref().is_none_or(|rel| rel == "alternate"))
         .find_map(|link| web_url(&link.href, base))
 }

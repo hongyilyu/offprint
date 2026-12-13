@@ -57,6 +57,7 @@ fn an_rss_item_without_an_author_takes_its_itunes_author_and_then_the_channels()
         <item><guid>1</guid><itunes:author>Item Host</itunes:author><enclosure url="https://cast.example.org/1.mp3" type="audio/mpeg" length="1"/></item>
         <item><guid>2</guid><dc:creator>Writer</dc:creator><itunes:author>Host</itunes:author></item>
         <item><guid>3</guid></item>
+        <item><guid>4</guid><itunes:author>Guest Host</itunes:author><enclosure url="https://cast.example.org/4.mp3" length="5"/></item>
         </channel></rss>"#;
     let edited = r#"<rss version="2.0"><channel><title>News</title><managingEditor>editor@news.example.org (Ed)</managingEditor>
         <webMaster>web@news.example.org</webMaster><item><guid>1</guid></item></channel></rss>"#;
@@ -78,7 +79,8 @@ fn an_rss_item_without_an_author_takes_its_itunes_author_and_then_the_channels()
         [
             byline("1", Some("Item Host")),
             byline("2", Some("Writer")),
-            byline("3", Some("Channel Cast"))
+            byline("3", Some("Channel Cast")),
+            byline("4", Some("Guest Host"))
         ]
     );
     assert_eq!(bylines(edited, "https://news.example.org/rss"), [byline("1", None)]);
@@ -215,7 +217,7 @@ fn the_first_web_link_wins_even_after_links_of_other_schemes() {
 
 #[test]
 fn an_rss_item_without_a_link_links_to_its_guid_when_that_is_a_web_address() {
-    let rss = r#"<rss version="2.0"><channel><title>Guids</title><link>https://guids.example.org/</link>
+    let rss = r#"<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Guids</title><link>https://guids.example.org/</link>
         <item><title>Permalink</title><guid isPermaLink="true">https://guids.example.org/p/1</guid><description>&lt;img src="pic.png"&gt;</description></item>
         <item><title>Default</title><guid>https://guids.example.org/p/2</guid></item>
         <item><title>Linked</title><guid>https://guids.example.org/p/3</guid><link>https://guids.example.org/posts/3</link></item>
@@ -224,6 +226,9 @@ fn an_rss_item_without_a_link_links_to_its_guid_when_that_is_a_web_address() {
         <item><title>Mail</title><guid>mailto:editor@guids.example.org</guid></item>
         <item><title>Episode</title><guid isPermaLink="false">https://guids.example.org/?p=5</guid>
           <enclosure url="https://guids.example.org/ep5.mp3" type="audio/mpeg" length="1"/></item>
+        <item><title>Photo</title><guid isPermaLink="true">https://guids.example.org/p/6</guid><enclosure url="https://cdn.example.org/6.jpg" type="image/jpeg" length="1"/></item>
+        <item><title>Paper</title><guid>https://guids.example.org/p/7</guid><media:content url="https://cdn.example.org/7.pdf" type="application/pdf"/></item>
+        <item><title>Only a photo</title><media:content url="https://cdn.example.org/8.jpg" medium="image"/></item>
         </channel></rss>"#;
     let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>Ids</title>
         <entry><id>https://ids.example.org/p/1</id><title>Atom</title><updated>2026-11-10T18:00:00Z</updated></entry></feed>"#;
@@ -243,6 +248,15 @@ fn an_rss_item_without_a_link_links_to_its_guid_when_that_is_a_web_address() {
         Some("https://guids.example.org/ep5.mp3"),
         "a guid may not be a page, so an episode's file comes first"
     );
+    assert_eq!(
+        (url("Photo"), url("Paper")),
+        (
+            Some("https://guids.example.org/p/6"),
+            Some("https://guids.example.org/p/7")
+        ),
+        "a photo or a document isn't the item's page, so its guid comes first"
+    );
+    assert_eq!(url("Only a photo"), Some("https://cdn.example.org/8.jpg"));
     let permalink = feed.entries.iter().find(|entry| entry.title == "Permalink").unwrap();
     assert!(
         permalink
@@ -283,7 +297,9 @@ fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_
         <link rel="alternate" href="https://atom.example.org/1"/><link rel="enclosure" type="video/mp4" length="99" href="/v/1.mp4"/></entry></feed>"#;
     let json = r#"{"version":"https://jsonfeed.org/version/1.1","title":"J","items":[
         {"id":"j-1","url":"https://json.example.org/1","attachments":[{"url":"https://json.example.org/1.m4a","mime_type":"audio/x-m4a","size_in_bytes":12}]},
-        {"id":"j-2","attachments":[{"url":"https://json.example.org/2.m4a","mime_type":"audio/x-m4a"}]}]}"#;
+        {"id":"j-2","attachments":[{"url":"https://json.example.org/2.m4a","mime_type":"audio/x-m4a"}]},
+        {"id":"j-3","content_html":"<img src=\"pic.png\">","attachments":[{"url":"https://cdn.example.org/j3/c.png","mime_type":"image/png"},
+          {"url":"https://cdn.example.org/j3/e.mp3","mime_type":"audio/mpeg"}]}]}"#;
 
     let feed = parsed_body(&rss, "https://cast.example.org/rss");
     let entry = |title: &str| feed.entries.iter().find(|entry| entry.title == title).unwrap();
@@ -322,7 +338,7 @@ fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_
     assert_eq!(atom.entries[0].url.as_deref(), Some("https://atom.example.org/1"));
 
     let json = parsed_body(json, "https://json.example.org/feed.json");
-    let [second, first] = &json.entries[..] else {
+    let [third, second, first] = &json.entries[..] else {
         panic!("{json:?}")
     };
     assert_eq!(
@@ -335,6 +351,12 @@ fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_
         [enclosure("https://json.example.org/2.m4a", "audio/x-m4a", 0)]
     );
     assert_eq!(second.url.as_deref(), Some("https://json.example.org/2.m4a"));
+    assert_eq!(
+        third.url.as_deref(),
+        Some("https://cdn.example.org/j3/e.mp3"),
+        "an attachment is no page, so an item without a url opens the file that plays"
+    );
+    assert_eq!(third.content_html, r#"<img src="https://json.example.org/pic.png">"#);
 }
 
 #[test]
@@ -348,8 +370,14 @@ fn enclosures_a_client_would_misplay_come_typed_audio_first_or_not_at_all() {
           <enclosure url="https://cast.example.org/ep1.mp3" length="9" type="audio/mpeg"/></item>
         <item><guid>ep-2</guid><title>Empty</title><enclosure url="" length="0" type="image/jpeg"/>
           <enclosure url="{long}" type="audio/mpeg"/><enclosure url="https://cast.example.org/2.mp3" type="audio/mpeg"/></item>
+        <item><guid>ep-3</guid><title>Untyped</title><enclosure url="https://cast.example.org/3.pdf" length="5"/>
+          <media:content url="https://cast.example.org/3.png" type="image/png"/><enclosure url="https://cast.example.org/3.M4A?from=rss" length="5"/>
+          <enclosure url="https://cast.example.org/3.mp3/notes" length="5"/><enclosure url="https://cast.example.org/cover.mp3" type="image/jpeg"/>
+          <enclosure url="https://cast.example.org/3b.mp3" type="application/octet-stream"/></item>
         </channel></rss>"#
     );
+    let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title><entry><id>a-1</id><title>Shouting</title><updated>2026-11-10T18:00:00Z</updated>
+        <link rel="enclosure" type="image/png" href="/a.png"/><link rel="enclosure" type="AUDIO/mpeg" href="/a.mp3"/></entry></feed>"#;
     let json = format!(
         r#"{{"version":"https://jsonfeed.org/version/1.1","title":"J","items":[{{"id":"1","url":"https://json.example.org/1","attachments":[{{"url":"https://json.example.org/1.bin","mime_type":"{}"}}]}}]}}"#,
         "x".repeat(300)
@@ -379,6 +407,29 @@ fn enclosures_a_client_would_misplay_come_typed_audio_first_or_not_at_all() {
         Some("https://cast.example.org/ep1.mp3")
     );
     assert_eq!(files("Empty"), [file("https://cast.example.org/2.mp3", "audio/mpeg")]);
+    assert_eq!(
+        files("Untyped"),
+        [
+            file("https://cast.example.org/3.M4A?from=rss", ""),
+            file("https://cast.example.org/3b.mp3", "application/octet-stream"),
+            file("https://cast.example.org/3.pdf", ""),
+            file("https://cast.example.org/3.png", "image/png"),
+            file("https://cast.example.org/3.mp3/notes", ""),
+            file("https://cast.example.org/cover.mp3", "image/jpeg"),
+        ],
+        "a file without a type, or with a generic one, plays when its path ends in audio's or video's extension, and a typed image never does"
+    );
+    let atom = parsed_body(atom, "https://atom.example.org/feed.atom");
+    let hrefs: Vec<&str> = atom.entries[0]
+        .enclosures
+        .iter()
+        .map(|enclosure| enclosure.href.as_str())
+        .collect();
+    assert_eq!(
+        hrefs,
+        ["https://atom.example.org/a.mp3", "https://atom.example.org/a.png"],
+        "a media type's letter case doesn't matter"
+    );
     let json = parsed_body(&json, "https://json.example.org/feed.json");
     assert_eq!(json.entries[0].enclosures[0].media_type, "x".repeat(255));
 }
