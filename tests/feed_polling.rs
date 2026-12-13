@@ -724,25 +724,45 @@ async fn a_feed_on_a_private_address_is_never_requested_and_backs_off(_app: Appl
 #[laravel::test]
 async fn redirects_are_followed_only_to_public_addresses(_app: Application) -> laravel::Result<()> {
     let (moved, _) = due_feed("https://old.example.org/feed.xml").await;
+    let (moved_json, _) = due_feed("https://old-json.example.org/feed.json").await;
     let (sneaky, _) = due_feed("https://sneaky.example.org/feed.xml").await;
     let (looping, _) = due_feed("https://loop.example.org/0").await;
     let _parser = parser();
     let http = client::fake()
         .with(
             "old.example.org/*",
-            client::response().status(301).header("location", "https://new.example.org/blog/feed.xml"),
+            client::response()
+                .status(301)
+                .header("location", "https://new.example.org/blog/feed.xml"),
         )
         .with(
             "new.example.org/*",
-            r#"<rss version="2.0"><channel><title>Moved</title><item><guid>x</guid><title>X</title><link>post</link></item></channel></rss>"#,
+            r#"<rss version="2.0"><channel><title>Moved</title><link>./</link>
+            <item><guid>x</guid><title>X</title><link>post</link></item>
+            <item><title>Y</title><link>other</link></item></channel></rss>"#,
+        )
+        .with(
+            "old-json.example.org/*",
+            client::response()
+                .status(308)
+                .header("location", "https://new-json.example.org/blog/feed.json"),
+        )
+        .with(
+            "new-json.example.org/*",
+            r#"{"version":"https://jsonfeed.org/version/1.1","title":"Moved JSON","home_page_url":"./",
+            "items":[{"id":"j","url":"post","content_html":"<img src=\"pic.png\">"}]}"#,
         )
         .with(
             "sneaky.example.org/*",
-            client::response().status(302).header("location", "http://169.254.169.254/latest/meta-data/"),
+            client::response()
+                .status(302)
+                .header("location", "http://169.254.169.254/latest/meta-data/"),
         )
         .with("loop.example.org/*", |request: &Request| {
             let hop: u32 = request.url().rsplit('/').next().unwrap().parse().unwrap();
-            client::response().status(307).header("location", &format!("/{}", hop + 1))
+            client::response()
+                .status(307)
+                .header("location", &format!("/{}", hop + 1))
         })
         .prevent_stray_requests();
 
@@ -751,11 +771,36 @@ async fn redirects_are_followed_only_to_public_addresses(_app: Application) -> l
     let moved = reload(&moved).await;
     assert_eq!((moved.failure_count, moved.title.as_str()), (0, "Moved"));
     assert_eq!(moved.url, "https://old.example.org/feed.xml");
-    let entry = &entries_of(&moved).await[0];
+    assert_eq!(moved.site_url.as_deref(), Some("https://new.example.org/blog/"));
+    let entries = entries_of(&moved).await;
+    let links: Vec<(&str, Option<&str>)> = entries
+        .iter()
+        .map(|entry| (entry.source_item_key.as_str(), entry.url.as_deref()))
+        .collect();
     assert_eq!(
-        entry.url.as_deref(),
-        Some("https://old.example.org/post"),
-        "a relative link resolves against the stored URL, as the entry's key does"
+        links,
+        [
+            (
+                "https://old.example.org/other",
+                Some("https://new.example.org/blog/other")
+            ),
+            ("x", Some("https://new.example.org/blog/post")),
+        ],
+        "links resolve against the URL that answered, and a link-keyed entry keeps the stored URL's key"
+    );
+    let moved_json = reload(&moved_json).await;
+    assert_eq!(
+        moved_json.site_url.as_deref(),
+        Some("https://new-json.example.org/blog/")
+    );
+    let entry = &entries_of(&moved_json).await[0];
+    assert_eq!(entry.url.as_deref(), Some("https://new-json.example.org/blog/post"));
+    assert!(
+        entry
+            .content_html
+            .contains(r#"src="https://new-json.example.org/blog/pic.png""#),
+        "{}",
+        entry.content_html
     );
 
     http.assert_not_sent(|request| request.url().contains("169.254"));

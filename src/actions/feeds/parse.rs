@@ -1,5 +1,6 @@
 //! Turning a publisher's RSS, Atom or JSON Feed document into entries safe to store and serve.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
 
@@ -42,14 +43,20 @@ pub struct ParsedEntry {
 /// sanitizing its HTML. A body can make this take any amount of memory and time, so the poller runs it
 /// only in a parser child (`child::parse`), which the operating system bounds.
 pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) -> Result<ParsedFeed, String> {
-    // feed-rs fills a missing id with a random UUID by default, which would store a replayed entry twice...
-    // Its base is the stored URL, which a redirect never changes, so keys built from links stay put.
-    let feed = feed_rs::parser::Builder::new()
-        .id_generator(|_, _, _| String::new())
-        .base_uri(Some(feed_url.as_str()))
-        .build()
-        .parse(body)
-        .map_err(|error| format!("the response isn't a feed: {error}"))?;
+    // feed-rs resolves every XML link against the base it's given, and keeps no raw href. Keys come
+    // from a read against the stored URL, which a redirect never changes, so they stay put; what's
+    // shown comes from a read against the URL that answered, which relative links are relative to.
+    let keyed = read(body, feed_url)?;
+    let rss = is_rss(&keyed.feed_type);
+    let keys: Vec<String> = keyed.entries.iter().map(|entry| key(entry, feed_url, rss)).collect();
+    let feed = if fetched_from == feed_url {
+        keyed
+    } else {
+        read(body, fetched_from)?
+    };
+    if feed.entries.len() != keys.len() {
+        return Err("the response isn't a feed: it reads differently against the URL that answered".to_owned());
+    }
 
     let site_url = match feed.feed_type {
         FeedType::JSON => json_home_page(body, fetched_from),
@@ -58,7 +65,6 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
     let site = site_url.clone().unwrap_or_else(|| fetched_from.clone());
 
     let source = Source {
-        feed_url,
         fetched_from,
         site,
         now,
@@ -69,11 +75,11 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
     // One multi-row upsert can't touch the same row twice, so a feed that repeats an id would fail
     // every refresh; the first entry with a key wins.
     let mut seen = HashSet::new();
-    let mut entries: Vec<ParsedEntry> = feed
-        .entries
+    let mut entries: Vec<ParsedEntry> = keys
         .into_iter()
-        .map(|entry| self::entry(entry, &source))
-        .filter(|entry| seen.insert(entry.source_item_key.clone()))
+        .zip(feed.entries)
+        .filter(|(key, _)| seen.insert(key.clone()))
+        .map(|(key, entry)| self::entry(key, entry, &source))
         .collect();
     // Feeds list newest first, so undated entries keep that order reversed...
     entries.reverse();
@@ -82,16 +88,26 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
     Ok(ParsedFeed {
         title: feed
             .title
-            .map(|title| plain_text(&title, source.is_rss()))
+            .map(|title| plain_text(&title, rss))
             .filter(|title| !title.is_empty()),
         site_url: site_url.map(String::from),
         entries,
     })
 }
 
+/// Read a document with feed-rs, resolving its links against `base`.
+fn read(body: &[u8], base: &Url) -> Result<model::Feed, String> {
+    // feed-rs fills a missing id with a random UUID by default, which would store a replayed entry twice...
+    feed_rs::parser::Builder::new()
+        .id_generator(|_, _, _| String::new())
+        .base_uri(Some(base.as_str()))
+        .build()
+        .parse(body)
+        .map_err(|error| format!("the response isn't a feed: {error}"))
+}
+
 /// What every entry of one parsed document is read against.
 struct Source<'a> {
-    feed_url: &'a Url,
     fetched_from: &'a Url,
     site: Url,
     now: Timestamp,
@@ -100,45 +116,25 @@ struct Source<'a> {
     authors: Vec<Person>,
 }
 
-impl Source<'_> {
-    /// RSS 0.9x, 1.0 and 2.0, whose `description` is HTML even where feed-rs types it as plain text, as
-    /// it does for every RSS 1.0 one.
-    fn is_rss(&self) -> bool {
-        matches!(self.feed_type, FeedType::RSS0 | FeedType::RSS1 | FeedType::RSS2)
-    }
+/// RSS 0.9x, 1.0 and 2.0, whose `description` is HTML even where feed-rs types it as plain text, as it
+/// does for every RSS 1.0 one.
+fn is_rss(feed_type: &FeedType) -> bool {
+    matches!(feed_type, FeedType::RSS0 | FeedType::RSS1 | FeedType::RSS2)
 }
 
-fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
-    let rss = source.is_rss();
+fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> ParsedEntry {
     let Source {
-        feed_url,
         fetched_from,
         site,
         now,
         feed_type,
         authors,
     } = source;
-    let body = entry
-        .content
-        .and_then(|content| Some((content.body?, is_html(&content.content_type))))
-        .or_else(|| {
-            entry
-                .summary
-                .map(|summary| (summary.content, rss || is_html(&summary.content_type)))
-        })
-        .or_else(|| media_body(&entry.media).map(|html| (html, true)));
-    let dated = entry.published.or(entry.updated);
-    let source_item_key = key(
-        &entry.id,
-        page_link(&entry.links, feed_url).as_ref().map(Url::as_str),
-        entry.title.as_ref().map_or("", |title| title.content.as_str()),
-        dated.map(|at| at.timestamp_micros()),
-        body.as_ref().map_or("", |(body, _)| body.as_str()),
-    );
+    let rss = is_rss(feed_type);
 
     let url = page_link(&entry.links, fetched_from);
     let content_base = url.clone().unwrap_or_else(|| site.clone());
-    let content_html = match body {
+    let content_html = match body(&entry, rss) {
         Some((html, true)) => sanitize(&html, &content_base),
         Some((text, _)) => sanitize(&paragraphs(&text), &content_base),
         None => String::new(),
@@ -149,7 +145,9 @@ fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
         content_html
     };
     // A date more than a day ahead is dropped rather than capped, so it can't move with the clock.
-    let published_at = dated
+    let published_at = entry
+        .published
+        .or(entry.updated)
         .and_then(|at| Timestamp::from_microsecond(at.timestamp_micros()).ok())
         .filter(|at| (Timestamp::UNIX_EPOCH..=*now + 24.hours()).contains(at));
 
@@ -168,25 +166,52 @@ fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
     }
 }
 
-/// The publisher's id, or else the entry's link, or else a hash of what the publisher sent: the raw
-/// title, date and body, before any cleaning. Never random, and never from the clock or the URL that
-/// answered, so the same entry gets the same key every time it's fetched.
-fn key(id: &str, link: Option<&str>, title: &str, published_micros: Option<i64>, body: &str) -> String {
-    let id = without_nul(id.trim());
+/// What an entry says: its content, else its summary, else what its first media object holds, and
+/// whether that's HTML.
+fn body(entry: &model::Entry, rss: bool) -> Option<(Cow<'_, str>, bool)> {
+    let content = entry
+        .content
+        .as_ref()
+        .and_then(|content| Some((Cow::Borrowed(content.body.as_deref()?), is_html(&content.content_type))));
+    let summary = || {
+        entry.summary.as_ref().map(|summary| {
+            (
+                Cow::Borrowed(summary.content.as_str()),
+                rss || is_html(&summary.content_type),
+            )
+        })
+    };
+
+    content
+        .or_else(summary)
+        .or_else(|| media_body(&entry.media).map(|html| (Cow::Owned(html), true)))
+}
+
+/// The publisher's id, or else the entry's link against the stored URL, or else a hash of what the
+/// publisher sent: the raw title, date and body, before any cleaning. Never random, and never from the
+/// clock or the URL that answered, so the same entry gets the same key every time it's fetched.
+fn key(entry: &model::Entry, feed_url: &Url, rss: bool) -> String {
+    let id = without_nul(entry.id.trim());
     if !id.is_empty() {
         return capped(id);
     }
-    if let Some(link) = link {
-        return capped(link.to_owned());
+    if let Some(link) = page_link(&entry.links, feed_url) {
+        return capped(link.into());
     }
 
-    let published = published_micros.map(|at| at.to_string()).unwrap_or_default();
+    let title = entry.title.as_ref().map_or("", |title| title.content.as_str());
+    let published = entry
+        .published
+        .or(entry.updated)
+        .map(|at| at.timestamp_micros().to_string())
+        .unwrap_or_default();
+    let body = body(entry, rss);
     let digest = Sha256::new()
         .chain_update(title)
         .chain_update([0])
         .chain_update(published)
         .chain_update([0])
-        .chain_update(body)
+        .chain_update(body.as_ref().map_or("", |(body, _)| body.as_ref()))
         .finalize();
 
     format!("sha256:{}", hex::encode(digest))

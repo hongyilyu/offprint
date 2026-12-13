@@ -501,3 +501,36 @@ fn a_json_feeds_own_feed_url_is_never_its_site() {
         Some("https://json.example.org/blog/")
     );
 }
+
+#[test]
+fn a_redirected_feed_links_to_the_url_that_answered_and_keys_entries_by_the_stored_one() {
+    let body = r#"<feed xmlns="http://www.w3.org/2005/Atom" xml:base="/blog/"><title>Moved</title>
+        <link rel="alternate" href="./"/>
+        <entry><id>1</id><title>One</title><updated>2026-11-10T18:00:00Z</updated><link href="one"/>
+        <content type="html">&lt;img src="pic.jpg"&gt;</content></entry>
+        </feed>"#;
+    let rss = r#"<rss version="2.0"><channel><title>Moved</title><item><title>Two</title><link>two</link></item></channel></rss>"#;
+    let stored = Url::parse("https://old.example.org/feeds/atom.xml").unwrap();
+    let answered = Url::parse("https://new.example.org/feeds/atom.xml").unwrap();
+
+    let feed = parse(body.as_bytes(), &stored, &answered, now()).unwrap();
+    let rss = parse(rss.as_bytes(), &stored, &answered, now()).unwrap();
+
+    assert_eq!(feed.site_url.as_deref(), Some("https://new.example.org/blog/"));
+    let entry = &feed.entries[0];
+    assert_eq!(entry.url.as_deref(), Some("https://new.example.org/blog/one"));
+    assert!(
+        entry
+            .content_html
+            .contains(r#"src="https://new.example.org/blog/pic.jpg""#),
+        "{}",
+        entry.content_html
+    );
+    assert_eq!(
+        (rss.entries[0].source_item_key.as_str(), rss.entries[0].url.as_deref()),
+        (
+            "https://old.example.org/feeds/two",
+            Some("https://new.example.org/feeds/two")
+        )
+    );
+}
