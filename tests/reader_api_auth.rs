@@ -50,6 +50,21 @@ async fn client_login_without_email_or_password_is_a_bad_request(app: Applicatio
 }
 
 #[laravel::test]
+async fn client_login_never_reads_credentials_from_the_url(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { email: "alice@example.org" }).await?;
+    let (_, secret) = app_passwords::issue(&user, "phone").await?;
+
+    app.post(format!(
+        "/accounts/ClientLogin?Email=alice%40example.org&Passwd={secret}"
+    ))
+    .form_body("")
+    .await
+    .assert_bad_request();
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn client_login_rejects_unknown_emails_wrong_secrets_and_the_browser_password(
     app: Application,
 ) -> laravel::Result<()> {

@@ -6,7 +6,7 @@ use crate::actions::app_passwords::{self, normalize_email};
 
 /// Sign a native client in with the account email and an app password.
 pub async fn store(request: Request) -> laravel::Result<Response> {
-    let form = Form::of(&request);
+    let form = Form::body(&request);
     let (Some(email), Some(secret)) = (form.first("Email"), form.first("Passwd")) else {
         return Ok(bad_request());
     };

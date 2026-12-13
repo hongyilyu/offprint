@@ -88,7 +88,7 @@ impl From<Option<Selection>> for Reading {
 /// What a stream request reads: the stream in `s` (or the path) narrowed by every `it` and `xt`,
 /// or `None` when the stream isn't one the API reads.
 pub fn reading(stream: Option<&str>, form: &Form, user_id: i64) -> Option<Reading> {
-    let reading = stream.and_then(|raw| StreamId::parse(raw, user_id))?.reading()?;
+    let reading = stream.and_then(|raw| StreamId::parse(raw.trim(), user_id))?.reading()?;
     let Reading::Entries(selection) = reading else {
         return Some(Reading::Nothing);
     };

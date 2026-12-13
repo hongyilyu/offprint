@@ -37,15 +37,16 @@ pub struct Form(Vec<(String, String)>);
 
 impl Form {
     pub fn of(request: &Request) -> Self {
-        let body = request.content().map_or(&[][..], |body| body.as_ref());
         let query = request.uri().query().unwrap_or_default().as_bytes();
+        let mut form = Self::body(request);
+        form.0.extend(pairs(query));
 
-        Self(
-            url::form_urlencoded::parse(body)
-                .chain(url::form_urlencoded::parse(query))
-                .map(|(key, value)| (key.into_owned(), value.into_owned()))
-                .collect(),
-        )
+        form
+    }
+
+    /// Only the body's fields, for credentials that must never come from a URL that may be logged.
+    pub fn body(request: &Request) -> Self {
+        Self(pairs(request.content().map_or(&[][..], |body| body.as_ref())).collect())
     }
 
     pub fn first<'a>(&'a self, key: &'a str) -> Option<&'a str> {
@@ -58,6 +59,10 @@ impl Form {
             .filter(move |(name, _)| name == key)
             .map(|(_, value)| value.as_str())
     }
+}
+
+fn pairs(form: &[u8]) -> impl Iterator<Item = (String, String)> + '_ {
+    url::form_urlencoded::parse(form).map(|(key, value)| (key.into_owned(), value.into_owned()))
 }
 
 /// The write token `T` for an auth token: stable for the token's life, and never stored.
