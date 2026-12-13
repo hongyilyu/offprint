@@ -7,8 +7,9 @@ use url::Url;
 use super::parse::web_url;
 
 /// Article markup with what a browser could run or load unasked removed: scripts, styles, event
-/// handlers, frames and `javascript:` URLs. Relative links and images become absolute. The cleaned
-/// markup holds no NUL, which PostgreSQL refuses, since html5ever drops or replaces every one.
+/// handlers, frames, `javascript:` URLs and images a pixel or less across. Relative links and images
+/// become absolute. The cleaned markup holds no NUL, which PostgreSQL refuses, since html5ever drops or
+/// replaces every one.
 pub(super) fn sanitize(html: &str, base: &Url) -> String {
     let cleaned = cleaner(base)
         .add_tags(["iframe", "noscript"])
@@ -16,10 +17,10 @@ pub(super) fn sanitize(html: &str, base: &Url) -> String {
         .clean(html)
         .to_string();
 
-    match unwrapped(&cleaned, base) {
+    without_pixels(&match unwrapped(&cleaned, base) {
         Some(unwrapped) => cleaner(base).clean(&unwrapped).to_string(),
         None => cleaned,
-    }
+    })
 }
 
 fn cleaner(base: &Url) -> ammonia::Builder<'static> {
@@ -78,13 +79,33 @@ fn unwrapped(cleaned: &str, base: &Url) -> Option<String> {
 /// Where a frame's start tag, as the cleaner writes it, links to: its `src`, when that's a web address
 /// and the frame is more than a pixel across.
 fn frame_link(tag: &str, base: &Url) -> Option<Url> {
-    let hidden = ["width", "height"]
-        .into_iter()
-        .any(|side| attribute(tag, side).is_some_and(|length| matches!(length.trim(), "0" | "1")));
-
     attribute(tag, "src")
-        .filter(|_| !hidden)
+        .filter(|_| !is_pixel(tag))
         .and_then(|src| web_url(&decoded(src), base))
+}
+
+/// Cleaned markup without its images a pixel or less across, which show nothing and are there to tell
+/// a tracker the article was read. In what the cleaner writes, `<img ` only ever starts an image.
+fn without_pixels(cleaned: &str) -> String {
+    let mut kept = String::with_capacity(cleaned.len());
+    let mut copied = 0;
+    for (at, _) in cleaned.match_indices("<img ") {
+        let end = cleaned[at..].find('>').map_or(cleaned.len(), |gt| at + gt + 1);
+        if is_pixel(&cleaned[at..end]) {
+            kept.push_str(&cleaned[copied..at]);
+            copied = end;
+        }
+    }
+    kept.push_str(&cleaned[copied..]);
+
+    kept
+}
+
+/// Whether a start tag, as the cleaner writes it, is a pixel or less across.
+fn is_pixel(tag: &str) -> bool {
+    ["width", "height"]
+        .into_iter()
+        .any(|side| attribute(tag, side).is_some_and(|length| matches!(length.trim(), "0" | "1")))
 }
 
 /// The value of the attribute `name` in a start tag as the cleaner writes it: ` name="value"`, with

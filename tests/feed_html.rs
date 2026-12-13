@@ -19,6 +19,20 @@ fn parsed_body(body: &str, url: &str) -> ParsedFeed {
     parse(body.as_bytes(), None, &url, &url, now()).unwrap()
 }
 
+/// What the cleaner keeps of an article's body.
+fn cleaned(html: &str) -> String {
+    let body = serde_json::json!({
+        "version": "https://jsonfeed.org/version/1.1",
+        "title": "Cleaned",
+        "items": [{"id": "1", "url": "https://blog.example.org/post", "content_html": html}],
+    });
+
+    parsed_body(&body.to_string(), "https://blog.example.org/feed.json")
+        .entries
+        .swap_remove(0)
+        .content_html
+}
+
 #[test]
 fn feed_html_loses_scripts_handlers_frames_and_javascript_urls_and_gets_absolute_urls() {
     let feed = parsed("rss2.xml", "https://blog.example.org/feed.xml");
@@ -163,6 +177,26 @@ fn what_a_noscript_holds_is_read_as_markup() {
         r#"<p><img><img src="https://lazy.example.org/a.jpg" alt="A"></p>
         <p>No script</p>"#
     );
+}
+
+#[test]
+fn an_image_a_pixel_or_less_across_is_dropped_wherever_it_is() {
+    for (html, expected) in [
+        (
+            r#"<p>Text</p><noscript><img src="https://www.facebook.com/tr?id=1&ev=PageView&noscript=1" height="1" width="1" style="display:none"></noscript>"#,
+            "<p>Text</p>",
+        ),
+        (
+            r#"<p>a</p><img src="http://feeds.feedburner.com/~r/example/~4/x" height="1" width="1" alt=""><img src="https://stats.example.org/b.gif" width="0 ">"#,
+            "<p>a</p>",
+        ),
+        (
+            r#"<img src="https://pics.example.org/a.jpg" width="10" height="100" alt="A"><img src="https://pics.example.org/b.jpg">"#,
+            r#"<img src="https://pics.example.org/a.jpg" width="10" height="100" alt="A"><img src="https://pics.example.org/b.jpg">"#,
+        ),
+    ] {
+        assert_eq!(cleaned(html), expected, "{html}");
+    }
 }
 
 #[test]
