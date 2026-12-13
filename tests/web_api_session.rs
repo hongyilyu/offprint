@@ -150,3 +150,48 @@ async fn the_browser_api_answers_in_json_whatever_the_client_accepts(app: Applic
         wrong_method.assert_header_contains("allow", "GET");
     }
 }
+
+/// Signing in as another account on a browser that's signed in signs the first one out, remember cookie
+/// and all, so the browser never falls back to the first account once the second one's session ends.
+#[laravel::test]
+async fn signing_in_as_another_account_signs_the_first_one_out(app: Application) -> laravel::Result<()> {
+    let alice = create!(User::factory() { email: "alice@example.org", password: "alice password" }).await?;
+    let bob = create!(User::factory() { email: "bob@example.org", password: "bob password" }).await?;
+    let as_alice = app
+        .post("/web-api/session")
+        .json(json!({ "email": "alice@example.org", "password": "alice password", "remember": true }))
+        .await;
+    as_alice.assert_authenticated_as(&alice);
+    assert!(as_alice.cookie("remember_web").is_some_and(|cookie| !cookie.is_empty()));
+
+    let as_bob = app
+        .post("/web-api/session")
+        .with_cookies_from(&as_alice)
+        .header("x-xsrf-token", xsrf_token(&as_alice))
+        .json(json!({ "email": "bob@example.org", "password": "bob password" }))
+        .await;
+    as_bob.assert_ok().assert_authenticated_as(&bob);
+
+    let session_cookie = as_bob
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok()?.split('=').next())
+        .find(|name| name.ends_with("_session"))
+        .expect("the sign-in sets a session cookie")
+        .to_owned();
+    let session_ended = app
+        .get("/web-api/session")
+        .with_cookies_from(&as_alice)
+        .with_cookies_from(&as_bob)
+        .cookie(&session_cookie, "ended")
+        .await;
+
+    assert_json_error(
+        &session_ended,
+        401,
+        "Bob's session ended, and Alice's remember cookie is gone",
+    );
+
+    Ok(())
+}
