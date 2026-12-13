@@ -45,6 +45,7 @@ Each account has one browser password, which signs the web reader in, and one ap
 | Command | What it does and prints |
 | --- | --- |
 | `user:create <name> <email>` | Creates an account. It asks for the browser password; leave it blank, or run without a terminal, and it generates one and prints it once as `Browser password: …`. |
+| `user:password <email>` | Sets a new browser password and signs every browser out of the account. Leave it blank, or run without a terminal, and it generates one and prints it once. App passwords keep working. |
 | `app-password:create <email> <label>` | Issues an app password for one native client and prints it once, with the server URL and username to enter. |
 | `app-password:list <email>` | Lists an account's app passwords by label, with when each was created and last used. It never shows the passwords. |
 | `app-password:revoke <email> <label>` | Revokes an app password. The client signed in with it stops syncing. |

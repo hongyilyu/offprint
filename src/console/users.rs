@@ -1,5 +1,5 @@
 use laravel::console::{Console, command};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::str;
 use laravel::validation::{Validate, ValidationError};
 
@@ -57,4 +57,44 @@ pub async fn create_user(
     }
 
     Ok(0)
+}
+
+/// Set an account's browser password, signing every browser out. Leave it blank to generate one, which is
+/// printed once. App passwords keep working.
+#[command("user:password")]
+pub async fn reset_password(
+    /// The account's email address.
+    email: String,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let Some(mut user) = account(&email, console).await? else {
+        return Ok(1);
+    };
+
+    let typed = console
+        .password("New browser password (leave blank to generate one)")
+        .default("")
+        .await?;
+    let generated = typed.is_empty();
+    let password = if generated { str::random(24) } else { typed };
+
+    update!(user { password: &password }).await?;
+
+    console.success(format!("Changed the browser password of `{}`.", user.email));
+    if generated {
+        console.line(format!("Browser password: {password}"));
+    }
+
+    Ok(0)
+}
+
+pub(super) async fn account(email: &str, console: &mut Console) -> laravel::Result<Option<User>> {
+    let email = normalize_email(email);
+    let user = User::first_where(User::email.eq(&email)).await?;
+
+    if user.is_none() {
+        console.error(format!("No account has the email `{email}`."));
+    }
+
+    Ok(user)
 }

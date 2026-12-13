@@ -7,8 +7,9 @@ use laravel::db;
 use laravel::hash;
 use laravel::http::client;
 use laravel::model::create;
+use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use support::{due_feed, parser, reload, rss};
+use support::{ReaderRequest, assert_json_error, due_feed, parser, reload, rss};
 
 #[laravel::test]
 async fn creating_an_account_prints_a_generated_browser_password_once(app: Application) -> laravel::Result<()> {
@@ -71,6 +72,69 @@ async fn an_account_needs_an_address_the_browser_sign_in_accepts(app: Applicatio
     }
 
     app.assert_database_count("users", 0).await;
+}
+
+/// Sign the browser in with the account password, returning the response whose cookies carry the session.
+async fn browser_sign_in(app: &Application, email: &str, password: &str) -> TestResponse {
+    let response = app
+        .post("/web-api/session")
+        .json(serde_json::json!({ "email": email, "password": password }))
+        .await;
+    response.assert_ok();
+
+    response
+}
+
+#[laravel::test]
+async fn resetting_a_browser_password_prints_a_new_one_once_and_signs_every_browser_out(
+    app: Application,
+) -> laravel::Result<()> {
+    let user = create!(User::factory() { email: "alice@example.org", password: "old password" }).await?;
+    let secret = app_passwords::issue(&user, "newsboat").await?;
+    let browser = browser_sign_in(&app, "alice@example.org", "old password").await;
+    app.get("/web-api/session")
+        .with_cookies_from(&browser)
+        .await
+        .assert_ok();
+
+    let result = app.command("user:password Alice@Example.org").await;
+
+    result
+        .assert_successful()
+        .assert_error_output_contains("alice@example.org");
+    let password = result
+        .output()
+        .trim()
+        .strip_prefix("Browser password: ")
+        .unwrap()
+        .to_owned();
+    let user = User::first_where(User::email.eq("alice@example.org")).await?.unwrap();
+    assert!(hash::check(&password, &user.password).await);
+    assert!(!hash::check("old password", &user.password).await);
+
+    let before_the_reset = app.get("/web-api/session").with_cookies_from(&browser).await;
+    assert_json_error(&before_the_reset, 401, "a browser signed in before the reset");
+    app.post("/accounts/ClientLogin")
+        .form_body(format!("Email=alice%40example.org&Passwd={secret}"))
+        .await
+        .assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_browser_password_may_be_reset_to_a_typed_one(app: Application) -> laravel::Result<()> {
+    create!(User::factory() { email: "bob@example.org" }).await?;
+
+    app.command("user:password bob@example.org")
+        .expects_password("New browser password (leave blank to generate one)", "correct horse")
+        .await
+        .assert_successful()
+        .assert_output_missing("Browser password");
+
+    browser_sign_in(&app, "bob@example.org", "correct horse").await;
+
+    Ok(())
 }
 
 #[laravel::test]
@@ -177,10 +241,15 @@ async fn revoking_an_app_password_deletes_it_and_invalidates_its_token(app: Appl
 
 #[laravel::test]
 async fn commands_for_an_unknown_email_fail(app: Application) {
-    app.command("app-password:list nobody@example.org")
-        .await
-        .assert_failed()
-        .assert_error_output_contains("No account has the email");
+    for command in [
+        "app-password:list nobody@example.org",
+        "user:password nobody@example.org",
+    ] {
+        app.command(command)
+            .await
+            .assert_failed()
+            .assert_error_output_contains("No account has the email");
+    }
 }
 
 #[laravel::test]
