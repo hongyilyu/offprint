@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { type Entry, type Stream, type Subscription, entryDate, entryTitle } from '../api';
 import { formatDate } from '../dates';
@@ -22,6 +22,9 @@ export function StreamPage({ stream }: { stream: Stream }) {
     const heading = useRef<HTMLHeadingElement>(null);
     const list = useRef<HTMLOListElement>(null);
     const moving = useRef(false);
+    // The article that takes focus when it shows: one opened from the keyboard, or any on a narrow screen,
+    // where opening it hides the list that had focus...
+    const [focused, setFocused] = useState(() => (search.entry !== undefined && !wideLayout() ? search.entry : null));
 
     const loaded = entries.data?.pages.flatMap((page) => page.entries) ?? [];
     const subscription =
@@ -32,22 +35,25 @@ export function StreamPage({ stream }: { stream: Stream }) {
     const selected = search.entry;
 
     useEffect(() => {
-        heading.current?.focus();
+        if (focused === null) heading.current?.focus();
     }, []);
 
-    function open(entryId: number | undefined, fromKeyboard = false) {
-        void navigate({
-            to: '.',
-            search: withSearch({ entry: entryId }),
-            replace: fromKeyboard,
+    function row(entryId: number) {
+        return list.current?.querySelector<HTMLElement>(`[data-entry-id="${entryId}"]`);
+    }
+
+    function open(entryId: number, fromKeyboard: boolean) {
+        setFocused(fromKeyboard || !wideLayout() ? entryId : null);
+        void navigate({ to: '.', search: withSearch({ entry: entryId }), replace: fromKeyboard });
+        if (fromKeyboard) requestAnimationFrame(() => row(entryId)?.scrollIntoView({ block: 'nearest' }));
+    }
+
+    async function backToList(from: number) {
+        await navigate({ to: '.', search: withSearch({ entry: undefined }), resetScroll: false });
+        requestAnimationFrame(() => {
+            row(from)?.focus();
+            row(from)?.scrollIntoView({ block: 'center' });
         });
-        if (fromKeyboard && entryId !== undefined) {
-            requestAnimationFrame(() => {
-                const row = list.current?.querySelector<HTMLElement>(`[data-entry-id="${entryId}"]`);
-                row?.focus();
-                row?.scrollIntoView({ block: 'nearest' });
-            });
-        }
     }
 
     // One move at a time, so `j` pressed again while the next page loads doesn't open a second entry...
@@ -116,7 +122,11 @@ export function StreamPage({ stream }: { stream: Stream }) {
                         </p>
                     )}
                 </header>
-                <div className="min-h-0 flex-1 overflow-y-auto" aria-busy={entries.isFetching}>
+                <div
+                    className="min-h-0 flex-1 overflow-y-auto"
+                    aria-busy={entries.isFetching}
+                    data-scroll-restoration-id={`entries-${streamKey(stream)}`}
+                >
                     {entries.isPending && <p className="px-4 py-8 text-muted">Loading articles…</p>}
                     {entries.isError && (
                         <div role="alert" className="px-4 py-8">
@@ -132,7 +142,12 @@ export function StreamPage({ stream }: { stream: Stream }) {
                     {loaded.length > 0 && (
                         <ol ref={list} className="divide-y divide-rule">
                             {loaded.map((entry) => (
-                                <EntryRow key={entry.id} entry={entry} selected={entry.id === selected} />
+                                <EntryRow
+                                    key={entry.id}
+                                    entry={entry}
+                                    selected={entry.id === selected}
+                                    onOpen={() => setFocused(wideLayout() ? null : entry.id)}
+                                />
                             ))}
                         </ol>
                     )}
@@ -151,15 +166,20 @@ export function StreamPage({ stream }: { stream: Stream }) {
                 </div>
             </section>
             <section
+                id="article-pane"
                 aria-label="Article"
                 className={`${selected ? 'block' : 'hidden lg:block'} min-h-0 overflow-y-auto bg-sheet px-4 sm:px-8`}
             >
                 {selected ? (
                     <>
-                        <button type="button" className="link mt-4 text-sm lg:hidden" onClick={() => open(undefined)}>
+                        <button
+                            type="button"
+                            className="link mt-4 text-sm lg:hidden"
+                            onClick={() => void backToList(selected)}
+                        >
                             Back to {title}
                         </button>
-                        <ArticleView key={selected} id={selected} />
+                        <ArticleView key={selected} id={selected} takeFocus={focused === selected} />
                     </>
                 ) : (
                     <p className="hidden py-24 text-center text-muted lg:block">
@@ -196,12 +216,13 @@ export async function step(
     return neighbor(await more(), selected, by);
 }
 
-function EntryRow({ entry, selected }: { entry: Entry; selected: boolean }) {
+function EntryRow({ entry, selected, onOpen }: { entry: Entry; selected: boolean; onOpen: () => void }) {
     return (
         <li>
             <Link
                 to="."
                 search={withSearch({ entry: entry.id })}
+                onClick={onOpen}
                 data-entry-id={entry.id}
                 aria-current={selected ? 'true' : undefined}
                 className={`entry-row ${selected ? 'entry-row-selected' : ''}`}
@@ -275,6 +296,24 @@ function streamTitle(stream: Stream, subscription: Subscription | undefined): st
             return subscription?.title ?? 'Feed';
         case 'folder':
             return stream.name;
+    }
+}
+
+/** Whether the list and the article show side by side, at Tailwind's `lg` breakpoint. */
+function wideLayout(): boolean {
+    return window.matchMedia('(min-width: 64rem)').matches;
+}
+
+/** A name for the stream's list that scroll restoration keeps apart from every other stream's... */
+function streamKey(stream: Stream): string {
+    switch (stream.kind) {
+        case 'all':
+        case 'starred':
+            return stream.kind;
+        case 'feed':
+            return `feed-${stream.feedId}`;
+        case 'folder':
+            return `folder-${encodeURIComponent(stream.name)}`;
     }
 }
 

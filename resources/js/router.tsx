@@ -1,6 +1,7 @@
 import {
     Link,
     Outlet,
+    type RouterHistory,
     createRootRouteWithContext,
     createRoute,
     createRouter,
@@ -10,7 +11,6 @@ import {
 
 import type { AccountCache } from './account-cache';
 import { ApiError } from './api';
-import { ArticlePage } from './pages/article';
 import { LoginPage } from './pages/login';
 import { ReaderLayout } from './pages/reader-layout';
 import { StreamPage } from './pages/stream';
@@ -94,16 +94,6 @@ const folderRoute = createRoute({
     },
 });
 
-const articleRoute = createRoute({
-    getParentRoute: () => readerRoute,
-    path: '/entries/$entryId',
-    params: {
-        parse: ({ entryId }) => ({ entryId: Number(entryId) }),
-        stringify: ({ entryId }) => ({ entryId: String(entryId) }),
-    },
-    component: ArticlePage,
-});
-
 const subscriptionsRoute = createRoute({
     getParentRoute: () => readerRoute,
     path: '/subscriptions',
@@ -112,7 +102,7 @@ const subscriptionsRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
     loginRoute,
-    readerRoute.addChildren([allRoute, starredRoute, feedRoute, folderRoute, articleRoute, subscriptionsRoute]),
+    readerRoute.addChildren([allRoute, starredRoute, feedRoute, folderRoute, subscriptionsRoute]),
 ]);
 
 /** The sign-in page, coming back to `href` once signed in. */
@@ -120,13 +110,16 @@ export function signInAgain(href: string) {
     return { to: '/login', search: { redirect: href } } as const;
 }
 
-export function createReaderRouter(accounts: AccountCache) {
+export function createReaderRouter(accounts: AccountCache, history?: RouterHistory) {
     return createRouter({
         routeTree,
+        history,
         basepath: '/app',
         context: { accounts },
         defaultPreload: 'intent',
         scrollRestoration: true,
+        // Each article opens at its top; back and forward still return to where the reader was...
+        scrollToTopSelectors: ['#article-pane'],
     });
 }
 

@@ -1,5 +1,4 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link, useParams } from '@tanstack/react-router';
 import { useEffect, useRef } from 'react';
 
 import { entryDate, entryTitle } from '../api';
@@ -9,22 +8,9 @@ import { httpUrl } from '../links';
 import { articleQuery, useEntryState } from '../queries';
 import { useShortcuts } from '../shortcuts';
 
-/** An article on a page of its own, for a direct link to `/app/entries/<id>`. */
-export function ArticlePage() {
-    const { entryId } = useParams({ from: '/reader/entries/$entryId' });
-
-    return (
-        <div className="px-4 py-6 sm:px-8">
-            <Link to="/" className="link text-sm">
-                All articles
-            </Link>
-            <ArticleView id={entryId} focusOnOpen />
-        </div>
-    );
-}
-
-/** One article: opening it marks it read, `m` toggles read and `s` toggles the star. */
-export function ArticleView({ id, focusOnOpen = false }: { id: number; focusOnOpen?: boolean }) {
+/** One article: opening it marks it read, `m` toggles read and `s` toggles the star. With `takeFocus`, its
+ * heading takes focus once it shows, so the keyboard scrolls the article. */
+export function ArticleView({ id, takeFocus }: { id: number; takeFocus: boolean }) {
     const article = useQuery(articleQuery(id));
     const state = useEntryState(id);
     const heading = useRef<HTMLHeadingElement>(null);
@@ -38,8 +24,8 @@ export function ArticleView({ id, focusOnOpen = false }: { id: number; focusOnOp
     }, [entry, state.mutate]);
 
     useEffect(() => {
-        if (focusOnOpen && entry) heading.current?.focus();
-    }, [focusOnOpen, entry?.id]);
+        if (takeFocus && entry) heading.current?.focus();
+    }, [takeFocus, entry?.id]);
 
     const toggleRead = () => entry && state.mutate({ read: !entry.is_read });
     const toggleStar = () => entry && state.mutate({ starred: !entry.is_starred });
