@@ -318,9 +318,10 @@ pub enum RefreshNow {
 /// Refresh a feed now, for the account's reader who asked, unless any refresh of it, the poller's or
 /// another account's, started or ended, or a reader asked for one, in the last minute.
 ///
-/// Admitting the request records it as asked for before anything runs, in one statement, so of two
-/// requests at once, from any process, the second waits on the feed's row and then finds the first's
-/// time. A refresh clears the request as it starts, so one that runs answers it.
+/// Admitting the press records it in `refresh_requested_at` before anything runs, in one statement, so of
+/// two presses at once, from any process, the second waits on the feed's row and then finds the first's
+/// time. The next refresh to start clears it and answers the press: the request's own, or a tick's that
+/// started first, whose outcome the request then answers with instead of fetching again.
 pub async fn refresh_now(user_id: i64, feed_id: i64) -> laravel::Result<RefreshNow> {
     let now = laravel::now().timestamp();
     let opens = now - REFRESH_NOW_AFTER_SECONDS.seconds();
