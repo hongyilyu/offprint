@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use app::actions::feeds::parse::{ParsedFeed, parse};
 use laravel::time::Timestamp;
 use url::Url;
@@ -102,18 +104,22 @@ fn xml_with_bare_ampersands_or_stray_bytes_reads_as_other_readers_read_it() {
 
 #[test]
 fn a_flood_of_unclosed_declarations_is_read_in_one_pass() {
-    let body = format!(r#"<rss version="2.0"><channel><title>t</title>{}"#, "<!".repeat(60_000));
     let url = Url::parse("https://flood.example.org/rss").unwrap();
-
-    let started = std::time::Instant::now();
-    let parsed = parse(body.as_bytes(), &url, &url, now());
-
-    assert!(parsed.is_err());
-    assert!(
-        started.elapsed() < std::time::Duration::from_millis(1_500),
-        "{:?}",
+    let read = |declarations: usize| {
+        let body = format!(
+            r#"<rss version="2.0"><channel><title>t</title>{}"#,
+            "<!".repeat(declarations)
+        );
+        let started = Instant::now();
+        assert!(parse(body.as_bytes(), &url, &url, now()).is_err());
         started.elapsed()
-    );
+    };
+
+    let (few, many) = (read(30_000), read(240_000));
+
+    // Eight times the declarations take about eight times as long to read once, and 64 times as long
+    // to read once per declaration; the margin is for a loaded machine...
+    assert!(many < few * 32 + Duration::from_millis(500), "{few:?}, then {many:?}");
 }
 
 #[test]
