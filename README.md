@@ -50,7 +50,7 @@ The database stays on the private `offprint` network, and the app is published o
 - In `offprint.env`, set `APP_URL` to the proxy's origin, such as `https://reader.example.org`.
 - In `offprint.env`, set `TRUSTED_PROXIES`, or the sign-in limits count every client as one. Docker's port publishing hides the proxy's 127.0.0.1, so the container sees each connection to the published port come from another address. On Linux that address is the `offprint` network's gateway, which `docker network inspect offprint --format '{{(index .IPAM.Config 0).Gateway}}'` prints; set `TRUSTED_PROXIES` to it. On Docker Desktop connections arrive from its virtual machine's address instead, so set `*`. For a proxy that runs in a container on the `offprint` network instead, use the network's subnet, from `docker network inspect offprint --format '{{(index .IPAM.Config 0).Subnet}}'`. `*` and the subnet both trust every container on the `offprint` network that connects to offprint directly, and such a container can choose the address its sign-ins count against, so attach only containers you trust.
 
-Then replace the container (`docker stop offprint && docker rm offprint`, and the `docker run` above), since a container keeps the environment it started with.
+Then replace the container (`docker stop offprint && docker rm offprint`, and the `docker run` above), since a container keeps the environment it started with. To check the value, sign in at `/app` through the proxy and read your own session's address as step 6 of [Deploying to Railway](#deploying-to-railway) does, with `docker exec -it offprint-db psql -U postgres -d offprint` in place of `railway connect`. It should be your device's address. The gateway's or the proxy's address means the sign-in limits still count every client as one.
 
 ### Upgrading
 
@@ -104,7 +104,7 @@ freshrss-passwordfile "~/.newsboat/offprint-password"
 freshrss-flag-star "s"
 ```
 
-**Browser.** Open `/app` on the origin and sign in with the account email and browser password. Every feed, folder and article has its own URL under `/app`, so you can bookmark and reload any page.
+**Browser.** Open `/app` on the origin and sign in with the account email and browser password. The server answers every address under `/app` with the reader, so you can bookmark and reload any of its pages. Beside each feed the reader shows where its polling stands: waiting for its first refresh, queued for the next minute's poll, refreshing, failing with the reason and when it tries again, or when it was last fetched. Fetch now refreshes a feed while you wait, for up to about 10 seconds, and a longer refresh finishes on its own. A feed refreshed or asked for in the last minute, by any account or by the poller, answers Fetch now with when to try again. An account's presses wait for at most one refresh a minute between them, and any other press, or one made while the poller runs, waits for the next poll.
 
 ## Configuration
 
@@ -142,7 +142,7 @@ The repository's `railway.json` builds the Dockerfile, runs `/app/offprint migra
     - `LOG_FORMAT` to `json`, so Railway shows each line at its level. It shows plain text lines on standard error as errors.
 4. Deploy. Railway runs the migrations, waits for `/up` to answer 200, then switches traffic to the new deployment.
 5. Create your account with `railway ssh`, then `/app/offprint user:create "Your Name" you@example.org`.
-6. Check that sign-in limits tell clients apart. Railway promises no fixed number of `X-Forwarded-For` entries, so check which address offprint counts sign-ins against. Sign in at `/app`. Run `railway connect` on the PostgreSQL service, which opens `psql` over Railway's tunnel and needs `psql` installed locally. Each row in `sessions` holds a live session in its `id`, so never show or share an `id`. Read only your own session's address with `SELECT ip_address FROM sessions WHERE user_id IS NOT NULL ORDER BY last_activity DESC LIMIT 1`. Visitors who aren't signed in also add rows, so a query without `user_id IS NOT NULL` can return a stranger's address. Compare the address with the one that a what's-my-IP page shows on the same device, IPv4 with IPv4 or IPv6 with IPv6. The two should match. A private address means every client reaching offprint shares one sign-in limit, so anyone who knows an account's email can block its new sign-ins. Any other address that isn't your device's means offprint isn't counting your own address. A VPN, iCloud Private Relay or several Railway edge hops can also cause it. Either way, report the address at https://github.com/hongyilyu/offprint/issues, and don't change `TRUSTED_PROXIES` in response.
+6. Check that sign-in limits tell clients apart. Railway promises no fixed number of `X-Forwarded-For` entries, so check which address offprint counts sign-ins against. Sign in at `/app`. Run `railway connect` on the PostgreSQL service, which opens `psql` over Railway's tunnel and needs `psql` installed locally. Each row in `sessions` holds a live session in its `id`, so never show or share an `id`. Read only your own session's address with `SELECT ip_address FROM sessions WHERE user_id IS NOT NULL ORDER BY last_activity DESC LIMIT 1`. Visitors who aren't signed in also add rows, so a query without `user_id IS NOT NULL` can return a stranger's address. Compare the address with the one that a what's-my-IP page shows on the same device, IPv4 with IPv4 or IPv6 with IPv6. The two should match. A private address means offprint is counting a Railway proxy's address, so clients share sign-in limits, and anyone who knows an account's email can block its new sign-ins. Any other address that isn't your device's means offprint isn't counting your own address. A VPN, iCloud Private Relay or several Railway edge hops can also cause it. Either way, report it at https://github.com/hongyilyu/offprint/issues, and don't change `TRUSTED_PROXIES` in response. The tracker is public, so post the address itself only when it's a private one. Otherwise say whose it is, such as your VPN's, rather than posting it.
 
 Clients must use the `https://` URL. Railway redirects plain HTTP to HTTPS, and a redirected POST arrives as a GET, so a native client's sign-in over `http://` fails.
 
@@ -159,7 +159,7 @@ Each minute that refreshes at least one feed logs one `info` line, such as `Poll
 - App passwords are 32 random characters, and offprint stores only their SHA-256 hashes. Browser passwords are hashed with bcrypt. Failed sign-ins are limited per account and client address: 10 a minute for native clients (ClientLogin) and 5 a minute in the browser.
 - Each account sees and changes only the articles of feeds it subscribes to.
 - The server fetches only public HTTP and HTTPS addresses, checked again after every redirect and DNS lookup, and it reads at most 10 MiB per feed with a 30-second limit. It never fetches private, loopback or link-local addresses, so a subscription can't reach your internal network.
-- Feed HTML is sanitized when it's stored and again in the browser before it's shown.
+- Feed HTML is sanitized when it's stored, so native clients receive only sanitized HTML. The web reader's API sends no article HTML, only titles, authors and links, and the reader's page may run only its own scripts.
 - The image runs as an unprivileged user and holds no secrets. Pass them as environment variables.
 
 ## Known client limitations
@@ -167,7 +167,6 @@ Each minute that refreshes at least one feed logs one `info` line, such as `Poll
 - Newsboat never marks a cached article unread again when another client does, and it doesn't show server-side stars in its flags. Starred articles appear in its Starred feed.
 - Newsboat reads only the first page of each feed (`freshrss-min-items`, 20 by default), so older unread articles may be missing there.
 - NetNewsWire creates a folder on the server only when you move a feed into it, and it ignores errors from rename and move, so a failed rename shows only in NetNewsWire.
-- Opening an article in the web reader marks it read.
 
 ## Development
 
