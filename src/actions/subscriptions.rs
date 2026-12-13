@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use laravel::time::Span;
 use url::Url;
 
-use crate::actions::feeds::outbound;
+use crate::actions::feeds::{self, outbound};
 use crate::actions::folders::{self, FolderName};
 use crate::actions::{DEADLOCK_ATTEMPTS, sql_text};
 use crate::models::{Feed, Subscription};
@@ -57,7 +57,19 @@ impl FeedUrl {
 pub struct Subscribed {
     pub feed_id: i64,
     pub title: String,
-    pub new_feed: bool,
+    new_feed: bool,
+}
+
+/// Subscribe the account to the feed at `url`, unfiled, as quickadd does, and fetch a feed no account
+/// had subscribed to during the request when it can be, so the answer names it by its own title and
+/// the account's first sync finds its entries.
+pub async fn quickadd(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribed> {
+    let mut subscribed = subscribe(user_id, url, None).await?;
+    if subscribed.new_feed && feeds::refresh_new_feed(subscribed.feed_id).await {
+        subscribed.title = title(user_id, subscribed.feed_id).await?;
+    }
+
+    Ok(subscribed)
 }
 
 /// Subscribe the account to the feed at `url`, sharing the feed's row with every other account that
@@ -124,7 +136,7 @@ pub async fn subscribe(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>)
 /// The title the account sees for a feed: its own for its subscription, else the feed's. It starts from
 /// the feed, which is never deleted, so another device unsubscribing at this moment leaves the feed's
 /// own title rather than no row.
-pub async fn title(user_id: i64, feed_id: i64) -> laravel::Result<String> {
+async fn title(user_id: i64, feed_id: i64) -> laravel::Result<String> {
     let title = db::query!(
         "SELECT COALESCE(s.title, f.title)
          FROM feeds f LEFT JOIN subscriptions s ON s.feed_id = f.id AND s.user_id = {user_id}
