@@ -14,6 +14,22 @@ fn parsed_body(body: &str, url: &str) -> ParsedFeed {
     parse(body.as_bytes(), None, &url, &url, now()).unwrap()
 }
 
+fn title(body: &[u8], charset: Option<&str>) -> Option<String> {
+    let url = Url::parse("https://encoding.example.org/feed").unwrap();
+
+    parse(body, charset, &url, &url, now()).ok()?.title
+}
+
+fn rss(head: &str, title: &[u8]) -> Vec<u8> {
+    [
+        head.as_bytes(),
+        b"<rss version=\"2.0\"><channel><title>",
+        title,
+        b"</title></channel></rss>",
+    ]
+    .concat()
+}
+
 #[test]
 fn atom_xhtml_keeps_escaped_markup_as_text() {
     let body = r#"<feed xmlns="http://www.w3.org/2005/Atom" xmlns:a="http://www.w3.org/2005/Atom">
@@ -126,22 +142,6 @@ fn xml_with_bare_ampersands_or_stray_bytes_reads_as_other_readers_read_it() {
     assert_eq!(latin.entries[0].title, "naïve");
 }
 
-fn title(body: &[u8], charset: Option<&str>) -> Option<String> {
-    let url = Url::parse("https://encoding.example.org/feed").unwrap();
-
-    parse(body, charset, &url, &url, now()).ok()?.title
-}
-
-fn rss(head: &str, title: &[u8]) -> Vec<u8> {
-    [
-        head.as_bytes(),
-        b"<rss version=\"2.0\"><channel><title>",
-        title,
-        b"</title></channel></rss>",
-    ]
-    .concat()
-}
-
 #[test]
 fn an_encoding_declared_after_whitespace_a_comment_or_a_bare_declaration_is_read() {
     let iso = r#"<?xml version="1.0" encoding="ISO-8859-1"?>"#;
@@ -161,10 +161,27 @@ fn an_encoding_declared_after_whitespace_a_comment_or_a_bare_declaration_is_read
             "{head:?} under {charset:?}"
         );
     }
+
+    let marked = [b"\xef\xbb\xbf".as_slice(), &rss(iso, b"Caf\xe9")].concat();
+    assert_eq!(
+        title(&marked, None).as_deref(),
+        Some("Café"),
+        "a declaration over a byte order mark"
+    );
+
+    let alias = rss(
+        r#"<?xml version="1.0" encoding="unicode-1-1-utf-8"?>"#,
+        b"Caf\xc3\xa9 \xff",
+    );
+    assert_eq!(
+        title(&alias, None).as_deref(),
+        Some("Café \u{fffd}"),
+        "a UTF-8 alias with a stray byte"
+    );
 }
 
 #[test]
-fn a_body_that_declares_no_encoding_is_read_as_utf8_when_it_is_utf8_else_in_its_response_charset() {
+fn a_body_that_declares_no_encoding_is_read_as_utf8_when_it_is_utf8_text_else_in_its_response_charset() {
     let utf16 = |text: &str| text.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
     let ascii_utf16 = utf16(r#"<rss version="2.0"><channel><title>Cafe</title></channel></rss>"#);
 
@@ -172,7 +189,13 @@ fn a_body_that_declares_no_encoding_is_read_as_utf8_when_it_is_utf8_else_in_its_
         (rss("", "Café".as_bytes()), "ISO-8859-1", "Café"),
         (rss("", "Café".as_bytes()), "utf-16", "Café"),
         (rss("", b"Caf\xe9"), "ISO-8859-1", "Café"),
+        (rss("", "Café\0".as_bytes()), "ISO-8859-1", "Café"),
         (ascii_utf16, "utf-16le", "Cafe"),
+        (
+            rss("", &encoding_rs::ISO_2022_JP.encode("日本").0),
+            "iso-2022-jp",
+            "日本",
+        ),
     ] {
         assert_eq!(title(&body, Some(charset)).as_deref(), Some(read), "under {charset}");
     }
@@ -187,9 +210,9 @@ fn whatever_encoding_feed_rs_reads_on_its_own_the_repaired_body_reads_the_same()
             for charset in [None, Some("UTF-8"), Some("ISO-8859-1")] {
                 for encoding in ["UTF-8", "ISO-8859-1"] {
                     let named: Vec<&str> = [declared, charset].into_iter().flatten().collect();
-                    let named_and_unmarked = !named.is_empty() && !prefix.starts_with('\u{feff}');
-                    let honest =
-                        named.iter().all(|name| *name == encoding) && (encoding == "UTF-8" || named_and_unmarked);
+                    let latin1_named_without_a_mark = !named.is_empty() && !prefix.starts_with('\u{feff}');
+                    let honest = named.iter().all(|name| *name == encoding)
+                        && (encoding == "UTF-8" || latin1_named_without_a_mark);
                     if !honest {
                         continue;
                     }

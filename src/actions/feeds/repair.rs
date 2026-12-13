@@ -12,8 +12,8 @@ use serde_json::Value;
 const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
 
 /// The body as feed-rs should read it: a JSON Feed without a byte order mark, which serde_json
-/// refuses, and with its numeric item ids as text, and an XML document as well-formed as
-/// `well_formed` makes it, read in the `charset` its response named.
+/// refuses, and with its numeric item ids as text, and an XML document as `well_formed` reads and
+/// repairs it.
 pub fn body<'a>(body: &'a [u8], charset: Option<&str>) -> Cow<'a, [u8]> {
     let unmarked = body.strip_prefix(BYTE_ORDER_MARK).unwrap_or(body);
     match trim_start(unmarked).first() {
@@ -27,19 +27,18 @@ pub fn body<'a>(body: &'a [u8], charset: Option<&str>) -> Cow<'a, [u8]> {
 /// processing instructions and the document type. feed-rs refuses a document over a bad byte or a
 /// bare `&`, or drops the text around the `&`, where other readers recover.
 ///
-/// The bytes are read as feed readers do, in the first of these that applies: the byte order mark,
-/// the encoding the document declares, UTF-8 when the bytes are valid UTF-8, the `charset` the
-/// response named, and else UTF-8 with U+FFFD for each byte that isn't. It repairs only what feed-rs
-/// would misread or refuse, so a document that declares an encoding other than UTF-8 is left for
-/// feed-rs to read. ASCII text in UTF-16 is valid UTF-8, but XML in an ASCII-compatible encoding holds
-/// no NUL, so a body that holds one is read in the response's `charset` too.
+/// The bytes are read as feed readers do, in the first of these that applies: the encoding the
+/// document declares, which quick-xml lets override a byte order mark; a UTF-8 byte order mark; UTF-8
+/// when the bytes are valid UTF-8; the `charset` the response named; and else UTF-8 with U+FFFD for
+/// each byte that isn't. It repairs only what feed-rs would misread or refuse, so a document that
+/// declares an encoding other than UTF-8 is left for feed-rs to read.
 fn well_formed<'a>(body: &'a [u8], charset: Option<&str>) -> Cow<'a, [u8]> {
     let named = charset
         .and_then(|label| Encoding::for_label(label.as_bytes()))
         .filter(|encoding| *encoding != UTF_8 && !body.starts_with(BYTE_ORDER_MARK));
     let text = match (declared_encoding(body), named) {
-        (Some(name), _) if !is_utf8(&name) => Cow::Borrowed(body),
-        (None, Some(encoding)) if std::str::from_utf8(body).is_err() || body.contains(&0) => {
+        (Some(declared), _) if declared != UTF_8 => Cow::Borrowed(body),
+        (None, Some(encoding)) if std::str::from_utf8(body).is_err() || needs_its_charset(body, encoding) => {
             Cow::Owned(encoding.decode_without_bom_handling(body).0.into_owned().into_bytes())
         }
         _ => match String::from_utf8_lossy(body) {
@@ -54,26 +53,29 @@ fn well_formed<'a>(body: &'a [u8], charset: Option<&str>) -> Cow<'a, [u8]> {
     }
 }
 
+/// Whether bytes that are valid UTF-8 are still text in `encoding`: ASCII text in UTF-16 is valid UTF-8,
+/// and so is all of ISO-2022-JP, which is seven-bit, but only encodings that aren't ASCII-compatible
+/// write NUL or ESC into a document.
+fn needs_its_charset(body: &[u8], encoding: &'static Encoding) -> bool {
+    !encoding.is_ascii_compatible() && body.iter().any(|byte| matches!(byte, 0 | 0x1b))
+}
+
 /// The encoding an XML document declares, as quick-xml, which feed-rs reads with, finds it: the
 /// first declaration anywhere in the document that names an encoding it knows.
-fn declared_encoding(body: &[u8]) -> Option<Vec<u8>> {
+fn declared_encoding(body: &[u8]) -> Option<&'static Encoding> {
     let mut reader = Reader::from_reader(body);
     loop {
         match reader.read_event() {
             Ok(Event::Decl(declaration)) => {
                 let label = declaration.encoding().and_then(Result::ok);
-                if let Some(label) = label.filter(|label| Encoding::for_label(label).is_some()) {
-                    return Some(label.into_owned());
+                if let Some(encoding) = label.and_then(|label| Encoding::for_label(&label)) {
+                    return Some(encoding);
                 }
             }
             Ok(Event::Eof) | Err(_) => return None,
             Ok(_) => {}
         }
     }
-}
-
-fn is_utf8(name: &[u8]) -> bool {
-    name.eq_ignore_ascii_case(b"utf-8") || name.eq_ignore_ascii_case(b"utf8")
 }
 
 /// The document with each `&` that starts no reference written `&amp;`, and inside an Atom text
