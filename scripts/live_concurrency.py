@@ -6,12 +6,15 @@ can't show what concurrent requests do. This script sends them for real:
 
   A. 20 parallel Newsboat-shaped single-item edit-tags on two items, alternating read and unread.
   B. 10 pairs of parallel 1,000-id edit-tags, one ascending and one descending.
+  C. With a second account, 10 rounds of both accounts quickadding one new URL at once, which must
+     leave one feed row with two subscriptions each round.
 
 It talks only to a loopback server and reads credentials from the environment:
 
   OFFPRINT_URL           server base URL, loopback only (default http://127.0.0.1:8000)
   OFFPRINT_EMAIL         account email
   OFFPRINT_APP_PASSWORD  an app password for that account (`app-password:create`)
+  OFFPRINT_EMAIL_2, OFFPRINT_APP_PASSWORD_2   optional second account, for run C
   OFFPRINT_PSQL          optional psql command for the server's database, for the deadlock and
                          rollback counts in pg_stat_database before and after, e.g.
                          "docker exec -i offprint-pg psql -U postgres -d offprint_scratch -At"
@@ -58,6 +61,17 @@ def main():
         batches.append(alice.edit(f"{descending}&r={STARRED}&a={READ}"))
     report(f"B 10 pairs of opposite-order {len(ids)}-id edit-tags", race(batches))
 
+    if os.environ.get("OFFPRINT_EMAIL_2"):
+        bob = Client(base, env("OFFPRINT_EMAIL_2"), env("OFFPRINT_APP_PASSWORD_2"))
+        rounds = []
+        for round in range(10):
+            url = f"https://feeds.example.org/race-{int(time.time() * 1000)}-{round}.xml"
+            rounds.append(race([alice.quickadd(url), bob.quickadd(url)]))
+        results = [result for round in rounds for result in round]
+        report("C 10 rounds of two accounts quickadding one URL at once", results)
+        shared = sum(len({stream_id(body) for _, body in round}) == 1 for round in rounds)
+        print(f"  rounds where both got the same feed: {shared}/10")
+
     after = database_stats()
     if before and after:
         print(f"pg_stat_database deadlocks {before[0]} -> {after[0]}, rollbacks {before[1]} -> {after[1]}")
@@ -86,9 +100,16 @@ class Client:
     def edit(self, body):
         return self.post("edit-tag", f"T={self.token}&{body}")
 
+    def quickadd(self, url):
+        return self.post("subscription/quickadd", f"T={self.token}&quickadd={urllib.parse.quote(url, safe='')}")
+
     def post(self, path, body):
         url = f"{self.base}/reader/api/0/{path}"
         return lambda: send(url, body.encode(), self.headers)
+
+
+def stream_id(body):
+    return body.split('"streamId":"')[1].split('"')[0] if '"streamId":"' in body else None
 
 
 def send(url, body=None, headers=None):
