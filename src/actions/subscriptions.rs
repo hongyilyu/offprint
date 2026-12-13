@@ -69,7 +69,8 @@ pub struct Subscribed {
 /// unread: entries first seen before then are read for it, rather than years of backlog at its first
 /// sync. A state it kept from an earlier subscription to the feed stays.
 ///
-/// It locks the subscription and then the folder, as [`change`] does.
+/// It files the subscription through [`change`], in a savepoint, so it takes `change`'s locks in
+/// `change`'s order.
 pub async fn subscribe(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> laravel::Result<Subscribed> {
     let (feed_id, new_feed) = shared_feed(url.as_str()).await?;
     let now = laravel::now().timestamp();
@@ -102,18 +103,11 @@ pub async fn subscribe(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>)
             .await?;
         }
         if let Some(name) = folder {
-            // An existing subscription isn't locked by the insert above, so it's locked here, before the
-            // folder, in the order `change` takes them...
-            db::query!("SELECT id FROM subscriptions WHERE user_id = {user_id} AND feed_id = {feed_id} FOR UPDATE")
-                .select()
-                .await?;
-            let folder_id = folders::find_or_create(user_id, name).await?;
-            db::query!(
-                "UPDATE subscriptions SET folder_id = {folder_id}, updated_at = {now}
-                 WHERE user_id = {user_id} AND feed_id = {feed_id}"
-            )
-            .update()
-            .await?;
+            let file = Change {
+                leave: None,
+                file: Some(name),
+            };
+            change(user_id, &[(feed_id, None)], &file).await?;
         }
 
         title(user_id, feed_id).await
