@@ -1,6 +1,6 @@
 mod support;
 
-use app::models::{Feed, Folder, Subscription, User};
+use app::models::{Entry, Feed, Folder, Subscription, User};
 use laravel::db;
 use laravel::model::create;
 use laravel::prelude::*;
@@ -147,6 +147,82 @@ async fn a_new_subscriber_brings_a_failing_shared_feed_forward_but_not_a_healthy
         .await?;
     bob.quickadd("https:%2F%2Ffailing.example.org%2Ffeed.xml").await;
     assert_eq!(next_fetch(&failing).await, later, "subscribing again changes nothing");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_late_subscriber_starts_with_only_the_last_weeks_entries_unread(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let now = laravel::now().timestamp();
+    let week = (7 * 24).hours();
+    let feed = create!(Feed::factory() {
+        url: "https://blog.example.org/feed.xml",
+        last_fetched_at: now - 1.hour(),
+        next_fetch_at: now + 1.hour(),
+    })
+    .await?;
+    let mut entries = Vec::new();
+    for first_seen_at in [
+        now - (365 * 24).hours(),
+        now - week - 1.second(),
+        now - week,
+        now - 1.hour(),
+    ] {
+        entries.push(create!(Entry::factory() { feed: &feed, first_seen_at }).await?);
+    }
+    let alice = User::factory().create().await?;
+    create!(Subscription {
+        user: &alice,
+        feed: &feed
+    })
+    .await?;
+    let alice = Client::new(&app, &alice).await;
+    let bob = Client::new(&app, &User::factory().create().await?).await;
+    let stream = format!("feed/{}", feed.id);
+    let unread = async |client: &Client<'_>| {
+        app.get("/reader/api/0/unread-count").reader(&client.auth).await.json()["unreadcounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == stream)
+            .map_or(0, |row| row["count"].as_i64().unwrap())
+    };
+    let read = async |client: &Client<'_>| {
+        let ids = app
+            .get(format!("/reader/api/0/stream/items/ids?s={stream}&it={READ}&n=100"))
+            .reader(&client.auth)
+            .await;
+        support::item_refs(&ids).len()
+    };
+
+    bob.quickadd("https:%2F%2Fblog.example.org%2Ffeed.xml").await;
+
+    assert_eq!(
+        unread(&bob).await,
+        2,
+        "only entries first seen in the 7 days before subscribing"
+    );
+    assert_eq!(read(&bob).await, 2, "the older entries are read, not hidden");
+    assert_eq!(unread(&alice).await, 4, "another account's state is its own");
+
+    bob.quickadd("https:%2F%2Fblog.example.org%2Ffeed.xml").await;
+    assert_eq!(unread(&bob).await, 2, "subscribing again changes nothing");
+
+    assert_ok_body(&bob.post("edit-tag", format!("i={}&r={READ}", entries[0].id)).await);
+    assert_ok_body(&bob.post("edit-tag", format!("i={}&a={STARRED}", entries[1].id)).await);
+    assert_ok_body(
+        &bob.post("subscription/edit", format!("s={stream}&ac=unsubscribe"))
+            .await,
+    );
+    bob.quickadd("https:%2F%2Fblog.example.org%2Ffeed.xml").await;
+
+    assert_eq!(unread(&bob).await, 3, "a state the account set itself stays");
+    let starred = app
+        .get(format!("/reader/api/0/stream/items/ids?s={STARRED}"))
+        .reader(&bob.auth)
+        .await;
+    assert_eq!(support::item_refs(&starred), [entries[1].id.to_string()]);
 
     Ok(())
 }

@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 
 use laravel::db;
+use laravel::prelude::*;
+use laravel::time::Span;
 use url::Url;
 
 use crate::actions::feeds::outbound;
@@ -60,9 +62,14 @@ pub struct Subscribed {
 /// subscribes to the same URL. A feed seen for the first time is due for its first fetch at once, and so
 /// is a shared feed that's failing or not fetched yet, when this account is new to it. Subscribing again
 /// changes nothing.
+///
+/// An account new to a feed that other accounts already read starts with only the feed's last week
+/// unread: entries first seen before then are read for it, rather than years of backlog at its first
+/// sync. A state it kept from an earlier subscription to the feed stays.
 pub async fn subscribe(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribed> {
     let feed_id = shared_feed(url.as_str()).await?;
     let now = laravel::now().timestamp();
+    let backlog_before = now - unread_backlog();
 
     db::transaction(async |_| {
         let created = db::query!(
@@ -80,6 +87,14 @@ pub async fn subscribe(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribe
                  WHERE id = {feed_id} AND (failure_count > 0 OR last_fetched_at IS NULL)"
             )
             .update()
+            .await?;
+            db::query!(
+                "INSERT INTO entry_states (user_id, entry_id, is_read, updated_at)
+                 SELECT {user_id}, id, true, {now} FROM entries
+                 WHERE feed_id = {feed_id} AND first_seen_at < {backlog_before}
+                 ON CONFLICT (user_id, entry_id) DO NOTHING"
+            )
+            .insert()
             .await?;
         }
 
@@ -122,6 +137,11 @@ async fn shared_feed(url: &str) -> laravel::Result<i64> {
         .await?;
 
     Ok(existing.expect("a feed with this URL exists after the conflicting insert"))
+}
+
+/// How far back a new subscriber's unread entries reach.
+fn unread_backlog() -> Span {
+    (7 * 24).hours()
 }
 
 /// A title an account gives its subscription: trimmed, never empty, at most
