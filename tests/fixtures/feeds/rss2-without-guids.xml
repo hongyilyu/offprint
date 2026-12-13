@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>No GUIDs</title>
+    <link>https://noguid.example.org/</link>
+    <description>Items without guid elements</description>
+    <item>
+      <title>Linked</title>
+      <link>/articles/linked</link>
+      <description>Has a relative link and no guid.</description>
+    </item>
+    <item>
+      <title>Bare</title>
+      <description>Has neither a guid nor a link.</description>
+    </item>
+    <item>
+      <title>Bare too</title>
+      <pubDate>Mon, 09 Nov 2026 10:00:00 GMT</pubDate>
+      <description>Another one without a guid or a link.</description>
+    </item>
+  </channel>
+</rss>

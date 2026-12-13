@@ -1,0 +1,182 @@
+use app::actions::feeds::parse::{ParsedFeed, parse};
+use laravel::time::Timestamp;
+use url::Url;
+
+fn fixture(name: &str) -> Vec<u8> {
+    std::fs::read(format!("{}/tests/fixtures/feeds/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+fn now() -> Timestamp {
+    "2026-12-13T12:00:00Z".parse().unwrap()
+}
+
+fn parsed(name: &str, url: &str) -> ParsedFeed {
+    parse(&fixture(name), &Url::parse(url).unwrap(), now()).unwrap()
+}
+
+fn at(time: &str) -> Option<Timestamp> {
+    Some(time.parse().unwrap())
+}
+
+#[test]
+fn rss_2_entries_keep_their_guids_and_come_oldest_first() {
+    let feed = parsed("rss2.xml", "https://blog.example.org/feed.xml");
+
+    assert_eq!(feed.title.as_deref(), Some("Example & Co"));
+    assert_eq!(feed.site_url.as_deref(), Some("https://blog.example.org/"));
+    let keys: Vec<&str> = feed
+        .entries
+        .iter()
+        .map(|entry| entry.source_item_key.as_str())
+        .collect();
+    assert_eq!(keys, ["post-1", "post-2"]);
+
+    let [first, second] = &feed.entries[..] else {
+        unreachable!()
+    };
+    assert_eq!(first.title, "First post");
+    assert_eq!(first.url.as_deref(), Some("https://blog.example.org/posts/1"));
+    assert_eq!(first.published_at, at("2026-11-09T10:00:00Z"));
+    assert_eq!(first.content_html, "<p>The first one.</p>");
+    assert_eq!(second.published_at, at("2026-11-10T10:00:00Z"));
+}
+
+#[test]
+fn feed_html_loses_scripts_handlers_frames_and_javascript_urls_and_gets_absolute_urls() {
+    let feed = parsed("rss2.xml", "https://blog.example.org/feed.xml");
+    let html = &feed.entries[1].content_html;
+
+    for removed in [
+        "<script",
+        "alert(1)",
+        "onclick",
+        "onerror",
+        "steal",
+        "javascript:",
+        "<iframe",
+        "<style",
+        "color: red",
+    ] {
+        assert!(!html.contains(removed), "{removed} is gone from {html}");
+    }
+    assert!(html.contains("<strong>world</strong>"), "{html}");
+    assert!(
+        html.contains(r#"<img src="https://blog.example.org/images/a.png">"#),
+        "{html}"
+    );
+    assert!(
+        html.contains(r#"<a href="https://blog.example.org/posts/1" rel="noopener noreferrer nofollow">first</a>"#),
+        "{html}"
+    );
+}
+
+#[test]
+fn entries_without_guids_get_the_same_keys_every_time() {
+    let url = "https://noguid.example.org/feed.xml";
+    let once = parsed("rss2-without-guids.xml", url);
+    let again = parsed("rss2-without-guids.xml", url);
+
+    assert_eq!(once, again);
+    let keys: Vec<&str> = once
+        .entries
+        .iter()
+        .map(|entry| entry.source_item_key.as_str())
+        .collect();
+    assert_eq!(keys.len(), 3);
+    assert!(keys.contains(&"https://noguid.example.org/articles/linked"), "{keys:?}");
+    let hashed: Vec<&&str> = keys.iter().filter(|key| key.starts_with("sha256:")).collect();
+    assert_eq!(hashed.len(), 2, "{keys:?}");
+    assert_ne!(hashed[0], hashed[1]);
+    assert!(hashed.iter().all(|key| key.len() == "sha256:".len() + 64));
+}
+
+#[test]
+fn rss_1_atom_and_json_feeds_parse_into_entries() {
+    let rdf = parsed("rss1.rdf", "https://rdf.example.org/index.rdf");
+    assert_eq!(rdf.title.as_deref(), Some("RDF Site"));
+    let [item] = &rdf.entries[..] else { panic!("{rdf:?}") };
+    assert_eq!(item.source_item_key, "https://rdf.example.org/items/1");
+    assert_eq!(item.title, "RDF item");
+    assert_eq!(item.author.as_deref(), Some("Bob"));
+    assert_eq!(item.published_at, at("2026-11-08T09:30:00Z"));
+
+    let atom = parsed("atom.xml", "https://atom.example.org/feed.atom");
+    assert_eq!(atom.title.as_deref(), Some("Atom Journal"));
+    assert_eq!(atom.site_url.as_deref(), Some("https://atom.example.org/"));
+    let [entry] = &atom.entries[..] else { panic!("{atom:?}") };
+    assert_eq!(entry.source_item_key, "tag:atom.example.org,2026:1");
+    assert_eq!(entry.title, "Bold & plain <tags>");
+    assert_eq!(
+        entry.url.as_deref(),
+        Some("https://atom.example.org/2026/11/atom-entry")
+    );
+    assert_eq!(entry.author.as_deref(), Some("Carol"));
+    assert_eq!(entry.published_at, at("2026-11-10T18:00:00Z"));
+    assert!(
+        entry
+            .content_html
+            .contains(r#"href="https://atom.example.org/2026/11/related""#),
+        "{}",
+        entry.content_html
+    );
+    assert!(
+        entry
+            .content_html
+            .contains(r#"src="https://atom.example.org/2026/11/pic.jpg""#),
+        "{}",
+        entry.content_html
+    );
+
+    let json = parsed("feed.json", "https://json.example.org/feed.json");
+    assert_eq!(json.title.as_deref(), Some("JSON Feed Example"));
+    let keys: Vec<&str> = json
+        .entries
+        .iter()
+        .map(|entry| entry.source_item_key.as_str())
+        .collect();
+    assert_eq!(keys, ["1", "https://json.example.org/2"]);
+    assert_eq!(json.entries[0].content_html, "Plain &lt;text&gt; &amp; more");
+    assert_eq!(json.entries[0].author.as_deref(), Some("Dana"));
+    assert_eq!(json.entries[1].content_html, "<p>Newer</p>");
+}
+
+#[test]
+fn ids_too_long_to_index_are_hashed_and_dates_out_of_range_are_dropped_or_capped() {
+    let long_id = "x".repeat(3_000);
+    let body = format!(
+        r#"<rss version="2.0"><channel><title>Edge</title><link>https://edge.example.org/</link>
+        <item><title>Long</title><guid>{long_id}</guid><pubDate>Mon, 01 Jan 1900 00:00:00 GMT</pubDate></item>
+        <item><title>Future</title><guid>future</guid><pubDate>Sat, 01 Jan 2100 00:00:00 GMT</pubDate></item>
+        <item><title>Dup</title><guid>same</guid></item>
+        <item><title>Dup again</title><guid>same</guid></item>
+        </channel></rss>"#
+    );
+
+    let feed = parse(
+        body.as_bytes(),
+        &Url::parse("https://edge.example.org/rss").unwrap(),
+        now(),
+    )
+    .unwrap();
+
+    let long = feed.entries.iter().find(|entry| entry.title == "Long").unwrap();
+    assert!(long.source_item_key.starts_with("sha256:") && long.source_item_key.len() == 71);
+    assert_eq!(long.published_at, None);
+    let future = feed.entries.iter().find(|entry| entry.title == "Future").unwrap();
+    assert_eq!(future.published_at, at("2026-12-14T12:00:00Z"));
+    let duplicates: Vec<&str> = feed
+        .entries
+        .iter()
+        .filter(|entry| entry.source_item_key == "same")
+        .map(|entry| entry.title.as_str())
+        .collect();
+    assert_eq!(duplicates, ["Dup"]);
+}
+
+#[test]
+fn a_response_that_is_not_a_feed_is_an_error() {
+    let url = Url::parse("https://example.org/").unwrap();
+
+    assert!(parse(b"<!doctype html><html><body>Hi</body></html>", &url, now()).is_err());
+    assert!(parse(b"", &url, now()).is_err());
+}
