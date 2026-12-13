@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::feeds::parse::ParsedEntry;
@@ -93,16 +93,24 @@ const PARSER_ENV: [(&str, &str); 2] = [("MIMALLOC_ARENA_RESERVE", "0"), ("LOG_LE
 /// Fake the feed parser child with runs of the real `offprint` binary, made by `run_parser` on each
 /// input before the poll: a run can take seconds, longer than the test database's one connection lets
 /// a query wait (5 s), so it can't happen inside the poll. The fake answers the poller with the run
-/// made on exactly the input it sent, to a child started as the runs were.
+/// made on exactly the input it sent, to a child started as the runs were. At most
+/// `child::MAX_CHILDREN` runs go at once, as in production.
 fn binary_parser(inputs: impl IntoIterator<Item = Vec<u8>>) -> (ProcessFake, Arc<Vec<ParserRun>>) {
-    let inputs: Vec<Vec<u8>> = inputs.into_iter().collect();
-    let runs: Arc<Vec<ParserRun>> = Arc::new(std::thread::scope(|scope| {
-        let running: Vec<_> = inputs
-            .into_iter()
-            .map(|input| scope.spawn(|| run_parser(input)))
-            .collect();
-        running.into_iter().map(|run| run.join().unwrap()).collect()
-    }));
+    let queue = Mutex::new(inputs.into_iter().collect::<Vec<_>>().into_iter());
+    let runs = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..child::MAX_CHILDREN {
+            scope.spawn(|| {
+                loop {
+                    let next = queue.lock().unwrap().next();
+                    let Some(input) = next else { break };
+                    let run = run_parser(input);
+                    runs.lock().unwrap().push(run);
+                }
+            });
+        }
+    });
+    let runs = Arc::new(runs.into_inner().unwrap());
     let answers = Arc::clone(&runs);
     let fake = process::fake().with("* feeds:parse", move |child: &Invocation| {
         assert!(

@@ -38,7 +38,8 @@ const MAX_ERROR_BYTES: usize = 4 * 1024;
 
 /// How many children parse at once, so parsing holds at most two children's limits. A real feed
 /// parses in about 30 ms, so a batch rarely waits for a slot.
-static PARSING: Semaphore = Semaphore::const_new(2);
+pub const MAX_CHILDREN: usize = 2;
+static PARSING: Semaphore = Semaphore::const_new(MAX_CHILDREN);
 
 /// Parse a body fetched for the feed stored as `feed_url` from `fetched_from`, the URL that answered,
 /// in a child process.
