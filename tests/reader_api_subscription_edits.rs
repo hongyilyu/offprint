@@ -91,6 +91,12 @@ fn assert_bad_request(response: &TestResponse, request: &str) {
     assert_eq!(response.text(), "Bad Request!", "{request}");
 }
 
+fn keys(object: &Value) -> Vec<&str> {
+    let mut keys: Vec<&str> = object.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    keys
+}
+
 fn categories(subscription: &Value) -> Vec<String> {
     subscription["categories"]
         .as_array()
@@ -118,6 +124,7 @@ async fn quickadd_subscribes_at_once_and_answers_the_stream_the_list_shows(app: 
         .quickadd("https:%2F%2Ffeeds.example.org%2Fnew.xml%3Fformat%3Drss")
         .await;
 
+    assert_eq!(keys(&added), ["numResults", "query", "streamId", "streamName"]);
     assert_eq!(added["numResults"], json!(1));
     assert_eq!(added["query"], "https://feeds.example.org/new.xml?format=rss");
     let stream = added["streamId"].as_str().unwrap().to_owned();
@@ -202,7 +209,7 @@ async fn quickadd_refuses_urls_that_are_not_public_web_feeds(app: Application) -
 
         assert_eq!(answer["numResults"], json!(0), "{url}");
         assert!(answer["error"].is_string(), "{url}");
-        assert!(answer.get("streamId").is_none(), "{url}");
+        assert_eq!(keys(&answer), ["error", "numResults", "query"], "{url}");
     }
     app.assert_database_empty("feeds").await;
     app.assert_database_empty("subscriptions").await;
