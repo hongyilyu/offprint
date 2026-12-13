@@ -3,7 +3,7 @@
 
 mod support;
 
-use app::actions::feeds;
+use app::actions::feeds::{self, POLLER_LOCK};
 use app::actions::subscriptions::{self, FeedUrl};
 use app::models::{FailureKind, Feed, Folder, Subscription, User};
 use laravel::db;
@@ -14,7 +14,7 @@ use laravel::testing::prelude::*;
 use support::{Client, assert_bad_request, assert_json_error, assert_ok_body, library, parser, rss};
 
 /// Every endpoint here, with a body for the ones that write. `{feed}` stands for a feed's id.
-const ENDPOINTS: [(&str, &str, Option<&str>); 7] = [
+const ENDPOINTS: [(&str, &str, Option<&str>); 8] = [
     ("GET", "/web-api/subscriptions", None),
     (
         "POST",
@@ -23,6 +23,7 @@ const ENDPOINTS: [(&str, &str, Option<&str>); 7] = [
     ),
     ("PATCH", "/web-api/subscriptions/{feed}", Some(r#"{"title":"Renamed"}"#)),
     ("DELETE", "/web-api/subscriptions/{feed}", None),
+    ("POST", "/web-api/subscriptions/{feed}/refresh", None),
     ("GET", "/web-api/folders", None),
     ("PATCH", "/web-api/folders/Tech", Some(r#"{"name":"Renamed"}"#)),
     ("DELETE", "/web-api/folders/Tech", None),
@@ -250,6 +251,170 @@ async fn a_network_error_naming_an_internal_host_never_reaches_the_browser(app: 
     let listed = app.get("/web-api/subscriptions").acting_as(&library.alice).await;
     listed.assert_json_path("subscriptions.0.status.error", "the server couldn't be reached");
     assert!(!listed.text().contains("db.corp"), "{}", listed.text());
+
+    Ok(())
+}
+
+/// The row "Fetch now" answers with is the feed's item of the subscription list, as the list shows it after.
+async fn listed_row(app: &Application, user: &User, feed_id: i64) -> serde_json::Value {
+    let listed = app.get("/web-api/subscriptions").acting_as(user).await.json();
+
+    listed["subscriptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["feed_id"] == feed_id)
+        .unwrap()
+        .clone()
+}
+
+#[laravel::test]
+async fn fetch_now_refreshes_the_feed_while_the_reader_waits_and_answers_its_row(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    let path = format!("/web-api/subscriptions/{}/refresh", library.blog.id);
+    let _parser = parser();
+    let http = client::fake().with(
+        "example.org/feed.xml",
+        rss(&[("new-1", "New one"), ("new-2", "New two")]),
+    );
+
+    let refreshed = app.post(&path).acting_as(&library.alice).await;
+
+    refreshed.assert_ok();
+    http.assert_sent_count(1);
+    let row = refreshed.json();
+    assert_eq!(row, listed_row(&app, &library.alice, library.blog.id).await);
+    assert_eq!(
+        row["status"],
+        json!({ "state": "fetched", "at": laravel::now().timestamp() })
+    );
+    assert_eq!(row["unread"], 6, "the library's 4 unread entries and the 2 new ones");
+    let titles: Vec<String> = app
+        .get(format!("/web-api/entries?feed={}", library.blog.id))
+        .acting_as(&library.alice)
+        .await
+        .json()["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["title"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(titles.contains(&"New two".to_owned()), "{titles:?}");
+
+    Ok(())
+}
+
+/// Any refresh of a feed in the last minute, by any account or by the poller, holds "Fetch now" off for the
+/// rest of the minute.
+#[laravel::test]
+async fn fetch_now_within_a_minute_of_a_refresh_is_refused_with_when_to_try_again(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    let path = format!("/web-api/subscriptions/{}/refresh", library.blog.id);
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+    let blog_fetches = || {
+        http.sent()
+            .iter()
+            .filter(|request| request.url() == library.blog.url)
+            .count()
+    };
+    subscriptions::subscribe(library.bob.id, &FeedUrl::parse(&library.blog.url).unwrap(), None).await?;
+    app.post(&path).acting_as(&library.alice).await.assert_ok();
+
+    for (waited, left, unit) in [(0, 60, "seconds"), (18, 42, "seconds"), (41, 1, "second")] {
+        app.travel(waited.seconds());
+
+        app.post(&path)
+            .acting_as(&library.bob)
+            .await
+            .assert_too_many_requests()
+            .assert_header("retry-after", &left.to_string())
+            .assert_json(json!({
+                "message": format!("This feed was checked less than a minute ago. Try again in {left} {unit}.")
+            }));
+    }
+    assert_eq!(blog_fetches(), 1);
+
+    app.travel(1.second());
+    app.post(&path).acting_as(&library.bob).await.assert_ok();
+    assert_eq!(blog_fetches(), 2);
+
+    app.travel_to(Feed::find(library.blog.id).await?.unwrap().next_fetch_at);
+    feeds::refresh_due_feeds().await?;
+    assert_eq!(blog_fetches(), 3);
+    app.post(&path)
+        .acting_as(&library.alice)
+        .await
+        .assert_too_many_requests()
+        .assert_header("retry-after", "60");
+    assert_eq!(blog_fetches(), 3);
+
+    Ok(())
+}
+
+/// The test session takes the poller's lock as another process would. The request's own attempt runs on
+/// a connection of its own, so it finds the lock taken rather than waiting for the test's one connection.
+#[laravel::test]
+async fn fetch_now_while_another_refresh_holds_the_lock_makes_the_feed_due_and_answers_202(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    let later = laravel::now().timestamp() + 1.hour();
+    db::query!("UPDATE feeds SET next_fetch_at = {later} WHERE id = {library.blog.id}")
+        .update()
+        .await?;
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+    let acquired = db::query!("SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
+        .scalar::<bool>()
+        .await?;
+    assert_eq!(acquired, Some(true), "the test session takes the lock first");
+
+    let queued = app
+        .post(format!("/web-api/subscriptions/{}/refresh", library.blog.id))
+        .acting_as(&library.alice)
+        .await;
+
+    queued.assert_status(202);
+    queued.assert_nothing_reported();
+    http.assert_nothing_sent();
+    let row = queued.json();
+    assert_eq!(row["status"], json!({ "state": "waiting" }));
+    assert_eq!(row, listed_row(&app, &library.alice, library.blog.id).await);
+    let feed = Feed::find(library.blog.id).await?.unwrap();
+    assert_eq!(
+        feed.next_fetch_at,
+        laravel::now().timestamp(),
+        "the next tick refreshes it"
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn fetch_now_is_not_found_for_a_feed_the_account_doesnt_subscribe_to(app: Application) -> laravel::Result<()> {
+    let library = library().await;
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+
+    for feed_id in [library.bob_feed.id, library.bob_feed.id + 1_000] {
+        let response = app
+            .post(format!("/web-api/subscriptions/{feed_id}/refresh"))
+            .acting_as(&library.alice)
+            .await;
+
+        assert_json_error(&response, 404, &format!("feed {feed_id}"));
+    }
+    http.assert_nothing_sent();
+    let untouched = Feed::find(library.bob_feed.id).await?.unwrap();
+    assert_eq!(untouched.next_fetch_at, library.bob_feed.next_fetch_at);
 
     Ok(())
 }

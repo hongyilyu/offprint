@@ -23,9 +23,11 @@ use crate::models::{Enclosure, FailureKind, Feed};
 /// The most feeds one poll refreshes.
 pub const BATCH_SIZE: usize = 50;
 const CONCURRENT_FETCHES: usize = 8;
-/// How long a new feed's first subscriber waits for its first refresh. A fetch and a parse may each take
-/// longer, and the refresh then finishes after the answer.
-const FIRST_REFRESH_SECONDS: i64 = 10;
+/// How long a request waits for the refresh it asked for. A fetch and a parse may each take longer, and
+/// the refresh then finishes after the answer.
+const REQUEST_REFRESH_SECONDS: i64 = 10;
+/// How long after a refresh of a feed starts or ends a reader may ask for another.
+const REFRESH_NOW_AFTER_SECONDS: i64 = 60;
 /// The key of the advisory lock that lets one process at a time poll. Its bytes spell `offprint`.
 pub const POLLER_LOCK: i64 = 0x6f66_6670_7269_6e74;
 /// At 11 columns a row, 1,000 rows stay well under PostgreSQL's 65,535 bind parameters per statement.
@@ -170,14 +172,14 @@ pub async fn refresh_feed(_lock: &PollerLock, feed_id: i64) -> laravel::Result<O
     Ok(Some(refresh(feed).await))
 }
 
-/// Refresh a feed its first subscriber just added while the subscriber waits, so its first sync finds
-/// the feed's entries, and return whether the refresh ran within `FIRST_REFRESH_SECONDS`. Only the
-/// subscribe that created the feed asks, so accounts subscribing to one URL at once still fetch it once.
+/// Refresh one feed while a request waits, and return whether the refresh ran within
+/// `REQUEST_REFRESH_SECONDS`: for the first subscriber of a feed, so its first sync finds the feed's
+/// entries, or for a reader's "Fetch now". A refresh that outlives the wait finishes in its own task.
 ///
-/// When another refresh holds the poller's lock it leaves the feed, due at once, to the next tick, and
-/// while it holds the lock a tick skips its turn. It never fails: the subscription stands either way, so
-/// an error is reported and the next tick refreshes the feed.
-pub async fn refresh_new_feed(feed_id: i64) -> bool {
+/// When another refresh holds the poller's lock it leaves the feed to the next tick, and while it holds
+/// the lock a tick skips its turn. It never fails: an error is reported, and the next tick refreshes the
+/// feed.
+pub async fn refresh_in_request(feed_id: i64) -> bool {
     // A task of its own, so the request ending first can't cut the refresh short: one stopped after it
     // claimed its feed leaves the feed backed off instead of due...
     let refresh = task::spawn(async move {
@@ -190,7 +192,7 @@ pub async fn refresh_new_feed(feed_id: i64) -> bool {
         refreshed.map(|refreshed| refreshed.is_some())
     });
 
-    let Ok(finished) = task::timeout(FIRST_REFRESH_SECONDS.seconds(), refresh).await else {
+    let Ok(finished) = task::timeout(REQUEST_REFRESH_SECONDS.seconds(), refresh).await else {
         return false;
     };
     match finished.map_err(laravel::Error::from).and_then(|refreshed| refreshed) {
@@ -200,6 +202,47 @@ pub async fn refresh_new_feed(feed_id: i64) -> bool {
             false
         }
     }
+}
+
+/// What a reader's "Fetch now" did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshNow {
+    /// The feed was refreshed while the reader waited.
+    Refreshed,
+    /// Another refresh held the poller's lock, or this one outlived the wait, so the feed is due at once.
+    Queued,
+    /// A refresh of the feed started or ended less than a minute ago, so the reader waits `seconds` more.
+    TooSoon { seconds: i64 },
+}
+
+/// Refresh a feed now, for a reader who asked, unless any refresh of it, the poller's or another
+/// account's, started or ended in the last minute.
+pub async fn refresh_now(feed_id: i64) -> laravel::Result<RefreshNow> {
+    let now = laravel::now().timestamp();
+    // Only a refresh writes a feed's row after its insert, so `updated_at` is when the last one started or
+    // ended, once one has run at all...
+    let last_refresh = db::query!(
+        "SELECT updated_at FROM feeds
+         WHERE id = {feed_id} AND (last_fetched_at IS NOT NULL OR failure_kind IS NOT NULL)"
+    )
+    .scalar::<Timestamp>()
+    .await?;
+    if let Some(allowed_at) = last_refresh.map(|at| at + REFRESH_NOW_AFTER_SECONDS.seconds())
+        && allowed_at > now
+    {
+        let seconds = (allowed_at.as_microsecond() - now.as_microsecond() + 999_999) / 1_000_000;
+        return Ok(RefreshNow::TooSoon { seconds });
+    }
+
+    if refresh_in_request(feed_id).await {
+        return Ok(RefreshNow::Refreshed);
+    }
+    // A refresh still running sets the feed's next fetch when it ends, after this...
+    db::query!("UPDATE feeds SET next_fetch_at = LEAST(next_fetch_at, {now}) WHERE id = {feed_id}")
+        .update()
+        .await?;
+
+    Ok(RefreshNow::Queued)
 }
 
 /// Fetch one feed and store what changed, or back it off, record why it couldn't be and log a warning

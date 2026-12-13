@@ -81,7 +81,7 @@ pub async fn quickadd(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) 
         && rate_limit::attempt(&format!("quickadd-fetch:{user_id}"), Limit::per_minute(1))
             .await?
             .is_ok()
-        && feeds::refresh_new_feed(subscribed.feed_id).await
+        && feeds::refresh_in_request(subscribed.feed_id).await
     {
         subscribed.title = title(user_id, subscribed.feed_id).await?;
     }

@@ -53,14 +53,27 @@ pub struct SubscriptionChange {
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Subscriptions>> {
-    let unread: HashMap<i64, i64> = unread_counts::for_user(user.id)
+    let subscriptions = listed(user.id).await?;
+
+    Ok(Json(Subscriptions { subscriptions }))
+}
+
+/// The account's subscription to one feed, as the list shows it.
+pub(super) async fn listed_one(user_id: i64, feed_id: i64) -> laravel::Result<Option<Subscription>> {
+    let listed = listed(user_id).await?;
+
+    Ok(listed.into_iter().find(|subscription| subscription.feed_id == feed_id))
+}
+
+async fn listed(user_id: i64) -> laravel::Result<Vec<Subscription>> {
+    let unread: HashMap<i64, i64> = unread_counts::for_user(user_id)
         .await?
         .feeds
         .into_iter()
         .map(|(feed_id, count)| (feed_id, count.unread))
         .collect();
 
-    let subscriptions = subscriptions::list(user.id)
+    let subscriptions = subscriptions::list(user_id)
         .await?
         .into_iter()
         .map(|listing| Subscription {
@@ -79,7 +92,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         })
         .collect();
 
-    Ok(Json(Subscriptions { subscriptions }))
+    Ok(subscriptions)
 }
 
 /// Subscribe to a feed URL as quickadd does, sharing the feed with every account that subscribes to it and

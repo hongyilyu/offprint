@@ -2,7 +2,9 @@ use laravel::auth::Authenticate;
 use laravel::prelude::*;
 
 use crate::http::handlers::reader;
-use crate::http::handlers::web_api::{entries, entry_states, folders, sessions, stream_reads, subscriptions};
+use crate::http::handlers::web_api::{
+    entries, entry_states, folders, sessions, stream_reads, subscription_refreshes, subscriptions,
+};
 
 pub fn routes(route: &mut Router) {
     route.redirect("/", "/app");
@@ -20,6 +22,7 @@ pub fn routes(route: &mut Router) {
             route.post("/subscriptions", subscriptions::store);
             route.patch("/subscriptions/{feed}", subscriptions::update);
             route.delete("/subscriptions/{feed}", subscriptions::destroy);
+            route.post("/subscriptions/{feed}/refresh", subscription_refreshes::store);
 
             route.get("/folders", folders::index);
             route.patch("/folders/{folder}", folders::update);
