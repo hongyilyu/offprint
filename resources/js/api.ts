@@ -2,6 +2,8 @@
 
 export type User = { id: number; name: string; email: string };
 
+export type Session = { user: User };
+
 export type Subscription = {
     feed_id: number;
     title: string;
@@ -76,9 +78,9 @@ export class ApiError extends Error {
 }
 
 export const api = {
-    session: () => request<{ user: User }>('GET', '/session'),
+    session: () => request<Session>('GET', '/session'),
     signIn: (credentials: { email: string; password: string; remember: boolean }) =>
-        request<{ user: User }>('POST', '/session', credentials),
+        request<Session>('POST', '/session', credentials),
     signOut: () => send('DELETE', '/session'),
 
     subscriptions: () => request<{ subscriptions: Subscription[] }>('GET', '/subscriptions'),

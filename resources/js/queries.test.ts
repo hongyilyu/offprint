@@ -31,7 +31,7 @@ describe('entryStateMutation', () => {
         const queryClient = new QueryClient();
         queryClient.setQueryData(['entry', article.id], article);
 
-        const toggle = new MutationObserver(queryClient, entryStateMutation(queryClient));
+        const toggle = new MutationObserver(queryClient, entryStateMutation());
         await expect(toggle.mutate({ id: article.id, change: { starred: true } })).rejects.toThrow('Server Error');
 
         expect(queryClient.getQueryData(['entry', article.id])).toEqual(article);

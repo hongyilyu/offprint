@@ -8,15 +8,14 @@ import {
     mutationOptions,
     queryOptions,
     useMutation,
-    useQueryClient,
 } from '@tanstack/react-query';
 
 import { type Article, type Entry, type EntryPage, type StateChange, type Stream, api } from './api';
 
+/** Read again whenever the tab regains focus, so signing out or in as someone else on another tab shows here. */
 export const sessionQuery = queryOptions({
     queryKey: ['session'],
     queryFn: api.session,
-    staleTime: Infinity,
 });
 
 export const subscriptionsQuery = queryOptions({
@@ -45,49 +44,50 @@ export function articleQuery(id: number) {
 /** Mark an entry read or unread, star or unstar it. Lists keep the entry where it is until they're next
  * loaded, so it doesn't vanish from an unread-only list while it's being read. */
 export function useEntryState() {
-    return useMutation(entryStateMutation(useQueryClient()));
+    return useMutation(entryStateMutation());
 }
 
-export function entryStateMutation(queryClient: QueryClient) {
+// Every write's callbacks use the cache it started in, `client`, which is no longer the page's once another
+// account signs in...
+export function entryStateMutation() {
     return mutationOptions({
         mutationFn: ({ id, change }: { id: number; change: StateChange }) => api.changeState(id, change),
-        onMutate: ({ id, change }) => {
-            const article = queryClient.getQueryData<Article>(['entry', id]);
-            patchEntry(queryClient, id, {
+        onMutate: ({ id, change }, { client }) => {
+            const article = client.getQueryData<Article>(['entry', id]);
+            patchEntry(client, id, {
                 ...(change.read === undefined ? {} : { is_read: change.read }),
                 ...(change.starred === undefined ? {} : { is_starred: change.starred }),
             });
             return { article };
         },
-        onSuccess: (entry) => patchEntry(queryClient, entry.id, entry),
-        onError: async (_error, { id }, context) => {
-            if (context?.article) queryClient.setQueryData(['entry', id], context.article);
+        onSuccess: (entry, _variables, _result, { client }) => patchEntry(client, entry.id, entry),
+        onError: async (_error, { id }, result, { client }) => {
+            if (result?.article) client.setQueryData(['entry', id], result.article);
             await Promise.all([
-                queryClient.invalidateQueries({ queryKey: ['entries'] }),
-                queryClient.invalidateQueries({ queryKey: ['entry', id] }),
+                client.invalidateQueries({ queryKey: ['entries'] }),
+                client.invalidateQueries({ queryKey: ['entry', id] }),
             ]);
         },
-        onSettled: async () => {
-            await queryClient.invalidateQueries({ queryKey: ['entries'], refetchType: 'none' });
-            await refreshCounts(queryClient);
+        onSettled: async (_entry, _error, _variables, _result, { client }) => {
+            await client.invalidateQueries({ queryKey: ['entries'], refetchType: 'none' });
+            await refreshCounts(client);
         },
     });
 }
 
 export function useMarkStreamRead() {
-    const queryClient = useQueryClient();
-
     return useMutation({
         mutationFn: ({ stream, cutoff }: { stream: Stream; cutoff: string }) => api.markStreamRead(stream, cutoff),
-        onSuccess: () => refreshLibrary(queryClient),
+        onSuccess: (_data, _variables, _result, { client }) => refreshLibrary(client),
     });
 }
 
 /** A write to subscriptions or folders, which changes the sidebar, the lists and the articles' feed names. */
 export function useLibraryChange<T, R>(write: (input: T) => Promise<R>) {
-    const queryClient = useQueryClient();
-
-    return useMutation({ mutationFn: write, onSuccess: () => refreshLibrary(queryClient) });
+    return useMutation({
+        mutationFn: write,
+        onSuccess: (_data, _variables, _result, { client }) => refreshLibrary(client),
+    });
 }
 
 function patchEntry(queryClient: QueryClient, id: number, fields: Partial<Entry>) {

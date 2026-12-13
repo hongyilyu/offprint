@@ -1,14 +1,13 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useRouter, useSearch } from '@tanstack/react-router';
+import { useMutation } from '@tanstack/react-query';
+import { useRouteContext, useRouter, useSearch } from '@tanstack/react-router';
 import { type FormEvent, useState } from 'react';
 
 import { ApiError, api, errorMessage } from '../api';
-import { sessionQuery } from '../queries';
 
 export function LoginPage() {
     const { redirect } = useSearch({ from: '/login' });
     const router = useRouter();
-    const queryClient = useQueryClient();
+    const { accounts } = useRouteContext({ from: '/login' });
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [remember, setRemember] = useState(true);
@@ -16,8 +15,7 @@ export function LoginPage() {
     const signIn = useMutation({
         mutationFn: api.signIn,
         onSuccess: async (session) => {
-            queryClient.clear();
-            queryClient.setQueryData(sessionQuery.queryKey, session);
+            accounts.signedIn(session);
             // An `href` takes the place of `to`, so the reader lands back on the page that needed a session.
             await router.navigate({ to: '/', href: isReaderPath(redirect) ? redirect : undefined, replace: true });
         },

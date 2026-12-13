@@ -1,5 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { Link, Outlet, useNavigate, useRouteContext, useRouterState } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
 import { type Folder, type Subscription, api } from '../api';
@@ -174,13 +174,13 @@ function Count({ unread }: { unread: number }) {
 
 function Account() {
     const session = useQuery(sessionQuery);
-    const queryClient = useQueryClient();
+    const { accounts } = useRouteContext({ from: '/reader' });
     const navigate = useNavigate();
     const signOut = useMutation({
         mutationFn: api.signOut,
         onSettled: async () => {
-            queryClient.clear();
             await navigate({ to: '/login' });
+            accounts.signedOut();
         },
     });
 

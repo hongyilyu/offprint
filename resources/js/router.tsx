@@ -1,4 +1,3 @@
-import type { QueryClient } from '@tanstack/react-query';
 import {
     Link,
     Outlet,
@@ -9,6 +8,7 @@ import {
     useParams,
 } from '@tanstack/react-router';
 
+import type { AccountCache } from './account-cache';
 import { ApiError } from './api';
 import { ArticlePage } from './pages/article';
 import { LoginPage } from './pages/login';
@@ -29,7 +29,7 @@ function streamSearch(search: Record<string, unknown>): StreamSearch {
     };
 }
 
-const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+const rootRoute = createRootRouteWithContext<{ accounts: AccountCache }>()({
     component: Outlet,
     notFoundComponent: NotFound,
 });
@@ -47,11 +47,9 @@ const readerRoute = createRoute({
     id: 'reader',
     beforeLoad: async ({ context, location }) => {
         try {
-            await context.queryClient.ensureQueryData(sessionQuery);
+            await context.accounts.client.ensureQueryData(sessionQuery);
         } catch (error) {
-            if (error instanceof ApiError && error.status === 401) {
-                throw redirect({ to: '/login', search: { redirect: location.href } });
-            }
+            if (error instanceof ApiError && error.status === 401) throw redirect(signInAgain(location.href));
             throw error;
         }
     },
@@ -117,11 +115,16 @@ const routeTree = rootRoute.addChildren([
     readerRoute.addChildren([allRoute, starredRoute, feedRoute, folderRoute, articleRoute, subscriptionsRoute]),
 ]);
 
-export function createReaderRouter(queryClient: QueryClient) {
+/** The sign-in page, coming back to `href` once signed in. */
+export function signInAgain(href: string) {
+    return { to: '/login', search: { redirect: href } } as const;
+}
+
+export function createReaderRouter(accounts: AccountCache) {
     return createRouter({
         routeTree,
         basepath: '/app',
-        context: { queryClient },
+        context: { accounts },
         defaultPreload: 'intent',
         scrollRestoration: true,
     });
