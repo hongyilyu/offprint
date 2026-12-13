@@ -151,7 +151,7 @@ fn page_link(links: &[Link], base: &Url) -> Option<String> {
         .filter(|link| link.rel.as_deref().is_none_or(|rel| rel == "alternate"))
         .find_map(|link| base.join(link.href.trim()).ok())
         .filter(|url| matches!(url.scheme(), "http" | "https"))
-        .map(|url| without_nul(url.as_str()))
+        .map(String::from)
 }
 
 /// Article markup with what a browser could run or load unasked removed: scripts, styles, event

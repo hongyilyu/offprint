@@ -49,7 +49,6 @@ pub async fn subscribe(user_id: i64, url: &str) -> laravel::Result<Subscribed> {
          FROM subscriptions s JOIN feeds f ON f.id = s.feed_id
          WHERE s.user_id = {user_id} AND s.feed_id = {feed_id}"
     )
-    .use_write_connection()
     .select_one_as()
     .await?;
 
@@ -76,7 +75,6 @@ async fn shared_feed(url: &str) -> laravel::Result<i64> {
     }
 
     let existing = db::query!("SELECT id FROM feeds WHERE url = {url}")
-        .use_write_connection()
         .scalar::<i64>()
         .await?;
 

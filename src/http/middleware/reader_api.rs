@@ -90,14 +90,7 @@ async fn missing_route(auth_token: Option<&str>) -> Response {
 fn plain_error(mut response: Response) -> Response {
     let body = format!("{}!", response.status().canonical_reason().unwrap_or("Error"));
     let headers = response.headers_mut();
-    for name in [
-        header::CONTENT_LENGTH,
-        header::CONTENT_ENCODING,
-        header::CONTENT_RANGE,
-        header::TRANSFER_ENCODING,
-    ] {
-        headers.remove(name);
-    }
+    headers.remove(header::CONTENT_LENGTH);
     headers.insert(
         header::CONTENT_TYPE,
         header::HeaderValue::from_static("text/plain; charset=UTF-8"),
