@@ -2,13 +2,13 @@ mod support;
 
 use app::actions::app_passwords;
 use app::actions::feeds::POLLER_LOCK;
-use app::models::{AppPassword, Feed, Subscription, User};
+use app::models::{AppPassword, Feed, User};
 use laravel::db;
 use laravel::hash;
 use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use support::parser;
+use support::{due_feed, parser, reload, rss};
 
 #[laravel::test]
 async fn creating_an_account_prints_a_generated_browser_password_once(app: Application) -> laravel::Result<()> {
@@ -171,24 +171,11 @@ async fn commands_for_an_unknown_email_fail(app: Application) {
 
 #[laravel::test]
 async fn feeds_refresh_polls_due_feeds_or_one_feed_on_demand(app: Application) -> laravel::Result<()> {
-    let user = User::factory().create().await?;
-    let due = create!(Feed::factory() {
-        url: "https://due.example.org/feed.xml",
-        next_fetch_at: laravel::now().timestamp() - 1.hour(),
-    })
-    .await?;
-    create!(Subscription {
-        user: &user,
-        feed: &due
-    })
-    .await?;
+    let (due, _) = due_feed("https://due.example.org/feed.xml").await;
     let unsubscribed = create!(Feed::factory() { url: "https://alone.example.org/feed.xml" }).await?;
     let _parser = parser();
     let http = client::fake()
-        .with(
-            "due.example.org/*",
-            r#"<rss version="2.0"><channel><title>Due</title><item><guid>a</guid><title>A</title></item></channel></rss>"#,
-        )
+        .with("due.example.org/*", rss(&[("a", "A")]))
         .with("alone.example.org/*", 404);
 
     app.command("feeds:refresh")
@@ -196,14 +183,14 @@ async fn feeds_refresh_polls_due_feeds_or_one_feed_on_demand(app: Application) -
         .assert_successful()
         .assert_error_output_contains("Refreshed 1 due feed.");
     http.assert_sent_count(1);
-    assert_eq!(Feed::find(due.id).await?.unwrap().title, "Due");
+    assert_eq!(reload(&due).await.title, "Fixture");
 
     app.command(&format!("feeds:refresh --feed={}", unsubscribed.id))
         .await
         .assert_exit_code(1)
         .assert_error_output_contains("the server answered 404");
     http.assert_sent_count(2);
-    assert_eq!(Feed::find(unsubscribed.id).await?.unwrap().failure_count, 1);
+    assert_eq!(reload(&unsubscribed).await.failure_count, 1);
 
     app.command("feeds:refresh --feed=999999999")
         .await
@@ -228,7 +215,7 @@ async fn refreshing_one_feed_refuses_while_another_process_polls(app: Applicatio
         .assert_exit_code(1)
         .assert_error_output_contains("Another process is polling feeds right now.");
     http.assert_nothing_sent();
-    assert_eq!(Feed::find(feed.id).await?.unwrap().failure_count, 0);
+    assert_eq!(reload(&feed).await.failure_count, 0);
 
     Ok(())
 }
@@ -237,28 +224,14 @@ async fn refreshing_one_feed_refuses_while_another_process_polls(app: Applicatio
 async fn refreshing_due_feeds_runs_every_batch_and_names_the_feeds_that_failed(
     app: Application,
 ) -> laravel::Result<()> {
-    let user = User::factory().create().await?;
-    let overdue = laravel::now().timestamp() - 1.hour();
     for index in 0..51 {
-        let feed = create!(Feed::factory() {
-            url: format!("https://feed{index}.example.org/feed.xml"),
-            next_fetch_at: overdue,
-        })
-        .await?;
-        create!(Subscription {
-            user: &user,
-            feed: &feed
-        })
-        .await?;
+        due_feed(&format!("https://feed{index}.example.org/feed.xml")).await;
     }
     let _parser = parser();
     let http = client::fake()
         .with("feed7.example.org/*", 404)
         .with("feed8.example.org/*", 503)
-        .with(
-            "*",
-            r#"<rss version="2.0"><channel><title>Due</title><item><guid>a</guid><title>A</title></item></channel></rss>"#,
-        );
+        .with("*", rss(&[("a", "A")]));
 
     app.command("feeds:refresh")
         .await

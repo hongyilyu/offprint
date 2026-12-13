@@ -1,9 +1,13 @@
+mod support;
+
 use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpListener};
 
 use app::actions::feeds::outbound::{Blocked, PublicResolver, check, feed_client, is_public};
 use laravel::http::client::reqwest::dns::Resolve;
+use laravel::http::client::{self, Request};
 use laravel::testing::prelude::*;
+use support::{due_feed, entries_of, parser, refresh, reload, rss};
 use url::Url;
 
 #[test]
@@ -146,4 +150,164 @@ async fn the_feed_client_never_connects_to_a_name_that_resolves_to_loopback(_app
             .is_err_and(|error| error.kind() == ErrorKind::WouldBlock),
         "the listener on 127.0.0.1:{port} saw a connection: {accepted:?}"
     );
+}
+
+#[laravel::test]
+async fn a_feed_on_a_private_address_is_never_requested_and_backs_off(_app: Application) -> laravel::Result<()> {
+    let _parser = parser();
+    let http = client::fake();
+    let mut blocked = Vec::new();
+    for url in [
+        "http://127.0.0.1:8080/feed.xml",
+        "http://localhost/feed.xml",
+        "http://[::1]/feed.xml",
+        "http://10.1.2.3/feed.xml",
+        "file:///etc/passwd",
+    ] {
+        blocked.push(due_feed(url).await.0);
+    }
+
+    refresh().await;
+
+    http.assert_nothing_sent();
+    for feed in blocked {
+        let feed = reload(&feed).await;
+        assert_eq!(feed.failure_count, 1, "{}", feed.url);
+        assert!(feed.next_fetch_at > laravel::now().timestamp());
+        assert!(feed.last_error.is_some());
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn redirects_are_followed_only_to_public_addresses(_app: Application) -> laravel::Result<()> {
+    let (moved, _) = due_feed("https://old.example.org/feed.xml").await;
+    let (moved_json, _) = due_feed("https://old-json.example.org/feed.json").await;
+    let (sneaky, _) = due_feed("https://sneaky.example.org/feed.xml").await;
+    let (looping, _) = due_feed("https://loop.example.org/0").await;
+    let _parser = parser();
+    let http = client::fake()
+        .with(
+            "old.example.org/*",
+            client::response()
+                .status(301)
+                .header("location", "https://new.example.org/blog/feed.xml"),
+        )
+        .with(
+            "new.example.org/*",
+            r#"<rss version="2.0"><channel><title>Moved</title><link>./</link>
+            <item><guid>x</guid><title>X</title><link>post</link></item>
+            <item><title>Y</title><link>other</link></item></channel></rss>"#,
+        )
+        .with(
+            "old-json.example.org/*",
+            client::response()
+                .status(308)
+                .header("location", "https://new-json.example.org/blog/feed.json"),
+        )
+        .with(
+            "new-json.example.org/*",
+            r#"{"version":"https://jsonfeed.org/version/1.1","title":"Moved JSON","home_page_url":"./",
+            "items":[{"id":"j","url":"post","content_html":"<img src=\"pic.png\">"}]}"#,
+        )
+        .with(
+            "sneaky.example.org/*",
+            client::response()
+                .status(302)
+                .header("location", "http://169.254.169.254/latest/meta-data/"),
+        )
+        .with("loop.example.org/*", |request: &Request| {
+            let hop: u32 = request.url().rsplit('/').next().unwrap().parse().unwrap();
+            client::response()
+                .status(307)
+                .header("location", &format!("/{}", hop + 1))
+        })
+        .prevent_stray_requests();
+
+    refresh().await;
+
+    let moved = reload(&moved).await;
+    assert_eq!((moved.failure_count, moved.title.as_str()), (0, "Moved"));
+    assert_eq!(moved.url, "https://old.example.org/feed.xml");
+    assert_eq!(moved.site_url.as_deref(), Some("https://new.example.org/blog/"));
+    let entries = entries_of(&moved).await;
+    let links: Vec<(&str, Option<&str>)> = entries
+        .iter()
+        .map(|entry| (entry.source_item_key.as_str(), entry.url.as_deref()))
+        .collect();
+    assert_eq!(
+        links,
+        [
+            (
+                "https://old.example.org/other",
+                Some("https://new.example.org/blog/other")
+            ),
+            ("x", Some("https://new.example.org/blog/post")),
+        ],
+        "links resolve against the URL that answered, and a link-keyed entry keeps the stored URL's key"
+    );
+    let moved_json = reload(&moved_json).await;
+    assert_eq!(
+        moved_json.site_url.as_deref(),
+        Some("https://new-json.example.org/blog/")
+    );
+    let entry = &entries_of(&moved_json).await[0];
+    assert_eq!(entry.url.as_deref(), Some("https://new-json.example.org/blog/post"));
+    assert!(
+        entry
+            .content_html
+            .contains(r#"src="https://new-json.example.org/blog/pic.png""#),
+        "{}",
+        entry.content_html
+    );
+
+    http.assert_not_sent(|request| request.url().contains("169.254"));
+    let sneaky = reload(&sneaky).await;
+    assert_eq!(sneaky.failure_count, 1);
+    assert_eq!(sneaky.last_error.as_deref(), Some("the host isn't a public address"));
+
+    let looping = reload(&looping).await;
+    assert_eq!(looping.last_error.as_deref(), Some("more than 5 redirects"));
+    assert_eq!(
+        http.sent()
+            .iter()
+            .filter(|request| request.url().contains("loop.example.org"))
+            .count(),
+        6
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn fetches_identify_offprint_ask_for_feeds_and_stop_at_ten_mebibytes(_app: Application) -> laravel::Result<()> {
+    let (small, _) = due_feed("https://small.example.org/feed.xml").await;
+    let (huge, _) = due_feed("https://huge.example.org/feed.xml").await;
+    let huge_body = format!(
+        "<rss version=\"2.0\"><channel>{}</channel></rss>",
+        "x\n".repeat(5 * 1024 * 1024 + 1)
+    );
+    let _parser = parser();
+    let http = client::fake()
+        .with("small.example.org/*", rss(&[("a", "A")]))
+        .with("huge.example.org/*", huge_body);
+
+    refresh().await;
+
+    http.assert_sent(|request| {
+        request.url().contains("small.example.org")
+            && request.header("user-agent") == Some(concat!("offprint/", env!("CARGO_PKG_VERSION")))
+            && request
+                .header("accept")
+                .is_some_and(|accept| accept.starts_with("application/rss+xml, application/atom+xml"))
+            && request.header("if-none-match").is_none()
+    });
+    assert_eq!(reload(&small).await.failure_count, 0);
+    let huge = reload(&huge).await;
+    assert_eq!(huge.failure_count, 1);
+    assert_eq!(huge.last_error.as_deref(), Some("the response is larger than 10 MiB"));
+    assert!(entries_of(&huge).await.is_empty());
+
+    Ok(())
 }
