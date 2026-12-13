@@ -29,7 +29,7 @@ docker run -d --name offprint --network offprint --env-file offprint.env --resta
     --stop-timeout 30 -p 127.0.0.1:8000:8000 offprint
 ```
 
-Both containers start again after a reboot. `--stop-timeout 30` gives the server longer than its 20-second shutdown timeout before Docker kills it; an idle server stops in under a second. `docker logs offprint` shows the server's log.
+Both containers start again after a reboot. `--stop-timeout 30` gives the server longer than its 20-second shutdown timeout before Docker kills it. It stops within that time, and an idle server stops in under a second. `docker logs offprint` shows the server's log.
 
 Create an account, then open <http://127.0.0.1:8000/app>:
 
@@ -44,9 +44,11 @@ Open the server at the host in `APP_URL`. Outside `local`, the server answers on
 
 The database stays on the private `offprint` network, and the app is published on 127.0.0.1 only. To use it from another machine, open an SSH tunnel (`ssh -L 8000:127.0.0.1:8000 your-server`), or put an HTTPS reverse proxy on the same host in front of it:
 
-- Set `APP_URL` in `offprint.env` to the proxy's origin, such as `https://reader.example.org`, then replace the container (`docker stop offprint && docker rm offprint`, and the `docker run` above), since a container keeps the environment it started with.
 - Have the proxy pass on the original `Host` and the client's address in `X-Forwarded-For`. Caddy's `reverse_proxy 127.0.0.1:8000` does both. In nginx, put `proxy_set_header Host $host;` and `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` beside `proxy_pass http://127.0.0.1:8000;`. A proxy that sends its upstream's host instead gets 400 for every page but `/up`.
-- Set `TRUSTED_PROXIES`, or the sign-in limits count every client as one. Docker's port publishing hides the proxy's 127.0.0.1: the container sees every connection to the published port coming from the `offprint` network's gateway. Set `TRUSTED_PROXIES` to that gateway, from `docker network inspect offprint --format '{{(index .IPAM.Config 0).Gateway}}'`, or to `*`. Either trusts exactly the connections that reach the port published on 127.0.0.1, which only programs on the host can open. For a proxy that runs in a container on the `offprint` network instead, use the network's subnet, from `docker network inspect offprint --format '{{(index .IPAM.Config 0).Subnet}}'`.
+- In `offprint.env`, set `APP_URL` to the proxy's origin, such as `https://reader.example.org`.
+- In `offprint.env`, set `TRUSTED_PROXIES`, or the sign-in limits count every client as one. Docker's port publishing hides the proxy's 127.0.0.1, so the container sees each connection to the published port come from another address. On Linux that address is the `offprint` network's gateway, which `docker network inspect offprint --format '{{(index .IPAM.Config 0).Gateway}}'` prints; set `TRUSTED_PROXIES` to it. On Docker Desktop connections arrive from its virtual machine's address instead, so set `*`. `*` also trusts every container on the `offprint` network that connects to offprint directly, and such a container can choose the address its sign-ins count against, so attach only containers you trust. For a proxy that runs in a container on the `offprint` network instead, use the network's subnet, from `docker network inspect offprint --format '{{(index .IPAM.Config 0).Subnet}}'`.
+
+Then replace the container (`docker stop offprint && docker rm offprint`, and the `docker run` above), since a container keeps the environment it started with.
 
 ### Upgrading
 
@@ -114,8 +116,8 @@ offprint reads its settings from environment variables, or from a `.env` file in
 | `PORT` | The port a platform such as Railway assigns. Used when `SERVER_PORT` is unset; a value that isn't a port is ignored. | | |
 | `SERVER_PORT` | The port to listen on. | `8000` | |
 | `SERVER_HOST` | The address to listen on. | `127.0.0.1` | `0.0.0.0` |
-| `TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For` to believe: `*`, or addresses and networks such as `10.0.0.0/8`. Set it when a proxy is the only way in, so sign-in limits count each client, not the proxy; behind Docker's port publishing the proxy's address is the network's gateway (see [Reaching it from another machine](#reaching-it-from-another-machine)). Unset trusts none. | none | |
-| `APP_NAME` | Names the browser session cookie, `offprint_session`. Changing it signs every browser out. | `Laravel` | `offprint` |
+| `TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For` to believe: `*`, or addresses and networks such as `10.0.0.0/8`. Set it when a proxy is the only way in, so sign-in limits count each client, not the proxy. Behind Docker's port publishing the proxy's address isn't 127.0.0.1 (see [Reaching it from another machine](#reaching-it-from-another-machine)). Unset trusts none. | none | |
+| `APP_NAME` | Names the browser session cookie, `offprint_session`. Changing it ends every browser session, but browsers kept signed in sign straight back in, and it resets the sign-in limits. | `Laravel` | `offprint` |
 | `APP_ENV` | `production`, `staging` or `local`. Every environment but `local` (and `testing`) needs `APP_KEY`, `APP_URL` and `DATABASE_URL` to serve. | `production` | `production` |
 | `APP_DEBUG` | Detailed error pages. Never enable it on a server others can reach. | `false` | `false` |
 | `SESSION_DRIVER` | Where browser sessions live. | `cookie` | `database` |
@@ -134,7 +136,7 @@ The repository's `railway.json` builds the Dockerfile, runs `/app/offprint migra
     - `DATABASE_URL` to `${{Postgres.DATABASE_URL}}`, the database's private URL.
     - `APP_KEY` to the output of `echo "base64:$(openssl rand -base64 32)"`, or of `docker run --rm offprint /app/offprint key:generate --show`.
     - `APP_URL` to `https://${{RAILWAY_PUBLIC_DOMAIN}}`, or to `https://` and your own domain.
-    - `TRUSTED_PROXIES` to `*`. Railway's edge is the only public way in, and it replaces any `X-Forwarded-For` a client sends rather than appending to it ([Railway staff, October 2026](https://station.railway.com/questions/supported-client-ip-trust-boundary-for-f-0e4c52d9)), so a client can't choose the address its sign-ins count against. Other services in the same project reach the port privately, without the edge, and can send any `X-Forwarded-For`, so keep only services you trust in the project. If you put Cloudflare or another proxy in front of Railway, the server sees that proxy's address, and its clients share one sign-in limit.
+    - `TRUSTED_PROXIES` to `*`. Railway's edge is the only public way in, and it replaces any `X-Forwarded-For` a client sends rather than appending to it ([Railway staff, October 2026](https://station.railway.com/questions/supported-client-ip-trust-boundary-for-f-0e4c52d9)), so a client can't choose the address its sign-ins count against. Other services in the same project reach the port privately, without the edge, and can send any `X-Forwarded-For`, so keep only services you trust in the project. If you put Cloudflare or another proxy in front of Railway, the server sees that proxy's address, and its clients share one sign-in limit. Railway's staff also recommend `X-Real-IP` and promise no fixed number of `X-Forwarded-For` entries, while offprint reads `X-Forwarded-For`, so check it after the first deploy: from one network, fail to sign in 11 times with `curl -s -o /dev/null -w '%{http_code}\n' -d Email=you@example.org -d Passwd=wrong https://your-domain/accounts/ClientLogin`, and the last answers 429; from another network, such as a phone's, within the same minute, the same command should still answer 401. A 429 there means every client shares one limit.
     - `LOG_FORMAT` to `json`, so Railway shows each line at its level. It shows plain text lines on standard error as errors.
 4. Deploy. Railway runs the migrations, waits for `/up` to answer 200, then switches traffic to the new deployment.
 5. Create your account with `railway ssh`, then `/app/offprint user:create "Your Name" you@example.org`.
