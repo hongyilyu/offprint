@@ -1,12 +1,12 @@
 mod support;
 
 use app::actions::app_passwords;
-use app::models::User;
+use app::models::{Feed, Folder, Subscription, User};
 use laravel::db;
 use laravel::http::Method;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use support::{POLICY, ReaderRequest, assert_bad_request, auth_of, client_login, sign_in};
+use support::{POLICY, ReaderRequest, assert_bad_request, auth_of, client_login, entries, item_refs, sign_in};
 
 #[laravel::test]
 async fn client_login_returns_sid_lsid_and_auth_lines(app: Application) -> laravel::Result<()> {
@@ -378,6 +378,49 @@ async fn a_base_url_ending_in_a_slash_still_routes_without_a_redirect(app: Appli
         .assert_header("content-type", "application/json; charset=UTF-8")
         .assert_header("content-security-policy", POLICY);
     assert_unauthorized(&app.get("//reader/api/0/token").await, "GET //reader/api/0/token");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_run_of_slashes_anywhere_in_a_path_routes_as_one_slash(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { email: "alice@example.org" }).await?;
+    let secret = app_passwords::issue(&user, "newsboat").await?;
+
+    let login = app
+        .post("/accounts//ClientLogin")
+        .form_body(format!("Email=alice%40example.org&Passwd={secret}"))
+        .await;
+    let auth = auth_of(&login);
+
+    for path in ["/reader//api/0/token", "///reader/api///0/token"] {
+        app.get(path).reader(&auth).await.assert_ok();
+        assert_unauthorized(&app.get(path).await, path);
+    }
+    app.get("/reader/api/0//tag/list")
+        .reader(&auth)
+        .await
+        .assert_ok()
+        .assert_header("content-type", "application/json; charset=UTF-8")
+        .assert_header("content-security-policy", POLICY);
+    let folder = create!(Folder {
+        user: &user,
+        name: "A//B"
+    })
+    .await?;
+    let feed = Feed::factory().create().await?;
+    create!(Subscription {
+        user: &user,
+        feed: &feed,
+        folder: &folder
+    })
+    .await?;
+    entries(&feed, 2).await;
+    let ids = app
+        .get("/reader/api/0//stream/items/ids?s=user/-/label/A//B")
+        .reader(&auth)
+        .await;
+    assert_eq!(item_refs(&ids).len(), 2, "the query keeps its slashes");
 
     Ok(())
 }

@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use laravel::{Application, model};
 
 use crate::actions::feeds;
-use crate::http::middleware::{collapse_leading_slashes, reader_api_responses};
+use crate::http::middleware::{collapse_slash_runs, reader_api_responses};
 use crate::http::reader_api::MAX_FORM_FIELDS;
 use crate::models::User;
 use crate::routes;
@@ -40,7 +40,7 @@ pub fn configure() -> ApplicationBuilder {
             middleware
                 .remove::<HandleCors>()
                 .remove::<SpoofMethods>()
-                .append(collapse_leading_slashes)
+                .append(collapse_slash_runs)
                 .append(reader_api_responses);
         })
 }

@@ -1,3 +1,4 @@
+use laravel::axum::extract::OriginalUri;
 use laravel::axum::http::Uri;
 use laravel::http::{Next, header, middleware};
 use laravel::prelude::*;
@@ -119,22 +120,40 @@ pub async fn require_action_token(mut request: Request, next: Next) -> laravel::
     Ok(next.run(request).await)
 }
 
-/// Route `//reader/api/0/..` like `/reader/api/0/..`, since Newsboat joins a base URL ending in `/` with `/`...
+/// Route a path with a run of slashes, such as `//reader/api/0/..` or `/reader/api/0//tag/list`, as if
+/// each run were one slash, as the Reader API contract asks: Newsboat joins a base URL ending in `/` with
+/// `/`. The query keeps its slashes, since a stream id in `s` may name a folder with `//` in it.
 #[middleware]
-pub async fn collapse_leading_slashes(request: Request, next: Next) -> Response {
-    if !request.path().starts_with("//") {
+pub async fn collapse_slash_runs(request: Request, next: Next) -> Response {
+    if !request.path().contains("//") {
         return next.run(request).await;
     }
 
     let mut request = request.into_http();
-    let path_and_query = request
-        .uri()
-        .path_and_query()
-        .expect("a path starting with // is present");
-    let uri: Uri = format!("/{}", path_and_query.as_str().trim_start_matches('/'))
-        .parse()
-        .expect("dropping leading slashes keeps a valid path and query valid");
-    *request.uri_mut() = uri;
+    *request.uri_mut() = collapsed(request.uri());
+    // `Request::path`, and so `resembles`, reads the URI as the client sent it...
+    if let Some(OriginalUri(original)) = request.extensions_mut().get_mut::<OriginalUri>() {
+        *original = collapsed(original);
+    }
 
     next.run(Request::from_http(request)).await
+}
+
+fn collapsed(uri: &Uri) -> Uri {
+    let mut path_and_query = String::new();
+    for segment in uri.path().split('/').filter(|segment| !segment.is_empty()) {
+        path_and_query.push('/');
+        path_and_query.push_str(segment);
+    }
+    if path_and_query.is_empty() || uri.path().ends_with('/') {
+        path_and_query.push('/');
+    }
+    if let Some(query) = uri.query() {
+        path_and_query.push('?');
+        path_and_query.push_str(query);
+    }
+
+    path_and_query
+        .parse()
+        .expect("collapsing slash runs keeps a valid path and query valid")
 }
