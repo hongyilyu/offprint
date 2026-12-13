@@ -121,10 +121,15 @@ async fn streams_select_a_feed_a_folder_starred_or_unread_entries(app: Applicati
     for nothing in [
         format!("feed={}", library.bob_feed.id),
         "folder=Empty".to_owned(),
-        "folder=a%00b".to_owned(),
         "feed=999999999".to_owned(),
     ] {
         assert_eq!(get(nothing.clone()).await, Vec::<i64>::new(), "{nothing}");
+    }
+    for refused in ["folder=", "folder=%20%20", "folder=..", "folder=a%00b"] {
+        app.get(format!("/web-api/entries?{refused}"))
+            .acting_as(&library.alice)
+            .await
+            .assert_invalid_messages(&[("folder", "A folder name can't be empty")]);
     }
 }
 
@@ -271,8 +276,8 @@ async fn marking_another_feed_or_the_starred_page_read_touches_only_those_entrie
     Ok(())
 }
 
-/// Marking every entry read can't be undone, so a write names its stream, `all` included, and one that
-/// names none, or a blank folder, is refused.
+/// Marking every entry read can't be undone, so a write names one stream, `all` included, and one that
+/// names none or more than one, or a blank folder, is refused.
 #[laravel::test]
 async fn marking_read_names_its_stream_or_is_refused(app: Application) -> laravel::Result<()> {
     let library = library().await;
@@ -283,6 +288,12 @@ async fn marking_read_names_its_stream_or_is_refused(app: Application) -> larave
         (json!({ "feed": null, "cutoff": cutoff }), "all"),
         (json!({ "all": false, "cutoff": cutoff }), "all"),
         (json!({ "folder": "  ", "cutoff": cutoff }), "folder"),
+        (json!({ "all": true, "feed": library.blog.id, "cutoff": cutoff }), "all"),
+        (
+            json!({ "feed": library.blog.id, "starred": true, "cutoff": cutoff }),
+            "all",
+        ),
+        (json!({ "folder": "Tech", "all": true, "cutoff": cutoff }), "all"),
     ] {
         app.post("/web-api/stream-reads")
             .acting_as(&library.alice)

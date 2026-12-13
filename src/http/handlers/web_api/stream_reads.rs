@@ -5,10 +5,11 @@ use laravel::validation::invalid;
 
 use super::folder_name;
 use crate::actions::entry_states;
+use crate::actions::streams::{Scope, Selection};
 use crate::models::User;
 
 /// Mark a reader page's stream read: every unread entry that arrived by `cutoff`, the `as_of` of the page
-/// the reader saw. The stream is named: a feed, a folder, the starred page, or `all: true`, since marking
+/// the reader saw. One stream is named: a feed, a folder, the starred page, or `all: true`, since marking
 /// every entry read can't be undone.
 #[laravel::input]
 #[validate(authenticated)]
@@ -27,13 +28,18 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<StreamRead>,
 ) -> laravel::Result<NoContent> {
-    if let Some(name) = &input.folder {
-        folder_name("folder", name)?;
-    }
-    if input.feed.is_none() && input.folder.is_none() && !input.starred && !input.all {
-        invalid!(all => "Name the stream to mark read: a feed, a folder, the starred page, or all.");
-    }
-    let selection = super::stream(input.feed, input.folder, input.starred);
+    let folder = input
+        .folder
+        .as_deref()
+        .map(|name| folder_name("folder", name))
+        .transpose()?;
+    let selection = match (input.feed, folder, input.starred, input.all) {
+        (Some(feed_id), None, false, false) => Selection::of(Scope::Feed(feed_id)),
+        (None, Some(name), false, false) => Selection::of(Scope::Folder(name)),
+        (None, None, true, false) => Selection::of(Scope::All).starred(true),
+        (None, None, false, true) => Selection::of(Scope::All),
+        _ => invalid!(all => "Name one stream to mark read: a feed, a folder, the starred page, or all."),
+    };
     entry_states::mark_read(user.id, &selection, input.cutoff).await?;
 
     Ok(NoContent)

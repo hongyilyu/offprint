@@ -2,7 +2,8 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::actions::streams::{self, EntrySummary, Order, Window};
+use super::folder_name;
+use crate::actions::streams::{self, EntrySummary, Order, Scope, Selection, Window};
 use crate::models::User;
 
 const PAGE_SIZE: usize = 50;
@@ -27,17 +28,30 @@ pub struct EntryFilters {
     after: Option<i64>,
 }
 
+/// One feed's entries, one folder's or every subscription's, and only starred ones on the starred page. A
+/// feed or folder the account doesn't have selects nothing, and a name no folder can have is refused.
 pub async fn index(
     Authenticated(user): Authenticated<User>,
     Query(filters): Query<EntryFilters>,
 ) -> laravel::Result<Json<EntryPage>> {
     let as_of = laravel::now().timestamp();
-    let selection = super::stream(filters.feed, filters.folder, filters.starred);
-    let selection = if filters.unread {
-        selection.read(false)
-    } else {
-        selection
+    let folder = filters
+        .folder
+        .as_deref()
+        .map(|name| folder_name("folder", name))
+        .transpose()?;
+    let scope = match (filters.feed, folder) {
+        (Some(feed_id), _) => Scope::Feed(feed_id),
+        (None, Some(name)) => Scope::Folder(name),
+        (None, None) => Scope::All,
     };
+    let mut selection = Selection::of(scope);
+    if filters.starred {
+        selection = selection.starred(true);
+    }
+    if filters.unread {
+        selection = selection.read(false);
+    }
     let window = Window {
         order: Order::NewestFirst,
         since: None,
