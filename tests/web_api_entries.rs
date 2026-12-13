@@ -347,7 +347,7 @@ async fn a_star_in_the_browser_reaches_the_native_client_and_back(app: Applicati
     let other = &library.items[1];
     app.post("/reader/api/0/edit-tag")
         .reader(&auth)
-        .form_body(format!("i={}&a={STARRED}&r={STARRED}", long_id(library.items[4].id)))
+        .form_body(format!("i={}&r={STARRED}", long_id(library.items[4].id)))
         .await
         .assert_ok();
     app.post("/reader/api/0/edit-tag")

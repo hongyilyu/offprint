@@ -31,6 +31,15 @@ async fn the_account_password_signs_the_browser_in_and_out(app: Application) -> 
 }
 
 #[laravel::test]
+async fn a_guest_gets_a_json_401_from_reading_or_ending_a_session(app: Application) {
+    for (method, path) in [("GET", "/web-api/session"), ("DELETE", "/web-api/session")] {
+        let response = app.request(method.parse().unwrap(), path).await;
+
+        assert_json_error(&response, 401, &format!("guest {method} {path}"));
+    }
+}
+
+#[laravel::test]
 async fn a_wrong_password_or_an_app_password_is_a_validation_error(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() { email: "alice@example.org", password: "browser password" }).await?;
     let app_password = app_passwords::issue(&user, "phone").await?;

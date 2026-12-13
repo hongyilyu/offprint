@@ -12,7 +12,7 @@ use laravel::task;
 use laravel::testing::prelude::*;
 use support::{Client, assert_bad_request, assert_json_error, assert_ok_body, library, parser};
 
-/// Every endpoint here, with a body for the ones that write.
+/// Every endpoint here, with a body for the ones that write. `{feed}` stands for a feed's id.
 const ENDPOINTS: [(&str, &str, Option<&str>); 7] = [
     ("GET", "/web-api/subscriptions", None),
     (
@@ -20,8 +20,8 @@ const ENDPOINTS: [(&str, &str, Option<&str>); 7] = [
         "/web-api/subscriptions",
         Some(r#"{"url":"https://example.org/new.xml"}"#),
     ),
-    ("PATCH", "/web-api/subscriptions/1", Some(r#"{"title":"Renamed"}"#)),
-    ("DELETE", "/web-api/subscriptions/1", None),
+    ("PATCH", "/web-api/subscriptions/{feed}", Some(r#"{"title":"Renamed"}"#)),
+    ("DELETE", "/web-api/subscriptions/{feed}", None),
     ("GET", "/web-api/folders", None),
     ("PATCH", "/web-api/folders/Tech", Some(r#"{"name":"Renamed"}"#)),
     ("DELETE", "/web-api/folders/Tech", None),
@@ -30,8 +30,9 @@ const ENDPOINTS: [(&str, &str, Option<&str>); 7] = [
 #[laravel::test]
 async fn a_guest_gets_a_json_401_from_every_endpoint(app: Application) {
     for (method, path, body) in ENDPOINTS {
+        let path = path.replace("{feed}", "1");
         let response = app
-            .request(method.parse().unwrap(), path)
+            .request(method.parse().unwrap(), &path)
             .header("content-type", "application/json")
             .body(body.unwrap_or_default())
             .await;
@@ -43,7 +44,7 @@ async fn a_guest_gets_a_json_401_from_every_endpoint(app: Application) {
 #[laravel::test]
 async fn a_cross_site_write_without_the_xsrf_token_changes_nothing(app: Application) -> laravel::Result<()> {
     let library = library().await;
-    let path = |path: &str| path.replace("/1", &format!("/{}", library.blog.id));
+    let path = |path: &str| path.replace("{feed}", &library.blog.id.to_string());
 
     for (method, raw_path, body) in ENDPOINTS.into_iter().filter(|(method, ..)| *method != "GET") {
         let path = path(raw_path);
