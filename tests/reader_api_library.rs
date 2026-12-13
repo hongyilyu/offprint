@@ -117,6 +117,7 @@ async fn subscription_list_shows_the_accounts_own_titles_and_folders(app: Applic
         .reader(&auth)
         .await
         .assert_ok()
+        .assert_header("content-type", "application/json; charset=UTF-8")
         .assert_exact_json(json!({ "subscriptions": [
             {
                 "id": format!("feed/{}", news.id),
