@@ -105,6 +105,29 @@ async fn client_login_failures_are_rate_limited(app: Application) -> laravel::Re
 }
 
 #[laravel::test]
+async fn a_successful_login_clears_earlier_failures(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { email: "alice@example.org" }).await?;
+    let secret = app_passwords::issue(&user, "phone").await?;
+    let attempt = async |passwd: &str| {
+        app.post("/accounts/ClientLogin")
+            .form_body(format!("Email=alice%40example.org&Passwd={passwd}"))
+            .await
+    };
+
+    for _ in 0..9 {
+        assert_unauthorized(&attempt("wrong").await);
+    }
+    attempt(&secret).await.assert_ok();
+    for _ in 0..9 {
+        assert_unauthorized(&attempt("wrong").await);
+    }
+
+    attempt(&secret).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn every_device_signing_in_with_an_app_password_gets_the_same_working_token(
     app: Application,
 ) -> laravel::Result<()> {

@@ -23,6 +23,7 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
         rate_limit::hit(&key, limit).await?;
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     };
+    rate_limit::clear(&key).await?;
 
     Ok(text(StatusCode::OK, format!("SID={token}\nLSID=null\nAuth={token}\n")))
 }
