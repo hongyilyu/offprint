@@ -42,6 +42,26 @@ async fn restore(user: &User, states: &[StoredState]) {
     }
 }
 
+async fn unread_counts(app: &Application, auth: &str) -> BTreeMap<String, i64> {
+    app.get("/reader/api/0/unread-count").reader(auth).await.json()["unreadcounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| (row["id"].as_str().unwrap().to_owned(), row["count"].as_i64().unwrap()))
+        .collect()
+}
+
+async fn unread_ids(app: &Application, auth: &str, scope: &str) -> BTreeSet<i64> {
+    item_refs(
+        &app.get(format!("/reader/api/0/stream/items/ids?n=10000&s={scope}&xt={READ}"))
+            .reader(auth)
+            .await,
+    )
+    .iter()
+    .map(|id| id.parse().unwrap())
+    .collect()
+}
+
 fn read_ids(states: &[StoredState]) -> BTreeSet<i64> {
     states
         .iter()
@@ -65,12 +85,7 @@ async fn every_scope_counts_lists_and_marks_the_same_unread_entries(app: Applica
     for user in [&alice, &bob] {
         let auth = sign_in(&app, user).await;
         let get = async |path: &str| app.get(path).reader(&auth).await.json();
-        let counts: BTreeMap<String, i64> = get("/reader/api/0/unread-count").await["unreadcounts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| (row["id"].as_str().unwrap().to_owned(), row["count"].as_i64().unwrap()))
-            .collect();
+        let counts = unread_counts(&app, &auth).await;
         let feeds = get("/reader/api/0/subscription/list").await["subscriptions"]
             .as_array()
             .unwrap()
@@ -100,14 +115,7 @@ async fn every_scope_counts_lists_and_marks_the_same_unread_entries(app: Applica
         assert_eq!(scopes.len(), if user.id == alice.id { 6 } else { 4 });
 
         for (scope, counted) in scopes {
-            let unread: BTreeSet<i64> = item_refs(
-                &app.get(format!("/reader/api/0/stream/items/ids?n=10000&s={scope}&xt={READ}"))
-                    .reader(&auth)
-                    .await,
-            )
-            .iter()
-            .map(|id| id.parse().unwrap())
-            .collect();
+            let unread = unread_ids(&app, &auth, &scope).await;
             if let Some(count) = counted {
                 assert_eq!(count, unread.len() as i64, "{scope} for {}", user.email);
             }
@@ -123,6 +131,20 @@ async fn every_scope_counts_lists_and_marks_the_same_unread_entries(app: Applica
                 .copied()
                 .collect();
             assert_eq!(marked, unread, "{scope} for {}", user.email);
+            if counted.is_some() {
+                let after = unread_counts(&app, &auth).await;
+                assert_eq!(
+                    after.get(&scope).copied().unwrap_or_default(),
+                    0,
+                    "{scope} for {}",
+                    user.email
+                );
+            }
+            assert!(
+                unread_ids(&app, &auth, &scope).await.is_empty(),
+                "{scope} for {}",
+                user.email
+            );
 
             restore(user, &before).await;
         }
