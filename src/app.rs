@@ -2,7 +2,7 @@ use laravel::foundation::ApplicationBuilder;
 use laravel::http::middleware::HandleCors;
 use laravel::{Application, model};
 
-use crate::http::middleware::collapse_leading_slashes;
+use crate::http::middleware::{collapse_leading_slashes, reader_api_responses};
 use crate::http::reader_api::MAX_FORM_FIELDS;
 use crate::models::User;
 use crate::routes;
@@ -27,7 +27,10 @@ pub fn configure() -> ApplicationBuilder {
                 .health("/up");
         })
         .with_middleware(|middleware, _| {
-            middleware.remove::<HandleCors>().append(collapse_leading_slashes);
+            middleware
+                .remove::<HandleCors>()
+                .append(collapse_leading_slashes)
+                .append(reader_api_responses);
         })
 }
 

@@ -2,6 +2,7 @@ mod support;
 
 use app::actions::app_passwords;
 use app::models::User;
+use laravel::http::Method;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use support::{ReaderRequest, sign_in};
@@ -259,6 +260,47 @@ async fn unknown_reader_api_paths_are_api_errors(app: Application) -> laravel::R
 }
 
 #[laravel::test]
+async fn the_bare_api_prefix_and_wrong_methods_get_api_errors_not_html(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let auth = sign_in(&app, &user).await;
+
+    for (method, path) in [
+        (Method::GET, "/reader/api/0"),
+        (Method::POST, "/reader/api/0/"),
+        (Method::GET, "/reader/api/0/edit-tag"),
+        (Method::DELETE, "/reader/api/0/token"),
+        (Method::GET, "/reader/api/1/token"),
+    ] {
+        assert_unauthorized(&app.request(method.clone(), path).await);
+
+        let response = app.request(method.clone(), path).reader(&auth).await;
+        assert_bad_request(&response, &format!("{method} {path}"));
+    }
+
+    for method in [Method::GET, Method::PUT] {
+        for request in [
+            app.request(method.clone(), "/accounts/ClientLogin"),
+            app.request(method.clone(), "/accounts/ClientLogin").reader(&auth),
+        ] {
+            assert_bad_request(&request.await, &format!("{method} /accounts/ClientLogin"));
+        }
+    }
+
+    Ok(())
+}
+
+fn assert_bad_request(response: &laravel::testing::TestResponse, request: &str) {
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{request}");
+    response
+        .assert_header("content-type", "text/plain; charset=UTF-8")
+        .assert_header(
+            "content-security-policy",
+            "default-src 'none'; frame-ancestors 'none'; sandbox",
+        );
+    assert_eq!(response.text(), "Bad Request!", "{request}");
+}
+
+#[laravel::test]
 async fn other_unknown_paths_keep_the_web_not_found_page(app: Application) {
     app.get("/no-such-page")
         .await
@@ -313,6 +355,10 @@ fn assert_unauthorized(response: &laravel::testing::TestResponse) {
     response
         .assert_unauthorized()
         .assert_header("content-type", "text/plain; charset=UTF-8")
+        .assert_header(
+            "content-security-policy",
+            "default-src 'none'; frame-ancestors 'none'; sandbox",
+        )
         .assert_header("google-bad-token", "true")
         .assert_header("x-reader-google-bad-token", "true");
     assert_eq!(response.text(), "Unauthorized!");

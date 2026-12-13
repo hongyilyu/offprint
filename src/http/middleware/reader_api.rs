@@ -1,20 +1,34 @@
 use laravel::http::{Next, header, middleware};
 use laravel::prelude::*;
 
+use crate::actions::app_passwords;
 use crate::http::guards::google_login_token;
-use crate::http::reader_api::{Form, accepts_action_token, text};
+use crate::http::reader_api::{Form, accepts_action_token, bad_request, text};
 
-/// Give every Reader API response the Google Reader 401 shape, a UTF-8 charset on JSON, and a policy that keeps
-/// browsers from rendering it. The framework's `SecurityHeaders` already sends `nosniff`.
+/// Give every response under `/accounts/` and `/reader/api/` the Reader API's shapes: the Google Reader 401,
+/// a UTF-8 charset on JSON, and a policy that keeps browsers from rendering it. The framework's
+/// `SecurityHeaders` already sends `nosniff`.
+///
+/// It runs globally because the router answers a wrong method (405) itself, before any route's
+/// middleware or guard, so this is the only place that sees that response.
 #[middleware]
-pub async fn reader_api_responses(request: Request, next: Next) -> Response {
-    let response = next.run(request).await;
+pub async fn reader_api_responses(request: Request, next: Next) -> laravel::Result<Response> {
+    let Some(area) = Area::of(request.path()) else {
+        return Ok(next.run(request).await);
+    };
+    let auth_token = google_login_token(&request).map(str::to_owned);
 
-    let mut response = if response.status() == StatusCode::UNAUTHORIZED {
-        text(StatusCode::UNAUTHORIZED, "Unauthorized!")
-            .with_headers([("google-bad-token", "true"), ("x-reader-google-bad-token", "true")])
-    } else {
-        response
+    let response = next.run(request).await;
+    let mut response = match response.status() {
+        StatusCode::UNAUTHORIZED => unauthorized(),
+        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => match area {
+            Area::Accounts => bad_request(),
+            Area::Reader => match auth_token {
+                Some(token) if app_passwords::user_for_token(&token).await?.is_some() => bad_request(),
+                _ => unauthorized(),
+            },
+        },
+        _ => response,
     };
 
     if response
@@ -28,10 +42,38 @@ pub async fn reader_api_responses(request: Request, next: Next) -> Response {
         );
     }
 
-    response.with_headers([(
+    Ok(response.with_headers([(
         "content-security-policy",
         "default-src 'none'; frame-ancestors 'none'; sandbox",
-    )])
+    )]))
+}
+
+/// The part of the Reader API a path is under: sign-in, which needs no token, or the authenticated API.
+enum Area {
+    Accounts,
+    Reader,
+}
+
+impl Area {
+    fn of(path: &str) -> Option<Self> {
+        let under = |prefix: &str| {
+            path.strip_prefix(prefix)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+
+        if under("/accounts") {
+            Some(Self::Accounts)
+        } else if under("/reader/api") {
+            Some(Self::Reader)
+        } else {
+            None
+        }
+    }
+}
+
+fn unauthorized() -> Response {
+    text(StatusCode::UNAUTHORIZED, "Unauthorized!")
+        .with_headers([("google-bad-token", "true"), ("x-reader-google-bad-token", "true")])
 }
 
 /// Turn a write away with the Google Reader 401 when it sends a `T` other than the one `/token` issued.
