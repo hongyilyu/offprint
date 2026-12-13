@@ -90,14 +90,7 @@ pub async fn store(
         .map(|name| folder_name("folder", name))
         .transpose()?;
 
-    let subscribed = subscriptions::subscribe(user.id, &url, None).await?;
-    if let Some(folder) = folder {
-        let change = Change {
-            leave: None,
-            file: Filing::In(folder),
-        };
-        subscriptions::change(user.id, &[(subscribed.feed_id, None)], &change).await?;
-    }
+    let subscribed = subscriptions::subscribe(user.id, &url, folder.as_ref()).await?;
 
     Ok(Created(Subscribed {
         feed_id: subscribed.feed_id,

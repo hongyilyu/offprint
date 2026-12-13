@@ -296,6 +296,39 @@ async fn subscribing_shares_one_feed_per_url_and_files_it_in_a_folder(app: Appli
     Ok(())
 }
 
+/// Subscribing and filing commit together, so a subscription never exists without the folder it was
+/// asked for.
+#[laravel::test]
+async fn a_subscription_that_cannot_be_filed_is_not_made(app: Application) -> laravel::Result<()> {
+    let library = library().await;
+    db::query!(
+        "CREATE FUNCTION refuse_folders() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'no new folders'; END $$"
+    )
+    .statement()
+    .await?;
+    db::query!("CREATE TRIGGER refuse_folders BEFORE INSERT ON folders FOR EACH ROW EXECUTE FUNCTION refuse_folders()")
+        .statement()
+        .await?;
+
+    app.post("/web-api/subscriptions")
+        .acting_as(&library.alice)
+        .json(json!({ "url": "https://example.org/new.xml", "folder": "News" }))
+        .await
+        .assert_server_error();
+
+    let feed = Feed::first_where(Feed::url.eq("https://example.org/new.xml"))
+        .await?
+        .unwrap();
+    app.assert_database_missing(
+        "subscriptions",
+        json!({ "user_id": library.alice.id, "feed_id": feed.id }),
+    )
+    .await;
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn only_public_web_feed_urls_can_be_subscribed_to(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
