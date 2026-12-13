@@ -100,8 +100,12 @@ async fn poller_lock() -> laravel::Result<Option<Transaction<'static>>> {
         .scalar::<bool>()
         .await?
         .unwrap_or(false);
+    if !acquired {
+        lock.rollback().await?;
+        return Ok(None);
+    }
 
-    Ok(acquired.then_some(lock))
+    Ok(Some(lock))
 }
 
 struct EntryRow<'a> {
