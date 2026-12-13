@@ -1,6 +1,7 @@
 use app::actions::app_passwords;
-use app::models::{AppPassword, User};
+use app::models::{AppPassword, Feed, Subscription, User};
 use laravel::hash;
+use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -161,4 +162,47 @@ async fn commands_for_an_unknown_email_fail(app: Application) {
         .await
         .assert_failed()
         .assert_error_output_contains("No account has the email");
+}
+
+#[laravel::test]
+async fn feeds_refresh_polls_due_feeds_or_one_feed_on_demand(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let due = create!(Feed::factory() {
+        url: "https://due.example.org/feed.xml",
+        next_fetch_at: laravel::now().timestamp() - 1.hour(),
+    })
+    .await?;
+    create!(Subscription {
+        user: &user,
+        feed: &due
+    })
+    .await?;
+    let unsubscribed = create!(Feed::factory() { url: "https://alone.example.org/feed.xml" }).await?;
+    let http = client::fake()
+        .with(
+            "due.example.org/*",
+            r#"<rss version="2.0"><channel><title>Due</title><item><guid>a</guid><title>A</title></item></channel></rss>"#,
+        )
+        .with("alone.example.org/*", 404);
+
+    app.command("feeds:refresh")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Refreshed 1 due feeds.");
+    http.assert_sent_count(1);
+    assert_eq!(Feed::find(due.id).await?.unwrap().title, "Due");
+
+    app.command(&format!("feeds:refresh --feed={}", unsubscribed.id))
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("the server answered 404");
+    http.assert_sent_count(2);
+    assert_eq!(Feed::find(unsubscribed.id).await?.unwrap().failure_count, 1);
+
+    app.command("feeds:refresh --feed=999999999")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("No feed has the id 999999999.");
+
+    Ok(())
 }
