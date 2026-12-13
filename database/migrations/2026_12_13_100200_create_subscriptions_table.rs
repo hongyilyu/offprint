@@ -9,6 +9,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.timestamps();
 
             table.unique(["user_id", "name"]);
+            table.unique(["id", "user_id"]);
         })
         .await?;
 
@@ -17,7 +18,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.id();
             table.foreign_id("user_id").constrained().cascade_on_delete();
             table.foreign_id("feed_id").constrained().cascade_on_delete();
-            table.foreign_id("folder_id").nullable().constrained().null_on_delete();
+            table.foreign_id("folder_id").nullable();
             table.text("title").nullable();
             table.timestamps();
 
@@ -25,6 +26,15 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.index(["feed_id"]);
         })
         .await?;
+
+    // The folder must belong to the subscriber, and deleting it unfiles the subscription. The schema
+    // builder's null_on_delete would null user_id too, so the column list (PostgreSQL 15+) is raw SQL.
+    tx.query(
+        "ALTER TABLE subscriptions ADD CONSTRAINT subscriptions_folder_id_user_id_foreign
+         FOREIGN KEY (folder_id, user_id) REFERENCES folders (id, user_id) ON DELETE SET NULL (folder_id)",
+    )
+    .statement()
+    .await?;
 
     tx.schema()
         .create("entry_states", |table| {
@@ -36,6 +46,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.timestamp("updated_at");
 
             table.primary(["user_id", "entry_id"]);
+            table.index(["entry_id"]);
         })
         .await
 }
