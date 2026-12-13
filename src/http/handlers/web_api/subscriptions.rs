@@ -108,8 +108,13 @@ pub async fn update(
         .present()
         .map(|title| subscription_title("title", title))
         .transpose()?;
-    let file = match input.folder.present() {
-        Some(Some(name)) => Filing::In(folder_name("folder", name)?),
+    let folder = input
+        .folder
+        .present()
+        .map(|name| name.as_deref().map(|name| folder_name("folder", name)).transpose())
+        .transpose()?;
+    let file = match &folder {
+        Some(Some(name)) => Filing::In(name),
         Some(None) => Filing::Unfile,
         None => Filing::Keep,
     };

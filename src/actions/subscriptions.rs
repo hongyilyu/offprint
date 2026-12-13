@@ -132,7 +132,7 @@ pub async fn subscribe(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>)
         if let Some(name) = folder {
             let file = Change {
                 leave: None,
-                file: Filing::In(name.clone()),
+                file: Filing::In(name),
             };
             change(user_id, &[(feed_id, None)], &file).await?;
         }
@@ -221,16 +221,16 @@ impl SubscriptionTitle {
 #[derive(Debug)]
 pub struct Change<'a> {
     pub leave: Option<&'a FolderName>,
-    pub file: Filing,
+    pub file: Filing<'a>,
 }
 
 /// Where a change files subscriptions. A subscription is in at most one folder, so filing it in one takes
 /// it out of any other.
 #[derive(Debug)]
-pub enum Filing {
+pub enum Filing<'a> {
     Keep,
     Unfile,
-    In(FolderName),
+    In(&'a FolderName),
 }
 
 /// Apply the change to the account's subscriptions to these feeds in Google Reader's order: leave a
@@ -269,7 +269,7 @@ pub async fn change(
             .update()
             .await?;
         }
-        match &change.file {
+        match change.file {
             Filing::Keep => {}
             Filing::Unfile => file(user_id, &feed_ids, None).await?,
             Filing::In(name) => file(user_id, &feed_ids, Some(folders::find_or_create(user_id, name).await?)).await?,
