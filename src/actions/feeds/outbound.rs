@@ -173,7 +173,7 @@ async fn read_capped(response: client::StreamedResponse) -> Result<Vec<u8>, Fetc
 
 /// The client every feed fetch uses: no redirects of its own (each hop is checked here), no proxy
 /// from the environment, no transport retries, and only public addresses from DNS.
-fn feed_client() -> &'static Client {
+pub fn feed_client() -> &'static Client {
     static CLIENT: LazyLock<Client> = LazyLock::new(|| {
         Client::new()
             .user_agent(concat!("offprint/", env!("CARGO_PKG_VERSION")))

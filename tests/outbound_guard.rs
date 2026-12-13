@@ -1,7 +1,9 @@
-use std::net::SocketAddr;
+use std::io::ErrorKind;
+use std::net::{SocketAddr, TcpListener};
 
-use app::actions::feeds::outbound::{Blocked, PublicResolver, check, is_public};
+use app::actions::feeds::outbound::{Blocked, PublicResolver, check, feed_client, is_public};
 use laravel::http::client::reqwest::dns::Resolve;
+use laravel::testing::prelude::*;
 use url::Url;
 
 #[test]
@@ -119,11 +121,29 @@ fn urls_need_a_web_scheme_and_a_host_that_may_be_public() {
 }
 
 #[tokio::test]
-async fn a_name_the_system_resolves_to_loopback_is_refused_when_connecting() {
+async fn the_public_resolver_drops_every_loopback_address_of_a_name() {
     let system: Vec<SocketAddr> = tokio::net::lookup_host(("localhost", 0)).await.unwrap().collect();
     assert!(!system.is_empty() && system.iter().all(|address| address.ip().is_loopback()));
 
     let resolved = PublicResolver.resolve("localhost".parse().unwrap()).await;
 
     assert!(resolved.is_err());
+}
+
+#[laravel::test]
+async fn the_feed_client_never_connects_to_a_name_that_resolves_to_loopback(_app: Application) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    let sent = feed_client().get(format!("http://localhost:{port}/feed.xml")).await;
+
+    assert!(sent.is_err(), "{sent:?}");
+    let accepted = listener.accept();
+    assert!(
+        accepted
+            .as_ref()
+            .is_err_and(|error| error.kind() == ErrorKind::WouldBlock),
+        "the listener on 127.0.0.1:{port} saw a connection: {accepted:?}"
+    );
 }
