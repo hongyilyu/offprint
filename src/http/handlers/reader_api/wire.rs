@@ -21,7 +21,7 @@ const MAX_SUMMARY_BYTES: usize = 500_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamId {
     Feed(i64),
-    Label(String),
+    Label(FolderName),
     ReadingList,
     Read,
     Unread,
@@ -37,7 +37,7 @@ impl StreamId {
 
         let rest = own_stream(raw, user_id)?;
         if let Some(name) = rest.strip_prefix("label/") {
-            return FolderName::parse(name).map(|_| Self::Label(name.to_owned()));
+            return FolderName::parse(name).map(Self::Label);
         }
 
         match rest {

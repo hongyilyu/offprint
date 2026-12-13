@@ -1,13 +1,15 @@
 use laravel::db::{self, col};
 use laravel::time::Timestamp;
 
+use crate::actions::folders::FolderName;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Scope {
     /// No entry at all, as when a stream's filters contradict each other.
     Nothing,
     All,
     Feed(i64),
-    Folder(String),
+    Folder(FolderName),
 }
 
 /// A scope narrowed by read and starred state, where `None` admits either.
