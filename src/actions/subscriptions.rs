@@ -4,6 +4,7 @@ use laravel::db;
 use url::Url;
 
 use crate::actions::feeds::outbound;
+use crate::actions::folders;
 use crate::models::Feed;
 
 #[derive(Debug, db::FromRow)]
@@ -72,15 +73,17 @@ pub async fn subscribe(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribe
     .insert()
     .await?;
 
+    // The answer starts from the feed, which is never deleted, so another device unsubscribing at
+    // this moment leaves the feed's own title rather than no row.
     let subscribed = db::query!(
-        "SELECT s.feed_id, COALESCE(s.title, f.title) AS title
-         FROM subscriptions s JOIN feeds f ON f.id = s.feed_id
-         WHERE s.user_id = {user_id} AND s.feed_id = {feed_id}"
+        "SELECT f.id AS feed_id, COALESCE(s.title, f.title) AS title
+         FROM feeds f LEFT JOIN subscriptions s ON s.feed_id = f.id AND s.user_id = {user_id}
+         WHERE f.id = {feed_id}"
     )
     .select_one_as()
     .await?;
 
-    Ok(subscribed.expect("the subscription was just written"))
+    Ok(subscribed.expect("feeds are never deleted"))
 }
 
 /// The id of the feed row for `url`, inserting it when no account has subscribed to it yet.
@@ -146,7 +149,7 @@ pub async fn change(user_id: i64, titled: &[(i64, Option<&str>)], change: &Chang
             .await?;
         }
         if let Some(name) = change.file {
-            let folder_id = folder(user_id, name).await?;
+            let folder_id = folders::find_or_create(user_id, name).await?;
             db::query!(
                 "UPDATE subscriptions SET folder_id = {folder_id}, updated_at = {now}
                  WHERE user_id = {user_id} AND feed_id IN ({...feed_ids})"
@@ -182,26 +185,4 @@ pub async fn unsubscribe(user_id: i64, feed_ids: &[i64]) -> laravel::Result<()> 
         .await?;
 
     Ok(())
-}
-
-async fn folder(user_id: i64, name: &str) -> laravel::Result<i64> {
-    let now = laravel::now().timestamp();
-
-    let inserted = db::query!(
-        "INSERT INTO folders (user_id, name, created_at, updated_at)
-         VALUES ({user_id}, {name}, {now}, {now})
-         ON CONFLICT (user_id, name) DO NOTHING
-         RETURNING id"
-    )
-    .insert_returning_id()
-    .await?;
-    if let Some(folder_id) = inserted {
-        return Ok(folder_id);
-    }
-
-    let existing = db::query!("SELECT id FROM folders WHERE user_id = {user_id} AND name = {name}")
-        .scalar::<i64>()
-        .await?;
-
-    Ok(existing.expect("a folder with this name exists after the conflicting insert"))
 }
