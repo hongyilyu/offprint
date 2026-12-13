@@ -4,6 +4,7 @@ use laravel::prelude::*;
 use laravel::{Application, model};
 
 use crate::actions::feeds;
+use crate::http::handlers::reader;
 use crate::http::middleware::{collapse_slash_runs, reader_api_errors, reader_api_responses};
 use crate::http::reader_api::MAX_FORM_FIELDS;
 use crate::models::User;
@@ -29,6 +30,7 @@ pub fn configure() -> ApplicationBuilder {
                 .web(routes::web::routes)
                 .api(routes::reader_api::routes)
                 .api_prefix("")
+                .assets("reader", reader::build())
                 .health("/up");
         })
         .with_ticks(|ticks, _| {

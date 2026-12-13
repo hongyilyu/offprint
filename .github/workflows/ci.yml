@@ -45,6 +45,15 @@ jobs:
             - name: Check formatting
               run: cargo fmt --check
 
+            # The binary embeds the web reader's build, and the shell tests load it...
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+                  cache: npm
+
+            - name: Build the web reader
+              run: npm ci && npm run build
+
             - uses: Swatinem/rust-cache@v2
               with:
                   cache-on-failure: true
