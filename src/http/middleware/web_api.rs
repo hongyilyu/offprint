@@ -1,7 +1,10 @@
+use laravel::auth::Auth;
 use laravel::http::header::{ACCEPT, CONTENT_LENGTH, CONTENT_TYPE, HeaderValue};
 use laravel::http::{Next, middleware};
 use laravel::prelude::*;
 use serde::Serialize;
+
+use crate::models::User;
 
 #[derive(Serialize)]
 struct Message {
@@ -42,4 +45,20 @@ pub async fn web_api_json(request: Request, next: Next) -> Response {
     }
 
     error
+}
+
+/// Refuse a signed-in request whose `X-Offprint-Account` names any other account than the one signed in,
+/// before its handler runs: a browser tab opened for one account must not act on another that signed in
+/// on the same browser since. A request without the header is unaffected.
+#[middleware]
+pub async fn pinned_account(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
+    if let Some(pinned) = request.header("x-offprint-account") {
+        let signed_in = auth.id().await?;
+        if signed_in.is_none_or(|id| pinned != id.to_string()) {
+            let message = "Another account is signed in.";
+            return Ok((StatusCode::CONFLICT, Json(Message { message })).into_response());
+        }
+    }
+
+    Ok(next.run(request).await)
 }

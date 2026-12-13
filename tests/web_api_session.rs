@@ -195,3 +195,82 @@ async fn signing_in_as_another_account_signs_the_first_one_out(app: Application)
 
     Ok(())
 }
+
+/// A browser tab names the account it was opened for in `X-Offprint-Account`; once another account signs
+/// in on the same browser, the tab's requests are refused before any handler runs instead of acting on the
+/// new account. Without the header nothing changes.
+#[laravel::test]
+async fn a_request_pinned_to_another_account_is_refused_before_it_runs(app: Application) -> laravel::Result<()> {
+    let library = support::library().await;
+    let alice = &library.alice;
+    let subscription = format!("/web-api/subscriptions/{}", library.blog.id);
+    let own = alice.id.to_string();
+
+    app.get("/web-api/subscriptions")
+        .acting_as(alice)
+        .header("x-offprint-account", &own)
+        .await
+        .assert_ok();
+    app.patch(&subscription)
+        .acting_as(alice)
+        .header("x-offprint-account", &own)
+        .json(json!({ "title": "Mine" }))
+        .await
+        .assert_no_content();
+
+    for other in [
+        library.bob.id.to_string(),
+        "alice".to_owned(),
+        String::new(),
+        format!("{own}0"),
+    ] {
+        app.patch(&subscription)
+            .acting_as(alice)
+            .header("x-offprint-account", &other)
+            .json(json!({ "title": "Not mine" }))
+            .await
+            .assert_status(409)
+            .assert_exact_json(json!({ "message": "Another account is signed in." }));
+    }
+    app.get("/web-api/subscriptions")
+        .acting_as(alice)
+        .await
+        .assert_json_path("subscriptions.0.title", "Mine");
+
+    let guest = app
+        .get("/web-api/subscriptions")
+        .header("x-offprint-account", &own)
+        .await;
+    assert_json_error(&guest, 401, "a guest with a pin");
+
+    Ok(())
+}
+
+/// A stale tab's sign-out doesn't sign out the account that's signed in now, and signing in ignores the
+/// header, since it's how a browser changes account.
+#[laravel::test]
+async fn a_pin_to_another_account_neither_signs_out_nor_blocks_signing_in(app: Application) -> laravel::Result<()> {
+    let alice = create!(User::factory() { email: "alice@example.org", password: "alice password" }).await?;
+    let elsewhere = (alice.id + 1).to_string();
+
+    let signed_in = app
+        .post("/web-api/session")
+        .header("x-offprint-account", &elsewhere)
+        .json(json!({ "email": "alice@example.org", "password": "alice password" }))
+        .await;
+    signed_in.assert_ok().assert_authenticated_as(&alice);
+
+    app.delete("/web-api/session")
+        .with_cookies_from(&signed_in)
+        .header("x-xsrf-token", xsrf_token(&signed_in))
+        .header("x-offprint-account", &elsewhere)
+        .await
+        .assert_status(409);
+    app.get("/web-api/session")
+        .with_cookies_from(&signed_in)
+        .await
+        .assert_ok()
+        .assert_json_path("user.id", alice.id);
+
+    Ok(())
+}
