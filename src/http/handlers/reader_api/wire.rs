@@ -15,6 +15,8 @@ pub const STARRED: &str = "user/-/state/com.google/starred";
 
 const LONG_ITEM_ID_PREFIX: &str = "tag:google.com,2005:reader/item/";
 const MAX_SUMMARY_BYTES: usize = 500_000;
+/// The longest folder name, so a name always fits the unique index on `folders (user_id, name)`.
+const MAX_LABEL_CHARS: usize = 255;
 
 /// A stream id the API recognizes, after resolving the account's own `user/<id>/` to `user/-/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,15 +36,9 @@ impl StreamId {
             return positive_decimal(id).map(Self::Feed);
         }
 
-        let (owner, rest) = raw.strip_prefix("user/")?.split_once('/')?;
-        if owner != "-" && owner != user_id.to_string() {
-            return None;
-        }
-
+        let rest = own_stream(raw, user_id)?;
         if let Some(name) = rest.strip_prefix("label/") {
-            return sql_text(name)
-                .filter(|name| !name.is_empty())
-                .map(|name| Self::Label(name.to_owned()));
+            return folder_name(name).map(|name| Self::Label(name.to_owned()));
         }
 
         match rest {
@@ -71,12 +67,34 @@ impl StreamId {
     }
 }
 
-/// The folder a label stream names, or `None` for any other stream.
-pub fn label(raw: Option<&str>, user_id: i64) -> Option<String> {
-    match StreamId::parse(raw?, user_id)? {
-        StreamId::Label(name) => Some(name),
-        _ => None,
-    }
+/// A label stream whose name no folder can have.
+#[derive(Debug)]
+pub struct UnstorableLabel;
+
+/// The folder a label stream names: `Ok(None)` for no value or another kind of stream, and `Err` for a
+/// label whose name is empty, longer than 255 characters or holds a NUL.
+pub fn label(raw: Option<&str>, user_id: i64) -> Result<Option<String>, UnstorableLabel> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let Some(name) = own_stream(raw, user_id).and_then(|rest| rest.strip_prefix("label/")) else {
+        return Ok(None);
+    };
+
+    folder_name(name)
+        .map(|name| Some(name.to_owned()))
+        .ok_or(UnstorableLabel)
+}
+
+/// What follows `user/-/` or the account's own `user/<id>/` in a stream id.
+fn own_stream(raw: &str, user_id: i64) -> Option<&str> {
+    let (owner, rest) = raw.strip_prefix("user/")?.split_once('/')?;
+
+    (owner == "-" || owner == user_id.to_string()).then_some(rest)
+}
+
+fn folder_name(name: &str) -> Option<&str> {
+    sql_text(name).filter(|name| !name.is_empty() && name.chars().count() <= MAX_LABEL_CHARS)
 }
 
 /// The entries a stream id in `s` or the path selects, or `None` when it isn't a stream the API reads.

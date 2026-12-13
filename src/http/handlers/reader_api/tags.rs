@@ -44,7 +44,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 /// onto the name of another of its folders, is a bad request.
 pub async fn update(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let form = Form::of(&request);
-    let (Some(from), Some(to)) = (label(form.first("s"), user.id), label(form.first("dest"), user.id)) else {
+    let (Ok(Some(from)), Ok(Some(to))) = (label(form.first("s"), user.id), label(form.first("dest"), user.id)) else {
         return Ok(bad_request());
     };
 
@@ -62,7 +62,7 @@ pub async fn update(Authenticated(user): Authenticated<User>, request: Request) 
 /// with `&`, `+` or `%`: `News & Politics` decodes as `News `. The raw rest of the body is tried first,
 /// and decoded names are only trimmed of a line break, so a misread never matches another folder.
 pub async fn destroy(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
-    if let Some(name) = label(unencoded_last_stream(&request), user.id)
+    if let Ok(Some(name)) = label(unencoded_last_stream(&request), user.id)
         && folders::delete(user.id, &[&name]).await? > 0
     {
         return Ok(ok());
@@ -71,7 +71,11 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, request: Request)
     let form = Form::of(&request);
     let names: Option<Vec<String>> = form
         .all("s")
-        .map(|stream| label(Some(stream.trim_end_matches(['\r', '\n'])), user.id))
+        .map(|stream| {
+            label(Some(stream.trim_end_matches(['\r', '\n'])), user.id)
+                .ok()
+                .flatten()
+        })
         .collect();
     let Some(names) = names.filter(|names| !names.is_empty()) else {
         return Ok(bad_request());

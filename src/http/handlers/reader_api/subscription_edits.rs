@@ -24,11 +24,14 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
 /// every feed or none. A feed the account doesn't subscribe to is a bad request, as in FreshRSS and
 /// Miniflux.
 async fn edit(user: &User, streams: &[&str], form: &Form) -> laravel::Result<Response> {
-    let (Some(feed_ids), Some(titles)) = (feeds(streams, user.id), titles(form)) else {
+    let (Some(feed_ids), Some(titles), Ok(leave), Ok(file)) = (
+        feeds(streams, user.id),
+        titles(form),
+        label(form.first("r"), user.id),
+        label(form.first("a"), user.id),
+    ) else {
         return Ok(bad_request());
     };
-    let leave = label(form.first("r"), user.id);
-    let file = label(form.first("a"), user.id);
     let titled: Vec<(i64, Option<&str>)> = feed_ids
         .into_iter()
         .enumerate()

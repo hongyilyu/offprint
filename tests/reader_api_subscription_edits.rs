@@ -310,6 +310,9 @@ async fn subscription_edit_rejects_bad_requests_and_other_accounts_feeds(app: Ap
         "ac=edit&t=x".to_owned(),
         "s=user/-/label/Tech&ac=edit&t=x".to_owned(),
         format!("s={blog}&ac=edit&t=Bad%00Title"),
+        format!("s={blog}&ac=edit&a=user/-/label/Te%00ch"),
+        format!("s={blog}&ac=edit&r=user/-/label/Te%00ch"),
+        format!("s={blog}&ac=edit&a=user/-/label/"),
         "ac=subscribe&s=feed/https://feeds.example.org/a.xml&t=First".to_owned(),
     ] {
         assert_bad_request(&alice.post("subscription/edit", &body).await, &body);
@@ -322,13 +325,6 @@ async fn subscription_edit_rejects_bad_requests_and_other_accounts_feeds(app: Ap
     assert_eq!(categories(&alice.subscription(&blog).await.unwrap()), ["Tech"]);
     assert_ne!(alice.subscription(&blog).await.unwrap()["title"], "Bad");
     assert_eq!(feed_count("https://feeds.example.org/a.xml").await, 0);
-
-    assert_ok_body(
-        &alice
-            .post("subscription/edit", format!("s={blog}&ac=edit&a=user/-/label/Te%00ch"))
-            .await,
-    );
-    assert_eq!(categories(&alice.subscription(&blog).await.unwrap()), ["Tech"]);
 
     Ok(())
 }
@@ -372,6 +368,58 @@ async fn an_edit_naming_one_feed_the_account_lacks_changes_none_of_them(app: App
             (Some(title), vec!["Both".to_owned()])
         );
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn folder_names_are_capped_at_255_characters_in_every_write(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let alice = Client::new(&app, &lib.alice).await;
+    let blog = format!("feed/{}", lib.blog.id);
+    let longest = "é".repeat(255);
+    let too_long = "é".repeat(256);
+    let huge = laravel::str::random(3_000);
+
+    for body in [
+        format!("s={blog}&ac=edit&a=user/-/label/{too_long}"),
+        format!("s={blog}&ac=edit&a=user/-/label/{huge}"),
+        format!("s={blog}&ac=edit&r=user/-/label/{too_long}"),
+    ] {
+        assert_bad_request(&alice.post("subscription/edit", &body).await, "subscription/edit");
+    }
+    for body in [
+        format!("s=user/-/label/Tech&dest=user/-/label/{too_long}"),
+        format!("s=user/-/label/Tech&dest=user/-/label/{huge}"),
+        format!("s=user/-/label/{too_long}&dest=user/-/label/Other"),
+    ] {
+        assert_bad_request(&alice.post("rename-tag", &body).await, "rename-tag");
+    }
+    assert_bad_request(
+        &alice.post("disable-tag", format!("s=user/-/label/{too_long}")).await,
+        "disable-tag",
+    );
+    assert_eq!(categories(&alice.subscription(&blog).await.unwrap()), ["Tech"]);
+    assert_eq!(alice.folders().await, ["user/-/label/Empty", "user/-/label/Tech"]);
+
+    assert_ok_body(
+        &alice
+            .post(
+                "subscription/edit",
+                format!("s={blog}&ac=edit&a=user/-/label/{longest}"),
+            )
+            .await,
+    );
+    assert_eq!(
+        categories(&alice.subscription(&blog).await.unwrap()),
+        [longest.as_str()]
+    );
+    assert_ok_body(
+        &alice
+            .post("rename-tag", format!("s=user/-/label/{longest}&dest=user/-/label/Long"))
+            .await,
+    );
+    assert_eq!(categories(&alice.subscription(&blog).await.unwrap()), ["Long"]);
 
     Ok(())
 }
