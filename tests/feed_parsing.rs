@@ -1,4 +1,5 @@
 use app::actions::feeds::parse::{ParsedFeed, parse};
+use laravel::prelude::*;
 use laravel::time::Timestamp;
 use url::Url;
 
@@ -11,7 +12,9 @@ fn now() -> Timestamp {
 }
 
 fn parsed(name: &str, url: &str) -> ParsedFeed {
-    parse(&fixture(name), &Url::parse(url).unwrap(), now()).unwrap()
+    let url = Url::parse(url).unwrap();
+
+    parse(&fixture(name), &url, &url, now()).unwrap()
 }
 
 fn at(time: &str) -> Option<Timestamp> {
@@ -91,6 +94,52 @@ fn entries_without_guids_get_the_same_keys_every_time() {
 }
 
 #[test]
+fn fallback_keys_ignore_the_clock_the_channel_link_and_redirects() {
+    let body = |site: &str| {
+        format!(
+            r#"<rss version="2.0"><channel><title>Moving</title><link>{site}</link>
+            <item><title>Linked</title><link>/articles/linked</link></item>
+            <item><title>Unlinked</title><description>&lt;p&gt;See &lt;a href="/related"&gt;this&lt;/a&gt;&lt;/p&gt;</description></item>
+            <item><title>Scheduled</title><pubDate>Sat, 01 Jan 2100 00:00:00 GMT</pubDate><description>Later</description></item>
+            </channel></rss>"#
+        )
+    };
+    let feed_url = Url::parse("https://feeds.example.org/feed.xml").unwrap();
+    let keys = |site: &str, fetched_from: &str, now: Timestamp| {
+        let parsed = parse(
+            body(site).as_bytes(),
+            &feed_url,
+            &Url::parse(fetched_from).unwrap(),
+            now,
+        )
+        .unwrap();
+        let keys: Vec<(String, String)> = parsed
+            .entries
+            .iter()
+            .map(|entry| (entry.title.clone(), entry.source_item_key.clone()))
+            .collect();
+        (keys, parsed)
+    };
+
+    let (first, parsed) = keys("https://site.example.org/", "https://feeds.example.org/feed.xml", now());
+    let (moved, _) = keys("https://www.example.org/", "https://cdn.example.net/feed.xml", now());
+    let (later, _) = keys(
+        "https://site.example.org/",
+        "https://feeds.example.org/feed.xml",
+        now() + 30.minutes(),
+    );
+
+    assert_eq!(first.len(), 3);
+    assert_eq!(moved, first);
+    assert_eq!(later, first);
+    let scheduled = parsed.entries.iter().find(|entry| entry.title == "Scheduled").unwrap();
+    assert_eq!(
+        scheduled.published_at, None,
+        "a date more than a day ahead is treated as absent"
+    );
+}
+
+#[test]
 fn rss_1_atom_and_json_feeds_parse_into_entries() {
     let rdf = parsed("rss1.rdf", "https://rdf.example.org/index.rdf");
     assert_eq!(rdf.title.as_deref(), Some("RDF Site"));
@@ -141,7 +190,7 @@ fn rss_1_atom_and_json_feeds_parse_into_entries() {
 }
 
 #[test]
-fn ids_too_long_to_index_are_hashed_and_dates_out_of_range_are_dropped_or_capped() {
+fn ids_too_long_to_index_are_hashed_and_dates_out_of_range_are_dropped() {
     let long_id = "x".repeat(3_000);
     let body = format!(
         r#"<rss version="2.0"><channel><title>Edge</title><link>https://edge.example.org/</link>
@@ -152,18 +201,14 @@ fn ids_too_long_to_index_are_hashed_and_dates_out_of_range_are_dropped_or_capped
         </channel></rss>"#
     );
 
-    let feed = parse(
-        body.as_bytes(),
-        &Url::parse("https://edge.example.org/rss").unwrap(),
-        now(),
-    )
-    .unwrap();
+    let url = Url::parse("https://edge.example.org/rss").unwrap();
+    let feed = parse(body.as_bytes(), &url, &url, now()).unwrap();
 
     let long = feed.entries.iter().find(|entry| entry.title == "Long").unwrap();
     assert!(long.source_item_key.starts_with("sha256:") && long.source_item_key.len() == 71);
     assert_eq!(long.published_at, None);
     let future = feed.entries.iter().find(|entry| entry.title == "Future").unwrap();
-    assert_eq!(future.published_at, at("2026-12-14T12:00:00Z"));
+    assert_eq!(future.published_at, None);
     let duplicates: Vec<&str> = feed
         .entries
         .iter()
@@ -177,6 +222,6 @@ fn ids_too_long_to_index_are_hashed_and_dates_out_of_range_are_dropped_or_capped
 fn a_response_that_is_not_a_feed_is_an_error() {
     let url = Url::parse("https://example.org/").unwrap();
 
-    assert!(parse(b"<!doctype html><html><body>Hi</body></html>", &url, now()).is_err());
-    assert!(parse(b"", &url, now()).is_err());
+    assert!(parse(b"<!doctype html><html><body>Hi</body></html>", &url, &url, now()).is_err());
+    assert!(parse(b"", &url, &url, now()).is_err());
 }

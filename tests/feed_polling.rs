@@ -174,6 +174,32 @@ async fn replaying_a_feed_keeps_ids_arrival_times_and_reading_state(app: Applica
 }
 
 #[laravel::test]
+async fn replaying_a_future_dated_entry_without_a_guid_or_link_keeps_one_unchanged_row(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let (feed, _) = due_feed("https://events.example.org/feed.xml").await;
+    let body = r#"<rss version="2.0"><channel><title>Events</title>
+        <item><title>Launch</title><pubDate>Sat, 01 Jan 2100 00:00:00 GMT</pubDate><description>Soon</description></item>
+        </channel></rss>"#;
+    let _http = client::fake().with("events.example.org/*", body);
+
+    refresh().await;
+    let first = entries_of(&feed).await;
+    app.travel(31.minutes());
+    refresh().await;
+
+    let replayed = entries_of(&feed).await;
+    assert_eq!(replayed.len(), 1, "{replayed:?}");
+    assert_eq!(
+        (replayed[0].id, replayed[0].updated_at, replayed[0].published_at),
+        (first[0].id, first[0].updated_at, None)
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_304_moves_only_the_schedule(app: Application) -> laravel::Result<()> {
     app.freeze_second();
     let (feed, _) = due_feed("https://blog.example.org/feed.xml").await;

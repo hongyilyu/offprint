@@ -10,8 +10,9 @@ use laravel::db::{self, Transaction};
 use laravel::prelude::*;
 use laravel::task;
 use laravel::time::{Span, Timestamp};
+use url::Url;
 
-use self::outbound::{Fetched, Validators};
+use self::outbound::{FetchError, Fetched, Validators};
 use self::parse::{ParsedEntry, ParsedFeed};
 
 const BATCH_SIZE: i64 = 50;
@@ -96,14 +97,16 @@ async fn update(feed: &DueFeed) -> Result<(), String> {
         last_modified: feed.last_modified.clone(),
     };
 
-    let stored = match outbound::fetch(&feed.url, &validators)
+    let feed_url = Url::parse(&feed.url).map_err(|_| FetchError::InvalidUrl.to_string())?;
+
+    let stored = match outbound::fetch(&feed_url, &validators)
         .await
         .map_err(|error| error.to_string())?
     {
         Fetched::NotModified => not_modified(feed.id).await,
         Fetched::Feed { body, url, validators } => {
             let now = laravel::now().timestamp();
-            let parsed = task::spawn_blocking(move || parse::parse(&body, &url, now))
+            let parsed = task::spawn_blocking(move || parse::parse(&body, &feed_url, &url, now))
                 .await
                 .map_err(|_| "the response isn't a feed: the parser crashed on it".to_owned())??;
             store(feed.id, &parsed, &validators).await

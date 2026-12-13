@@ -97,10 +97,8 @@ pub fn is_public(ip: IpAddr) -> bool {
 
 /// Fetch a feed, following redirects, with its body size limited after decompression and its time
 /// limited overall.
-pub async fn fetch(url: &str, validators: &Validators) -> Result<Fetched, FetchError> {
-    let url = Url::parse(url).map_err(|_| FetchError::InvalidUrl)?;
-
-    task::timeout(FETCH_TIMEOUT, follow(url, validators))
+pub async fn fetch(url: &Url, validators: &Validators) -> Result<Fetched, FetchError> {
+    task::timeout(FETCH_TIMEOUT, follow(url.clone(), validators))
         .await
         .unwrap_or(Err(FetchError::TimedOut))
 }

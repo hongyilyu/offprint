@@ -32,28 +32,29 @@ pub struct ParsedEntry {
     pub published_at: Option<Timestamp>,
 }
 
-/// Parse a feed fetched from `url`, keying each entry by its publisher's id, its link, or a hash of
-/// its content, and sanitizing its HTML.
-pub fn parse(body: &[u8], url: &Url, now: Timestamp) -> Result<ParsedFeed, String> {
+/// Parse a feed stored as `feed_url` and fetched from `fetched_from`, the URL that answered after
+/// redirects, keying each entry by its publisher's id, its link, or a hash of what it says, and
+/// sanitizing its HTML.
+pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) -> Result<ParsedFeed, String> {
     // feed-rs fills a missing id with a random UUID by default, which would store a replayed entry twice...
+    // With no base URI it leaves relative links as sent, so keys resolve them against the stored URL.
     let feed = feed_rs::parser::Builder::new()
-        .base_uri(Some(url.as_str()))
         .id_generator(|_, _, _| String::new())
         .build()
         .parse(body)
         .map_err(|error| format!("the response isn't a feed: {error}"))?;
 
-    let site_url = page_link(&feed.links, url);
-    let base = site_url
+    let site_url = page_link(&feed.links, fetched_from);
+    let site = site_url
         .as_deref()
         .and_then(|site| Url::parse(site).ok())
-        .unwrap_or_else(|| url.clone());
+        .unwrap_or_else(|| fetched_from.clone());
 
     let mut seen = HashSet::new();
     let mut entries: Vec<ParsedEntry> = feed
         .entries
         .into_iter()
-        .map(|entry| self::entry(entry, &base, now))
+        .map(|entry| self::entry(entry, feed_url, fetched_from, &site, now))
         .filter(|entry| seen.insert(entry.source_item_key.clone()))
         .collect();
     // Feeds list newest first, so undated entries keep that order reversed...
@@ -70,12 +71,7 @@ pub fn parse(body: &[u8], url: &Url, now: Timestamp) -> Result<ParsedFeed, Strin
     })
 }
 
-fn entry(entry: model::Entry, base: &Url, now: Timestamp) -> ParsedEntry {
-    let url = page_link(&entry.links, base);
-    let content_base = url
-        .as_deref()
-        .and_then(|url| Url::parse(url).ok())
-        .unwrap_or_else(|| base.clone());
+fn entry(entry: model::Entry, feed_url: &Url, fetched_from: &Url, site: &Url, now: Timestamp) -> ParsedEntry {
     let body = entry
         .content
         .and_then(|content| Some((content.body?, is_html(&content.content_type))))
@@ -84,53 +80,63 @@ fn entry(entry: model::Entry, base: &Url, now: Timestamp) -> ParsedEntry {
                 .summary
                 .map(|summary| (summary.content, is_html(&summary.content_type)))
         });
+    let dated = entry.published.or(entry.updated);
+    let source_item_key = key(
+        &entry.id,
+        page_link(&entry.links, feed_url).as_deref(),
+        entry.title.as_ref().map_or("", |title| title.content.as_str()),
+        dated.map(|at| at.timestamp_micros()),
+        body.as_ref().map_or("", |(body, _)| body.as_str()),
+    );
+
+    let url = page_link(&entry.links, fetched_from);
+    let content_base = url
+        .as_deref()
+        .and_then(|url| Url::parse(url).ok())
+        .unwrap_or_else(|| site.clone());
     let content_html = match body {
         Some((html, true)) => sanitize(&html, &content_base),
         Some((text, false)) => sanitize(&ammonia::clean_text(&text), &content_base),
         None => String::new(),
     };
-    let title = entry.title.map(|title| plain_text(&title)).unwrap_or_default();
-    let published_at = entry
-        .published
-        .or(entry.updated)
+    // A date more than a day ahead is dropped rather than capped, so it can't move with the clock.
+    let published_at = dated
         .and_then(|at| Timestamp::from_microsecond(at.timestamp_micros()).ok())
-        .filter(|at| *at >= Timestamp::UNIX_EPOCH)
-        .map(|at| at.min(now + 24.hours()));
+        .filter(|at| (Timestamp::UNIX_EPOCH..=now + 24.hours()).contains(at));
 
     ParsedEntry {
-        source_item_key: key(&entry.id, url.as_deref(), &title, published_at, &content_html),
+        source_item_key,
         author: entry
             .authors
             .into_iter()
             .map(|person| without_nul(person.name.trim()))
             .find(|name| !name.is_empty()),
         url,
-        title,
+        title: entry.title.map(|title| plain_text(&title)).unwrap_or_default(),
         content_html,
         published_at,
     }
 }
 
-/// The publisher's id, or else the entry's link, or else a hash of what the entry says. Never random,
-/// so the same entry gets the same key every time it's fetched.
-fn key(id: &str, url: Option<&str>, title: &str, published_at: Option<Timestamp>, content: &str) -> String {
+/// The publisher's id, or else the entry's link, or else a hash of what the publisher sent: the raw
+/// title, date and body, before any cleaning. Never random, and never from the clock or the URL that
+/// answered, so the same entry gets the same key every time it's fetched.
+fn key(id: &str, link: Option<&str>, title: &str, published_micros: Option<i64>, body: &str) -> String {
     let id = without_nul(id.trim());
     if !id.is_empty() {
         return capped(id);
     }
-    if let Some(url) = url {
-        return capped(url.to_owned());
+    if let Some(link) = link {
+        return capped(link.to_owned());
     }
 
-    let published = published_at
-        .map(|at| at.as_microsecond().to_string())
-        .unwrap_or_default();
+    let published = published_micros.map(|at| at.to_string()).unwrap_or_default();
     let digest = Sha256::new()
         .chain_update(title)
         .chain_update([0])
         .chain_update(published)
         .chain_update([0])
-        .chain_update(content)
+        .chain_update(body)
         .finalize();
 
     format!("sha256:{}", hex::encode(digest))
