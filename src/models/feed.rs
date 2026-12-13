@@ -19,6 +19,8 @@ pub struct Feed {
     pub last_error: Option<String>,
     pub failure_kind: Option<FailureKind>,
     pub failing_since: Option<Timestamp>,
+    /// When the feed's last refresh started or ended, whichever is later. Only a refresh writes it.
+    pub last_refresh_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

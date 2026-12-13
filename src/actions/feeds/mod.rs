@@ -223,14 +223,10 @@ pub enum RefreshNow {
 /// account's, started or ended in the last minute.
 pub async fn refresh_now(feed_id: i64) -> laravel::Result<RefreshNow> {
     let now = laravel::now().timestamp();
-    // Only a refresh writes a feed's row after its insert, so `updated_at` is when the last one started or
-    // ended, once one has run at all...
-    let last_refresh = db::query!(
-        "SELECT updated_at FROM feeds
-         WHERE id = {feed_id} AND (last_fetched_at IS NOT NULL OR failure_kind IS NOT NULL)"
-    )
-    .scalar::<Timestamp>()
-    .await?;
+    let last_refresh = db::query!("SELECT last_refresh_at FROM feeds WHERE id = {feed_id}")
+        .scalar::<Option<Timestamp>>()
+        .await?
+        .flatten();
     if let Some(allowed_at) = last_refresh.map(|at| at + REFRESH_NOW_AFTER_SECONDS.seconds())
         && allowed_at > now
     {
@@ -394,7 +390,7 @@ async fn store(feed_id: i64, parsed: &ParsedFeed, validators: &Validators) -> la
             "UPDATE feeds SET title = COALESCE({parsed.title}, title), site_url = COALESCE({parsed.site_url}, site_url),
                  etag = {validators.etag}, last_modified = {validators.last_modified},
                  last_fetched_at = {now}, next_fetch_at = {next_fetch_at}, failure_count = 0, last_error = NULL,
-                 failure_kind = NULL, failing_since = NULL, updated_at = {now}
+                 failure_kind = NULL, failing_since = NULL, last_refresh_at = {now}, updated_at = {now}
              WHERE id = {feed_id}"
         )
         .update()
@@ -470,7 +466,8 @@ async fn failed(feed_id: i64, failures: i32, failure: &Failure) -> laravel::Resu
 
     db::query!(
         "UPDATE feeds SET failure_count = {failures}, next_fetch_at = {next_fetch_at}, last_error = {failure.reason},
-             failure_kind = {failure.kind}, failing_since = COALESCE(failing_since, {now}), updated_at = {now}
+             failure_kind = {failure.kind}, failing_since = COALESCE(failing_since, {now}), last_refresh_at = {now},
+             updated_at = {now}
          WHERE id = {feed_id}"
     )
     .update()

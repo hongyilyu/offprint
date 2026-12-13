@@ -358,6 +358,55 @@ async fn fetch_now_within_a_minute_of_a_refresh_is_refused_with_when_to_try_agai
     Ok(())
 }
 
+/// A refresh that failed counts as a refresh: the minute runs from its end.
+#[laravel::test]
+async fn fetch_now_waits_a_minute_after_an_attempt_that_failed(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    let path = format!("/web-api/subscriptions/{}/refresh", library.blog.id);
+    let _parser = parser();
+    let http = client::fake().with("example.org/feed.xml", client::response().status(503));
+
+    let failed = app.post(&path).acting_as(&library.alice).await;
+
+    failed.assert_ok();
+    assert_eq!(failed.json()["status"]["state"], "failing");
+    app.travel(59.seconds());
+    app.post(&path)
+        .acting_as(&library.alice)
+        .await
+        .assert_too_many_requests()
+        .assert_header("retry-after", "1");
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
+/// Only a refresh starts the minute, so a write to the feed's row that isn't one, such as an operator's
+/// title fix, doesn't hold "Fetch now" off.
+#[laravel::test]
+async fn fetch_now_isnt_held_off_by_a_write_that_isnt_a_refresh(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    let (now, earlier) = (laravel::now().timestamp(), laravel::now().timestamp() - 2.hours());
+    db::query!(
+        "UPDATE feeds SET last_fetched_at = {earlier}, title = 'Fixed', updated_at = {now}
+         WHERE id = {library.blog.id}"
+    )
+    .update()
+    .await?;
+    let _parser = parser();
+    let http = client::fake().with("example.org/feed.xml", rss(&[("a", "A")]));
+
+    app.post(format!("/web-api/subscriptions/{}/refresh", library.blog.id))
+        .acting_as(&library.alice)
+        .await
+        .assert_ok();
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
 /// The test session takes the poller's lock as another process would. The request's own attempt runs on
 /// a connection of its own, so it finds the lock taken rather than waiting for the test's one connection.
 #[laravel::test]
