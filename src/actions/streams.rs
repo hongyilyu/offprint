@@ -65,7 +65,7 @@ pub struct Window {
     pub order: Order,
     /// Entries that arrived at or after this time.
     pub since: Option<Timestamp>,
-    /// Entries that arrived before this time.
+    /// Entries that arrived at or before this time.
     pub until: Option<Timestamp>,
     /// The id of the previous page's last entry.
     pub after: Option<i64>,
@@ -166,7 +166,7 @@ fn paged(query: db::Builder, selection: &Selection, window: &Window) -> db::Buil
             query.filter(col("e.first_seen_at").ge(since))
         })
         .when_some(window.until, |query, until| {
-            query.filter(col("e.first_seen_at").lt(until))
+            query.filter(col("e.first_seen_at").le(until))
         })
         .when_some(window.after, |query, after| {
             query.filter(match window.order {

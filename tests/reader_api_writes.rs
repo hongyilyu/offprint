@@ -1,7 +1,8 @@
 mod support;
 
-use app::models::{Entry, User};
+use app::models::{Entry, Feed, Subscription, User};
 use laravel::db;
+use laravel::model::create;
 use laravel::task;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -323,49 +324,46 @@ async fn marking_a_feed_read_covers_every_entry_so_far_for_this_account_only(app
 }
 
 #[laravel::test]
-async fn the_cutoff_reads_ts_in_seconds_milliseconds_or_microseconds(app: Application) -> laravel::Result<()> {
+async fn the_cutoff_ts_is_in_microseconds_and_inclusive(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let feed = app::models::Feed::factory().create().await?;
-    laravel::model::create!(app::models::Subscription {
+    let feed = Feed::factory().create().await?;
+    create!(Subscription {
         user: &user,
         feed: &feed
     })
     .await?;
-    let base: i64 = 1_765_600_000;
-    let at = |micros: i64| Timestamp::from_microsecond(base * 1_000_000 + micros).unwrap();
+    let cutoff: i64 = 1_765_600_010_000_000;
     let mut created = Vec::new();
-    for micros in [0, 10_500_000, 20_000_000] {
-        created.push(laravel::model::create!(Entry::factory() { feed: &feed, first_seen_at: at(micros) }).await?);
+    for micros in [-1, 0, 1] {
+        let first_seen_at = Timestamp::from_microsecond(cutoff + micros)?;
+        created.push(create!(Entry::factory() { feed: &feed, first_seen_at }).await?);
     }
     let auth = sign_in(&app, &user).await;
-    let t = action_token(&app, &auth).await;
     let mark = async |ts: String| {
         app.post("/reader/api/0/mark-all-as-read")
             .reader(&auth)
-            .form_body(format!("s=user/-/state/com.google/reading-list&ts={ts}&T={t}"))
+            .form_body(format!("s=user/-/state/com.google/reading-list&ts={ts}"))
             .await
     };
-    let read_count = async || {
-        db::query!("SELECT COUNT(*) FROM entry_states WHERE user_id = {user.id} AND is_read")
-            .scalar::<i64>()
-            .await
-            .unwrap()
-            .unwrap()
+    let read = async || {
+        let mut read = Vec::new();
+        for entry in &created {
+            read.push(state(&user, entry).await.is_some_and(|state| state.is_read));
+        }
+        read
     };
 
-    assert_ok_body(&mark(format!("{}", base * 1_000_000 + 10_000_000)).await);
-    assert_eq!(read_count().await, 1);
-    assert_ok_body(&mark(format!("{}", (base + 10) * 1_000 + 499)).await);
-    assert_eq!(read_count().await, 1);
-    assert_ok_body(&mark(format!("{}", (base + 10) * 1_000 + 500)).await);
-    assert_eq!(read_count().await, 2);
-    assert_ok_body(&mark(format!("{}", base + 19)).await);
-    assert_eq!(read_count().await, 2);
-    assert_ok_body(&mark(format!("{}", (base + 20) * 1_000_000_000)).await);
-    assert_eq!(read_count().await, 3);
+    assert_ok_body(&mark(format!("{}", cutoff / 1_000_000)).await);
+    assert_eq!(read().await, [false, false, false]);
+    assert_ok_body(&mark(format!("{}", cutoff / 1_000)).await);
+    assert_eq!(read().await, [false, false, false]);
+    assert_ok_body(&mark(format!("{cutoff}")).await);
+    assert_eq!(read().await, [true, true, false]);
 
-    mark("yesterday".to_owned()).await.assert_bad_request();
-    mark("-5".to_owned()).await.assert_bad_request();
+    for junk in ["yesterday", "-5", "1.5", "99999999999999999999"] {
+        mark(junk.to_owned()).await.assert_bad_request();
+    }
+    assert_eq!(read().await, [true, true, false]);
 
     Ok(())
 }

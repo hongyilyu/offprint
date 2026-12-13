@@ -1,6 +1,6 @@
 //! Google Reader identifiers and JSON shapes, as NetNewsWire and Newsboat read and send them.
 
-use laravel::time::{Timestamp, ToSpan};
+use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::entry_states::StateChange;
@@ -118,28 +118,18 @@ pub fn state_change<'a>(
     })
 }
 
-/// The latest crawl time a mark-all-as-read request covers: now when `ts` is absent, empty or zero,
-/// otherwise `ts` in seconds, milliseconds, microseconds or nanoseconds by its magnitude, through the
-/// end of that unit. `None` when `ts` isn't a number.
+/// The latest crawl time a mark-all-as-read request covers: `ts` in microseconds, or now when `ts` is
+/// absent, empty or zero. `None` when `ts` isn't a number of microseconds.
 pub fn cutoff(ts: Option<&str>) -> Option<Timestamp> {
     let ts = ts.unwrap_or_default();
-    if ts.is_empty() {
+    if ts.bytes().all(|byte| byte == b'0') {
         return Some(laravel::now().timestamp());
     }
     if !ts.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
 
-    let value: i64 = ts.parse().ok()?;
-    let micros = match value {
-        0 => return Some(laravel::now().timestamp()),
-        1..100_000_000_000 => (value + 1) * 1_000_000 - 1,
-        100_000_000_000..100_000_000_000_000 => (value + 1) * 1_000 - 1,
-        100_000_000_000_000..100_000_000_000_000_000 => value,
-        _ => value / 1_000,
-    };
-
-    Timestamp::from_microsecond(micros).ok()
+    Timestamp::from_microsecond(ts.parse().ok()?).ok()
 }
 
 /// The page a stream request asks for with `n`, `r`, `ot`, `nt` and `c`.
@@ -153,10 +143,7 @@ pub fn window(form: &Form, max_items: usize) -> Window {
     Window {
         order: order(form),
         since: form.first("ot").and_then(seconds),
-        until: form
-            .first("nt")
-            .and_then(seconds)
-            .and_then(|at| at.checked_add(1.second()).ok()),
+        until: form.first("nt").and_then(seconds),
         after: form.first("c").and_then(positive_decimal),
         limit,
     }

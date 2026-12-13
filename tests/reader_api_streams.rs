@@ -132,7 +132,7 @@ async fn state_filters_and_state_streams_combine(app: Application) -> laravel::R
 }
 
 #[laravel::test]
-async fn ot_and_nt_bound_crawl_time_in_whole_seconds(app: Application) -> laravel::Result<()> {
+async fn ot_and_nt_bound_crawl_time_inclusively_at_the_second_they_name(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let feed = Feed::factory().create().await?;
     create!(Subscription {
@@ -140,11 +140,11 @@ async fn ot_and_nt_bound_crawl_time_in_whole_seconds(app: Application) -> larave
         feed: &feed
     })
     .await?;
-    let base = 1_765_600_000;
-    let at = |seconds: i64, micros: i64| Timestamp::from_microsecond(seconds * 1_000_000 + micros).unwrap();
-    let early = create!(Entry::factory() { feed: &feed, first_seen_at: at(base, 0) }).await?;
-    let middle = create!(Entry::factory() { feed: &feed, first_seen_at: at(base + 10, 500_000) }).await?;
-    let late = create!(Entry::factory() { feed: &feed, first_seen_at: at(base + 20, 0) }).await?;
+    let second = 1_765_600_010;
+    let at = |micros: i64| Timestamp::from_microsecond(second * 1_000_000 + micros).unwrap();
+    let before = create!(Entry::factory() { feed: &feed, first_seen_at: at(-1) }).await?;
+    let exactly = create!(Entry::factory() { feed: &feed, first_seen_at: at(0) }).await?;
+    let after = create!(Entry::factory() { feed: &feed, first_seen_at: at(1) }).await?;
     let auth = sign_in(&app, &user).await;
     let refs = async |query: String| {
         item_refs(
@@ -154,15 +154,12 @@ async fn ot_and_nt_bound_crawl_time_in_whole_seconds(app: Application) -> larave
         )
     };
 
-    let (middle_second, late_second) = (base + 10, base + 20);
-    assert_eq!(refs(format!("ot={middle_second}")).await, ids([&late, &middle]));
-    assert_eq!(refs(format!("nt={middle_second}")).await, ids([&middle, &early]));
-    assert_eq!(
-        refs(format!("ot={middle_second}&nt={middle_second}")).await,
-        ids([&middle])
-    );
-    assert_eq!(refs(format!("ot={}", late_second + 1)).await, Vec::<String>::new());
-    assert_eq!(refs("ot=yesterday".to_owned()).await, ids([&late, &middle, &early]));
+    assert_eq!(refs(format!("ot={second}")).await, ids([&after, &exactly]));
+    assert_eq!(refs(format!("nt={second}")).await, ids([&exactly, &before]));
+    assert_eq!(refs(format!("ot={second}&nt={second}")).await, ids([&exactly]));
+    assert_eq!(refs(format!("ot={}", second + 1)).await, Vec::<String>::new());
+    assert_eq!(refs(format!("nt={}", second - 1)).await, Vec::<String>::new());
+    assert_eq!(refs("ot=yesterday".to_owned()).await, ids([&after, &exactly, &before]));
 
     Ok(())
 }
