@@ -1,0 +1,511 @@
+mod support;
+
+use std::time::{Duration, Instant};
+
+use app::actions::feeds::{self, POLLER_LOCK, backoff};
+use app::actions::subscriptions;
+use app::models::{Entry, Feed, Subscription, User};
+use laravel::db;
+use laravel::http::client::{self, Request};
+use laravel::model::create;
+use laravel::testing::prelude::*;
+use support::{ReaderRequest, item_refs, set_state, sign_in};
+
+fn fixture(name: &str) -> String {
+    std::fs::read_to_string(format!("{}/tests/fixtures/feeds/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+fn rss(items: &[(&str, &str)]) -> String {
+    let items: String = items
+        .iter()
+        .map(|(guid, title)| {
+            format!("<item><guid>{guid}</guid><title>{title}</title><description>{title}</description></item>")
+        })
+        .collect();
+
+    format!(
+        r#"<rss version="2.0"><channel><title>Fixture</title><link>https://blog.example.org/</link>{items}</channel></rss>"#
+    )
+}
+
+/// A feed due an hour ago with one subscriber.
+async fn due_feed(url: &str) -> (Feed, User) {
+    let feed = create!(Feed::factory() {
+        url: url,
+        next_fetch_at: laravel::now().timestamp() - 1.hour(),
+    })
+    .await
+    .unwrap();
+    let user = User::factory().create().await.unwrap();
+    create!(Subscription {
+        user: &user,
+        feed: &feed
+    })
+    .await
+    .unwrap();
+
+    (feed, user)
+}
+
+async fn entries_of(feed: &Feed) -> Vec<Entry> {
+    Entry::query()
+        .filter(Entry::feed_id.eq(feed.id))
+        .order_by(Entry::id)
+        .get()
+        .await
+        .unwrap()
+}
+
+async fn reload(feed: &Feed) -> Feed {
+    Feed::find(feed.id).await.unwrap().unwrap()
+}
+
+async fn refresh() -> Option<usize> {
+    feeds::refresh_due_feeds().await.unwrap()
+}
+
+#[laravel::test]
+async fn the_first_tick_fetches_a_feed_that_was_due_before_startup(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let (feed, _) = due_feed("https://blog.example.org/feed.xml").await;
+    let http = client::fake().with(
+        "blog.example.org/feed.xml",
+        client::response()
+            .header("etag", "\"v1\"")
+            .header("last-modified", "Tue, 10 Nov 2026 10:00:00 GMT")
+            .body(fixture("rss2.xml")),
+    );
+
+    app.tick("refresh-due-feeds").await?;
+
+    http.assert_sent_count(1);
+    let now = laravel::now().timestamp();
+    let feed = reload(&feed).await;
+    assert_eq!(feed.title, "Example & Co");
+    assert_eq!(feed.site_url.as_deref(), Some("https://blog.example.org/"));
+    assert_eq!(feed.etag.as_deref(), Some("\"v1\""));
+    assert_eq!(feed.last_modified.as_deref(), Some("Tue, 10 Nov 2026 10:00:00 GMT"));
+    assert_eq!(feed.last_fetched_at, Some(now));
+    assert_eq!(feed.next_fetch_at, now + 30.minutes());
+    assert_eq!((feed.failure_count, feed.last_error.as_deref()), (0, None));
+
+    let stored = entries_of(&feed).await;
+    let keys: Vec<&str> = stored.iter().map(|entry| entry.source_item_key.as_str()).collect();
+    assert_eq!(keys, ["post-1", "post-2"], "the older post gets the lower id");
+    assert!(stored.iter().all(|entry| entry.first_seen_at == now));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn two_subscribers_share_one_upstream_request(app: Application) -> laravel::Result<()> {
+    let (feed, alice) = due_feed("https://blog.example.org/feed.xml").await;
+    let bob = User::factory().create().await?;
+    create!(Subscription {
+        user: &bob,
+        feed: &feed
+    })
+    .await?;
+    let http = client::fake().with("blog.example.org/*", fixture("rss2.xml"));
+
+    assert_eq!(refresh().await, Some(1));
+
+    http.assert_sent_count(1);
+    for user in [&alice, &bob] {
+        let auth = sign_in(&app, user).await;
+        let ids = app
+            .get(format!("/reader/api/0/stream/items/ids?s=feed/{}", feed.id))
+            .reader(&auth)
+            .await;
+        assert_eq!(item_refs(&ids).len(), 2);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn replaying_a_feed_keeps_ids_arrival_times_and_reading_state(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let (feed, alice) = due_feed("https://blog.example.org/feed.xml").await;
+    let http = client::fake().with(
+        "blog.example.org/*",
+        client::sequence()
+            .push(rss(&[("b", "Second"), ("a", "First")]))
+            .push(rss(&[("b", "Second"), ("a", "First")]))
+            .push(rss(&[("c", "Third"), ("b", "Second, corrected"), ("a", "First")])),
+    );
+
+    refresh().await;
+    let first = entries_of(&feed).await;
+    set_state(&alice, &first[0], Some(true), Some(true)).await;
+
+    app.travel(31.minutes());
+    refresh().await;
+    let replayed = entries_of(&feed).await;
+    assert_eq!(
+        replayed
+            .iter()
+            .map(|entry| (entry.id, entry.first_seen_at, entry.updated_at))
+            .collect::<Vec<_>>(),
+        first
+            .iter()
+            .map(|entry| (entry.id, entry.first_seen_at, entry.updated_at))
+            .collect::<Vec<_>>(),
+    );
+
+    app.travel(31.minutes());
+    refresh().await;
+    http.assert_sent_count(3);
+    let changed = entries_of(&feed).await;
+    let [a, b, c] = &changed[..] else { panic!("{changed:?}") };
+    assert_eq!((a.id, a.updated_at), (first[0].id, first[0].updated_at));
+    assert_eq!(
+        (b.id, b.first_seen_at, b.title.as_str()),
+        (first[1].id, first[1].first_seen_at, "Second, corrected")
+    );
+    assert_eq!(b.updated_at, laravel::now().timestamp());
+    assert!(c.id > b.id && c.first_seen_at == laravel::now().timestamp());
+
+    let state = db::query!("SELECT is_read AND is_starred FROM entry_states WHERE entry_id = {a.id}")
+        .scalar::<bool>()
+        .await?;
+    assert_eq!(state, Some(true));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_304_moves_only_the_schedule(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let (feed, _) = due_feed("https://blog.example.org/feed.xml").await;
+    let http = client::fake().with(
+        "blog.example.org/*",
+        client::sequence()
+            .push(client::response().header("etag", "\"v1\"").body(fixture("rss2.xml")))
+            .push(|request: &Request| {
+                assert_eq!(request.header("if-none-match"), Some("\"v1\""));
+                client::response().status(304)
+            }),
+    );
+
+    refresh().await;
+    let before = entries_of(&feed).await;
+    app.travel(31.minutes());
+    refresh().await;
+
+    http.assert_sent_count(2);
+    let after = entries_of(&feed).await;
+    assert_eq!(format!("{after:?}"), format!("{before:?}"));
+    let feed = reload(&feed).await;
+    let now = laravel::now().timestamp();
+    assert_eq!(feed.last_fetched_at, Some(now));
+    assert_eq!(feed.next_fetch_at, now + 30.minutes());
+    assert_eq!(feed.etag.as_deref(), Some("\"v1\""));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn polling_skips_feeds_nobody_subscribes_to_and_feeds_not_yet_due(app: Application) -> laravel::Result<()> {
+    let (shared, alice) = due_feed("https://shared.example.org/feed.xml").await;
+    let bob = User::factory().create().await?;
+    create!(Subscription {
+        user: &bob,
+        feed: &shared
+    })
+    .await?;
+    let (abandoned, carol) = due_feed("https://abandoned.example.org/feed.xml").await;
+    subscriptions::unsubscribe(carol.id, &[abandoned.id]).await?;
+    create!(Feed::factory() { url: "https://never.example.org/feed.xml", next_fetch_at: laravel::now().timestamp() - 1.hour() }).await?;
+    let (later, _) = due_feed("https://later.example.org/feed.xml").await;
+    let next = laravel::now().timestamp() + 5.minutes();
+    db::query!("UPDATE feeds SET next_fetch_at = {next} WHERE id = {later.id}")
+        .update()
+        .await?;
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+
+    subscriptions::unsubscribe(alice.id, &[shared.id]).await?;
+    assert_eq!(refresh().await, Some(1));
+
+    http.assert_sent_count(1);
+    http.assert_sent(|request| request.url() == "https://shared.example.org/feed.xml");
+
+    subscriptions::unsubscribe(bob.id, &[shared.id]).await?;
+    app.travel(31.minutes());
+    assert_eq!(refresh().await, Some(1));
+    http.assert_sent_count(2);
+    http.assert_sent(|request| request.url() == "https://later.example.org/feed.xml");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn failures_back_off_and_a_success_resets_them(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let (feed, _) = due_feed("https://flaky.example.org/feed.xml").await;
+    let http = client::fake().with(
+        "flaky.example.org/*",
+        client::sequence()
+            .push(503)
+            .push(client::failed_connection())
+            .push("<!doctype html><title>Not a feed</title>")
+            .push(rss(&[("a", "A")])),
+    );
+
+    for (failures, error) in [
+        (1, "the server answered 503"),
+        (2, "the connection failed"),
+        (3, "the response isn't a feed"),
+    ] {
+        refresh().await;
+        let feed = reload(&feed).await;
+        let now = laravel::now().timestamp();
+        assert_eq!(feed.failure_count, failures);
+        assert_eq!(feed.next_fetch_at, now + backoff(failures));
+        assert!(
+            feed.last_error.as_deref().unwrap().contains(error),
+            "{:?}",
+            feed.last_error
+        );
+        assert_eq!(feed.last_fetched_at, None);
+
+        app.travel_to(feed.next_fetch_at - 1.second());
+        assert_eq!(refresh().await, Some(0));
+        app.travel_to(feed.next_fetch_at);
+    }
+
+    refresh().await;
+    http.assert_sent_count(4);
+    let feed = reload(&feed).await;
+    assert_eq!((feed.failure_count, feed.last_error.as_deref()), (0, None));
+    assert_eq!(entries_of(&feed).await.len(), 1);
+
+    Ok(())
+}
+
+#[test]
+fn backoff_doubles_from_ten_minutes_up_to_a_day() {
+    let minutes = |failures| backoff(failures).get_minutes();
+
+    assert_eq!([1, 2, 3, 4].map(minutes), [10, 20, 40, 80]);
+    assert_eq!(minutes(8), 1_280);
+    assert_eq!([9, 10, 1_000, i32::MAX].map(minutes), [1_440; 4]);
+}
+
+#[laravel::test]
+async fn a_feed_on_a_private_address_is_never_requested_and_backs_off(_app: Application) -> laravel::Result<()> {
+    let http = client::fake();
+    let mut blocked = Vec::new();
+    for url in [
+        "http://127.0.0.1:8080/feed.xml",
+        "http://localhost/feed.xml",
+        "http://[::1]/feed.xml",
+        "http://10.1.2.3/feed.xml",
+        "file:///etc/passwd",
+    ] {
+        blocked.push(due_feed(url).await.0);
+    }
+
+    refresh().await;
+
+    http.assert_nothing_sent();
+    for feed in blocked {
+        let feed = reload(&feed).await;
+        assert_eq!(feed.failure_count, 1, "{}", feed.url);
+        assert!(feed.next_fetch_at > laravel::now().timestamp());
+        assert!(feed.last_error.is_some());
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn redirects_are_followed_only_to_public_addresses(_app: Application) -> laravel::Result<()> {
+    let (moved, _) = due_feed("https://old.example.org/feed.xml").await;
+    let (sneaky, _) = due_feed("https://sneaky.example.org/feed.xml").await;
+    let (looping, _) = due_feed("https://loop.example.org/0").await;
+    let http = client::fake()
+        .with(
+            "old.example.org/*",
+            client::response().status(301).header("location", "https://new.example.org/blog/feed.xml"),
+        )
+        .with(
+            "new.example.org/*",
+            r#"<rss version="2.0"><channel><title>Moved</title><item><guid>x</guid><title>X</title><link>post</link></item></channel></rss>"#,
+        )
+        .with(
+            "sneaky.example.org/*",
+            client::response().status(302).header("location", "http://169.254.169.254/latest/meta-data/"),
+        )
+        .with("loop.example.org/*", |request: &Request| {
+            let hop: u32 = request.url().rsplit('/').next().unwrap().parse().unwrap();
+            client::response().status(307).header("location", &format!("/{}", hop + 1))
+        })
+        .prevent_stray_requests();
+
+    refresh().await;
+
+    let moved = reload(&moved).await;
+    assert_eq!((moved.failure_count, moved.title.as_str()), (0, "Moved"));
+    assert_eq!(moved.url, "https://old.example.org/feed.xml");
+    let entry = &entries_of(&moved).await[0];
+    assert_eq!(entry.url.as_deref(), Some("https://new.example.org/blog/post"));
+
+    http.assert_not_sent(|request| request.url().contains("169.254"));
+    let sneaky = reload(&sneaky).await;
+    assert_eq!(sneaky.failure_count, 1);
+    assert_eq!(sneaky.last_error.as_deref(), Some("the host isn't a public address"));
+
+    let looping = reload(&looping).await;
+    assert_eq!(looping.last_error.as_deref(), Some("more than 5 redirects"));
+    assert_eq!(
+        http.sent()
+            .iter()
+            .filter(|request| request.url().contains("loop.example.org"))
+            .count(),
+        6
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn fetches_identify_offprint_ask_for_feeds_and_stop_at_ten_mebibytes(_app: Application) -> laravel::Result<()> {
+    let (small, _) = due_feed("https://small.example.org/feed.xml").await;
+    let (huge, _) = due_feed("https://huge.example.org/feed.xml").await;
+    let huge_body = format!(
+        "<rss version=\"2.0\"><channel>{}</channel></rss>",
+        "x\n".repeat(5 * 1024 * 1024 + 1)
+    );
+    let http = client::fake()
+        .with("small.example.org/*", rss(&[("a", "A")]))
+        .with("huge.example.org/*", huge_body);
+
+    refresh().await;
+
+    http.assert_sent(|request| {
+        request.url().contains("small.example.org")
+            && request.header("user-agent") == Some(concat!("offprint/", env!("CARGO_PKG_VERSION")))
+            && request
+                .header("accept")
+                .is_some_and(|accept| accept.starts_with("application/rss+xml, application/atom+xml"))
+            && request.header("if-none-match").is_none()
+    });
+    assert_eq!(reload(&small).await.failure_count, 0);
+    let huge = reload(&huge).await;
+    assert_eq!(huge.failure_count, 1);
+    assert_eq!(huge.last_error.as_deref(), Some("the response is larger than 10 MiB"));
+    assert!(entries_of(&huge).await.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_batch_returns_only_after_its_slowest_fetch_finishes(_app: Application) -> laravel::Result<()> {
+    let (slow, _) = due_feed("https://slow.example.org/feed.xml").await;
+    let (quick, _) = due_feed("https://quick.example.org/feed.xml").await;
+    let _http = client::fake()
+        .with("slow.example.org/*", |_: &Request| {
+            std::thread::sleep(Duration::from_millis(300));
+            rss(&[("slow", "Slow")])
+        })
+        .with("quick.example.org/*", rss(&[("quick", "Quick")]));
+
+    let started = Instant::now();
+    assert_eq!(refresh().await, Some(2));
+
+    assert!(started.elapsed() >= Duration::from_millis(300));
+    assert_eq!(entries_of(&slow).await.len(), 1);
+    assert_eq!(entries_of(&quick).await.len(), 1);
+    assert!(reload(&slow).await.last_fetched_at.is_some());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_feed_title_never_renames_an_accounts_own_title(app: Application) -> laravel::Result<()> {
+    let (feed, alice) = due_feed("https://blog.example.org/feed.xml").await;
+    let bob = User::factory().create().await?;
+    create!(Subscription {
+        user: &bob,
+        feed: &feed,
+        title: "Bob's name"
+    })
+    .await?;
+    let _http = client::fake().with("blog.example.org/*", fixture("rss2.xml"));
+
+    refresh().await;
+
+    for (user, title) in [(&alice, "Example & Co"), (&bob, "Bob's name")] {
+        let auth = sign_in(&app, user).await;
+        let list = app
+            .get("/reader/api/0/subscription/list?output=json")
+            .reader(&auth)
+            .await;
+        assert_eq!(list.json()["subscriptions"][0]["title"], title);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_quickadded_feed_is_fetched_by_the_next_tick(app: Application) -> laravel::Result<()> {
+    let alice = User::factory().create().await?;
+    let auth = sign_in(&app, &alice).await;
+    let added = app
+        .post("/reader/api/0/subscription/quickadd")
+        .reader(&auth)
+        .form_body("quickadd=https:%2F%2Fblog.example.org%2Ffeed.xml")
+        .await;
+    let stream = added.json()["streamId"].as_str().unwrap().to_owned();
+    let since = laravel::now().timestamp().as_second() - 1;
+    let _http = client::fake().with("blog.example.org/*", fixture("rss2.xml"));
+
+    app.tick("refresh-due-feeds").await?;
+
+    let ids = app
+        .get(format!(
+            "/reader/api/0/stream/items/ids?n=1000&output=json&ot={since}&s={stream}"
+        ))
+        .reader(&auth)
+        .await;
+    assert_eq!(item_refs(&ids).len(), 2);
+    let list = app
+        .get("/reader/api/0/subscription/list?output=json")
+        .reader(&auth)
+        .await;
+    assert_eq!(list.json()["subscriptions"][0]["title"], "Example & Co");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_tick_skips_while_another_session_holds_the_poller_lock(_app: Application) -> laravel::Result<()> {
+    due_feed("https://blog.example.org/feed.xml").await;
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+
+    let released = db::query!("SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
+        .scalar::<bool>()
+        .await?;
+    assert_eq!(released, Some(true), "no tick holds the lock before it starts");
+
+    assert_eq!(refresh().await, None);
+    http.assert_nothing_sent();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_finished_tick_leaves_the_poller_lock_free(_app: Application) -> laravel::Result<()> {
+    due_feed("https://blog.example.org/feed.xml").await;
+    let _http = client::fake().with("*", rss(&[("a", "A")]));
+
+    assert_eq!(refresh().await, Some(1));
+
+    let free = db::query!("SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
+        .scalar::<bool>()
+        .await?;
+    assert_eq!(free, Some(true));
+
+    Ok(())
+}
