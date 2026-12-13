@@ -124,8 +124,8 @@ async fn shared_feed(url: &str) -> laravel::Result<i64> {
     Ok(existing.expect("a feed with this URL exists after the conflicting insert"))
 }
 
-/// A title an account gives its subscription: trimmed, never empty, at most 255 characters, and
-/// without a NUL, which PostgreSQL refuses.
+/// A title an account gives its subscription: trimmed, never empty, at most
+/// `Subscription::MAX_TITLE_CHARS` characters, and without a NUL, which PostgreSQL refuses.
 #[derive(Debug, PartialEq, Eq)]
 pub struct SubscriptionTitle(String);
 
@@ -142,17 +142,18 @@ impl SubscriptionTitle {
     }
 }
 
-/// A change to subscriptions, applied in Google Reader's order: leave a folder, file them in a folder,
-/// then rename each. A subscription is in at most one folder, so filing it replaces its folder.
+/// Where a change moves subscriptions: out of a folder, into a folder, or both. A subscription is in at
+/// most one folder, so filing it replaces its folder.
 #[derive(Debug)]
 pub struct Change<'a> {
     pub leave: Option<&'a FolderName>,
     pub file: Option<&'a FolderName>,
 }
 
-/// Apply the change to the account's subscriptions to these feeds, renaming each to the title paired
-/// with it, and create the folder they're filed in on demand. It's all or nothing: it returns `false`,
-/// changing nothing, when the account doesn't subscribe to one of the feeds.
+/// Apply the change to the account's subscriptions to these feeds in Google Reader's order: leave a
+/// folder, file them in a folder, created on demand, then rename each to the title paired with it. It's
+/// all or nothing: it returns `false`, changing nothing, when the account doesn't subscribe to one of
+/// the feeds.
 ///
 /// It locks the subscriptions and then the folder, the reverse of deleting a folder, so the two can
 /// deadlock; PostgreSQL then aborts one, and it runs again.

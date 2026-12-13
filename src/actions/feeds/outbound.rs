@@ -48,7 +48,7 @@ pub enum Fetched {
     Feed {
         body: Vec<u8>,
         /// The URL that answered, after redirects, which relative links resolve against.
-        url: Url,
+        fetched_from: Url,
         validators: Validators,
     },
 }
@@ -145,7 +145,11 @@ async fn follow(mut url: Url, validators: &Validators) -> Result<Fetched, FetchE
         };
         let body = read_capped(response).await?;
 
-        return Ok(Fetched::Feed { body, url, validators });
+        return Ok(Fetched::Feed {
+            body,
+            fetched_from: url,
+            validators,
+        });
     }
 
     Err(FetchError::TooManyRedirects)
