@@ -12,6 +12,8 @@ use laravel::validation::InvalidInput;
 
 use crate::actions::folders::FolderName;
 use crate::actions::streams::{Scope, Selection};
+use crate::actions::subscriptions::{FeedUrl, SubscriptionTitle};
+use crate::models::{Folder, Subscription};
 
 /// The entries a reader page lists: one feed's, one folder's or every subscription's, and only starred ones
 /// on the starred page. A feed or folder the account doesn't have selects nothing.
@@ -26,10 +28,29 @@ fn stream(feed: Option<i64>, folder: Option<String>, starred: bool) -> Selection
     if starred { selection.starred(true) } else { selection }
 }
 
-/// A field's text as a folder name, or the field's validation error when no folder can have that name.
+fn feed_url(field: &str, raw: &str) -> laravel::Result<FeedUrl> {
+    FeedUrl::parse(raw).ok_or_else(|| {
+        let refused = "Enter the address of a feed on the public web, starting with http:// or https://.";
+        InvalidInput::new().with(field, refused).into()
+    })
+}
+
 fn folder_name(field: &str, raw: &str) -> laravel::Result<FolderName> {
     FolderName::parse(raw).ok_or_else(|| {
-        let refused = "A folder name can have at most 255 characters and no NUL character.";
+        let refused = format!(
+            "A folder name can have at most {} characters and no NUL character.",
+            Folder::MAX_NAME_CHARS
+        );
+        InvalidInput::new().with(field, refused).into()
+    })
+}
+
+fn subscription_title(field: &str, raw: &str) -> laravel::Result<SubscriptionTitle> {
+    SubscriptionTitle::parse(raw).ok_or_else(|| {
+        let refused = format!(
+            "A title can have at most {} characters and no NUL character.",
+            Subscription::MAX_TITLE_CHARS
+        );
         InvalidInput::new().with(field, refused).into()
     })
 }

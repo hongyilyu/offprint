@@ -132,7 +132,7 @@ pub async fn subscribe(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>)
         if let Some(name) = folder {
             let file = Change {
                 leave: None,
-                file: Some(Some(name)),
+                file: Filing::In(name.clone()),
             };
             change(user_id, &[(feed_id, None)], &file).await?;
         }
@@ -216,13 +216,21 @@ impl SubscriptionTitle {
     }
 }
 
-/// Where a change moves subscriptions: out of a folder, into a folder, or both. A subscription is in at
-/// most one folder, so filing it replaces its folder, and filing it in `None` takes it out of whichever
-/// folder it's in.
+/// Where a change moves subscriptions, applied in Google Reader's order: out of a folder, into a folder,
+/// or both.
 #[derive(Debug)]
 pub struct Change<'a> {
     pub leave: Option<&'a FolderName>,
-    pub file: Option<Option<&'a FolderName>>,
+    pub file: Filing,
+}
+
+/// Where a change files subscriptions. A subscription is in at most one folder, so filing it in one takes
+/// it out of any other.
+#[derive(Debug)]
+pub enum Filing {
+    Keep,
+    Unfile,
+    In(FolderName),
 }
 
 /// Apply the change to the account's subscriptions to these feeds in Google Reader's order: leave a
@@ -261,17 +269,10 @@ pub async fn change(
             .update()
             .await?;
         }
-        if let Some(folder) = change.file {
-            let folder_id = match folder {
-                Some(name) => Some(folders::find_or_create(user_id, name).await?),
-                None => None,
-            };
-            db::query!(
-                "UPDATE subscriptions SET folder_id = {folder_id}, updated_at = {now}
-                 WHERE user_id = {user_id} AND feed_id IN ({...feed_ids})"
-            )
-            .update()
-            .await?;
+        match &change.file {
+            Filing::Keep => {}
+            Filing::Unfile => file(user_id, &feed_ids, None).await?,
+            Filing::In(name) => file(user_id, &feed_ids, Some(folders::find_or_create(user_id, name).await?)).await?,
         }
         for (feed_id, title) in titled {
             if let Some(title) = title.map(SubscriptionTitle::as_str) {
@@ -287,6 +288,19 @@ pub async fn change(
         Ok(true)
     })
     .await
+}
+
+async fn file(user_id: i64, feed_ids: &[i64], folder_id: Option<i64>) -> laravel::Result<()> {
+    let now = laravel::now().timestamp();
+
+    db::query!(
+        "UPDATE subscriptions SET folder_id = {folder_id}, updated_at = {now}
+         WHERE user_id = {user_id} AND feed_id IN ({...feed_ids})"
+    )
+    .update()
+    .await?;
+
+    Ok(())
 }
 
 /// Remove the account's subscriptions to these feeds, ignoring feeds it doesn't subscribe to, and return

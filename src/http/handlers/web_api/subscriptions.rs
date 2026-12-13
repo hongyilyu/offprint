@@ -2,12 +2,12 @@ use std::collections::HashMap;
 
 use laravel::http::{Created, NoContent};
 use laravel::prelude::*;
-use laravel::validation::{InvalidInput, Sometimes};
+use laravel::validation::Sometimes;
 use serde::Serialize;
 
-use super::folder_name;
+use super::{feed_url, folder_name, subscription_title};
 use crate::actions::feeds::Status;
-use crate::actions::subscriptions::{self, Change, FeedUrl, SubscriptionTitle};
+use crate::actions::subscriptions::{self, Change, Filing};
 use crate::actions::unread_counts;
 use crate::models::User;
 
@@ -83,10 +83,7 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<NewSubscription>,
 ) -> laravel::Result<Created<Subscribed>> {
-    let Some(url) = FeedUrl::parse(&input.url) else {
-        let refused = "Enter the address of a feed on the public web, starting with http:// or https://.";
-        return Err(InvalidInput::new().with("url", refused).into());
-    };
+    let url = feed_url("url", &input.url)?;
     let folder = input
         .folder
         .as_deref()
@@ -94,10 +91,10 @@ pub async fn store(
         .transpose()?;
 
     let subscribed = subscriptions::subscribe(user.id, &url, None).await?;
-    if let Some(folder) = &folder {
+    if let Some(folder) = folder {
         let change = Change {
             leave: None,
-            file: Some(Some(folder)),
+            file: Filing::In(folder),
         };
         subscriptions::change(user.id, &[(subscribed.feed_id, None)], &change).await?;
     }
@@ -116,17 +113,14 @@ pub async fn update(
     let title = input
         .title
         .present()
-        .map(|title| subscription_title(title))
+        .map(|title| subscription_title("title", title))
         .transpose()?;
-    let folder = match input.folder.present() {
-        Some(Some(name)) => Some(Some(folder_name("folder", name)?)),
-        Some(None) => Some(None),
-        None => None,
+    let file = match input.folder.present() {
+        Some(Some(name)) => Filing::In(folder_name("folder", name)?),
+        Some(None) => Filing::Unfile,
+        None => Filing::Keep,
     };
-    let change = Change {
-        leave: None,
-        file: folder.as_ref().map(Option::as_ref),
-    };
+    let change = Change { leave: None, file };
 
     let subscribed = subscriptions::change(user.id, &[(feed_id, title.as_ref())], &change).await?;
     laravel::abort_unless(subscribed, 404)?;
@@ -142,11 +136,4 @@ pub async fn destroy(
     laravel::abort_unless(removed > 0, 404)?;
 
     Ok(NoContent)
-}
-
-fn subscription_title(raw: &str) -> laravel::Result<SubscriptionTitle> {
-    SubscriptionTitle::parse(raw).ok_or_else(|| {
-        let refused = "A title can have at most 255 characters and no NUL character.";
-        InvalidInput::new().with("title", refused).into()
-    })
 }

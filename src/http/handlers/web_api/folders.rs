@@ -47,19 +47,12 @@ pub async fn update(
     Valid(input): Valid<FolderChange>,
 ) -> laravel::Result<NoContent> {
     let to = folder_name("name", &input.name)?;
-    let from = FolderName::parse(&name);
-    let owned = match &from {
-        Some(from) => {
-            Folder::query()
-                .filter(Folder::user_id.eq(user.id) & Folder::name.eq(from.as_str()))
-                .exists()
-                .await?
-        }
-        None => false,
-    };
-    let Some(from) = from.filter(|_| owned) else {
-        return Err(laravel::abort(404));
-    };
+    let from = FolderName::parse(&name).or_abort(404)?;
+    let owned = Folder::query()
+        .filter(Folder::user_id.eq(user.id) & Folder::name.eq(from.as_str()))
+        .exists()
+        .await?;
+    laravel::abort_unless(owned, 404)?;
 
     if !folders::rename(user.id, &from, &to).await? {
         invalid!(name => "You already have a folder with this name.");
@@ -73,10 +66,8 @@ pub async fn destroy(
     Authenticated(user): Authenticated<User>,
     Params(name): Params<String>,
 ) -> laravel::Result<NoContent> {
-    let deleted = match FolderName::parse(&name) {
-        Some(name) => folders::delete(user.id, &[name]).await?,
-        None => 0,
-    };
+    let name = FolderName::parse(&name).or_abort(404)?;
+    let deleted = folders::delete(user.id, &[name]).await?;
     laravel::abort_unless(deleted > 0, 404)?;
 
     Ok(NoContent)

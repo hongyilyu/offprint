@@ -1,7 +1,7 @@
 use laravel::prelude::*;
 
 use super::wire::{StreamId, label};
-use crate::actions::subscriptions::{self, Change, SubscriptionTitle};
+use crate::actions::subscriptions::{self, Change, Filing, SubscriptionTitle};
 use crate::http::reader_api::{Form, bad_request, ok};
 use crate::models::User;
 
@@ -39,7 +39,7 @@ async fn edit(user: &User, streams: &[&str], form: &Form) -> laravel::Result<Res
         .collect();
     let change = Change {
         leave: leave.as_ref(),
-        file: file.as_ref().map(Some),
+        file: file.map_or(Filing::Keep, Filing::In),
     };
 
     if !subscriptions::change(user.id, &titled, &change).await? {
