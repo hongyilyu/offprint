@@ -788,6 +788,60 @@ async fn a_press_a_tick_ran_first_answers_with_the_ticks_failure(app: Applicatio
     Ok(())
 }
 
+/// A request that the feed's row or the account's budget already answers doesn't take the poller's lock, so
+/// a burst of them can't keep a tick from taking it. The test session holds the lock as another process
+/// would, in a session lock it can let go of before the test ends.
+#[laravel::test]
+async fn a_request_the_row_or_the_budget_answers_leaves_the_lock_alone(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let user = User::factory().create().await?;
+    let (earlier, later) = (
+        laravel::now().timestamp() - 1.hour(),
+        laravel::now().timestamp() + 1.hour(),
+    );
+    let fetched = create!(Feed::factory() {
+        last_fetched_at: earlier,
+        last_refresh_at: earlier,
+        next_fetch_at: later,
+    })
+    .await?;
+    let (first, second) = (Feed::factory().create().await?, Feed::factory().create().await?);
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+
+    let hold = async || {
+        let held = db::query!("SELECT pg_try_advisory_lock({POLLER_LOCK})")
+            .scalar::<bool>()
+            .await
+            .unwrap();
+        assert_eq!(held, Some(true), "the test session takes the lock");
+    };
+    let release = async || {
+        db::query!("SELECT pg_advisory_unlock({POLLER_LOCK})")
+            .scalar::<bool>()
+            .await
+            .unwrap();
+    };
+
+    hold().await;
+    let answered = feeds::refresh_in_request(user.id, fetched.id).await;
+    release().await;
+    assert_eq!(answered?, InRequest::Fetched, "a feed neither due nor asked for");
+    assert_eq!(feeds::refresh_in_request(user.id, first.id).await?, InRequest::Fetched);
+    hold().await;
+    let over_budget = feeds::refresh_in_request(user.id, second.id).await;
+    release().await;
+    assert_eq!(
+        over_budget?,
+        InRequest::OverBudget,
+        "the account fetched during a request this minute"
+    );
+
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
 /// Two presses at once are admitted one at a time, so one refreshes the feed and the other waits.
 #[laravel::test]
 async fn two_presses_at_once_refresh_the_feed_once(app: Application) -> laravel::Result<()> {

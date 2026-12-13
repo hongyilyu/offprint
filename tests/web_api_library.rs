@@ -6,7 +6,7 @@ mod support;
 
 use std::sync::Arc;
 
-use app::actions::feeds::{self, InRequest};
+use app::actions::feeds::{self, InRequest, POLLER_LOCK};
 use app::actions::subscriptions::{self, FeedUrl};
 use app::models::{FailureKind, Feed, Folder, Subscription, User};
 use laravel::db;
@@ -149,7 +149,8 @@ async fn subscribing_in_the_browser_to_a_page_that_isnt_a_feed_is_refused(app: A
 
 /// Two accounts add one new feed at once. The second's add found that no account reads the feed before the
 /// first's fetch stored it, and reaches the poller's lock only after that fetch: it finds the feed
-/// fetched, sends nothing, and answers with the feed's own title.
+/// fetched, sends nothing, and answers with the feed's own title. Sending nothing spends none of its
+/// in-request fetches.
 #[laravel::test]
 async fn a_second_account_adding_a_feed_the_first_just_fetched_sends_no_second_request(
     app: Application,
@@ -175,6 +176,55 @@ async fn a_second_account_adding_a_feed_the_first_just_fetched_sends_no_second_r
     assert_eq!(first_fetch, InRequest::Fetched);
     http.assert_sent_count(1);
     assert_eq!(subscribed.title, "Fixture");
+    app.post("/web-api/subscriptions")
+        .acting_as(&bob)
+        .json(json!({ "url": "https://other.example.org/feed.xml" }))
+        .await
+        .assert_created()
+        .assert_json_path("title", "Fixture");
+    http.assert_sent_count(2);
+
+    Ok(())
+}
+
+/// An add that meets another refresh holding the poller's lock fetches nothing, so it leaves the account
+/// its in-request fetch: its next new feed in the same minute still gets its first fetch. The test
+/// session holds the lock as another process would, in a session lock it can let go of before the test
+/// ends.
+#[laravel::test]
+async fn an_add_that_met_a_held_lock_leaves_the_account_its_fetch_for_the_minute(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let user = User::factory().create().await?;
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+    let add = async |url: &str| {
+        app.post("/web-api/subscriptions")
+            .acting_as(&user)
+            .json(json!({ "url": url }))
+            .await
+    };
+
+    let held = db::query!("SELECT pg_try_advisory_lock({POLLER_LOCK})")
+        .scalar::<bool>()
+        .await?;
+    assert_eq!(held, Some(true), "the test session takes the lock first");
+    let added = add("https://one.example.org/feed.xml").await;
+    db::query!("SELECT pg_advisory_unlock({POLLER_LOCK})")
+        .scalar::<bool>()
+        .await?;
+    added
+        .assert_created()
+        .assert_nothing_reported()
+        .assert_json_path("title", "https://one.example.org/feed.xml");
+    http.assert_nothing_sent();
+    add("https://two.example.org/feed.xml")
+        .await
+        .assert_created()
+        .assert_json_path("title", "Fixture");
+
+    http.assert_sent_count(1);
 
     Ok(())
 }

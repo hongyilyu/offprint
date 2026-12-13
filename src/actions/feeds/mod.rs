@@ -27,6 +27,8 @@ const CONCURRENT_FETCHES: usize = 8;
 /// How long a request waits for the refresh it asked for. A fetch and a parse may each take longer, and
 /// the refresh then finishes after the answer.
 const REQUEST_REFRESH_SECONDS: i64 = 10;
+/// How many refreshes an account's requests may run between them a minute.
+const IN_REQUEST_REFRESHES: Limit = Limit::per_minute(1);
 /// Longer than any refresh runs, a 30 s fetch and a 10 s parse, so a claim older than this belongs to a
 /// process that stopped.
 const LONGEST_REFRESH_SECONDS: i64 = 120;
@@ -234,17 +236,20 @@ pub enum InRequest {
 /// An account's requests fetch at most one feed a minute between them: each refresh holds the poller's
 /// lock, and a tick that finds it held skips its turn, so a burst of them would hold up every account's
 /// feeds. When another refresh holds the lock none starts, and while this one holds it a tick skips its
-/// turn.
+/// turn. Only a refresh that runs spends the account's fetch for the minute.
 ///
 /// A refresh can run between the request's asking and its taking the lock: a tick's, for a press, or
 /// another account's first fetch of the same new feed. That one answered the request, so under the lock
 /// the request refreshes only a feed a tick would refresh then, or one no refresh has run for, and
-/// otherwise answers with how the last refresh went and sends nothing.
+/// otherwise answers with how the last refresh went and sends nothing. A request that the feed's row
+/// answers, or whose account already fetched this minute, doesn't take the lock: it spends nothing, so
+/// nothing would bound a burst of them keeping a tick from the lock.
 pub async fn refresh_in_request(user_id: i64, feed_id: i64) -> laravel::Result<InRequest> {
-    if rate_limit::attempt(&format!("in-request-fetch:{user_id}"), Limit::per_minute(1))
-        .await?
-        .is_err()
-    {
+    let budget = format!("in-request-fetch:{user_id}");
+    if unanswered(feed_id).await?.is_none() {
+        return last_refresh(feed_id).await;
+    }
+    if rate_limit::check(&budget, IN_REQUEST_REFRESHES).await?.is_err() {
         return Ok(InRequest::OverBudget);
     }
 
@@ -254,7 +259,7 @@ pub async fn refresh_in_request(user_id: i64, feed_id: i64) -> laravel::Result<I
         let Some(lock) = PollerLock::take().await? else {
             return Ok(InRequest::LockHeld);
         };
-        let refreshed = refresh_unanswered(&lock, feed_id).await;
+        let refreshed = refresh_unanswered(&lock, &budget, feed_id).await;
         lock.release().await?;
 
         refreshed
@@ -266,22 +271,37 @@ pub async fn refresh_in_request(user_id: i64, feed_id: i64) -> laravel::Result<I
     }
 }
 
-/// Refresh the feed unless a refresh already answered the request, which the lock keeps from changing.
-async fn refresh_unanswered(_lock: &PollerLock, feed_id: i64) -> laravel::Result<InRequest> {
-    let unanswered = Feed::query()
-        .filter(Feed::id.eq(feed_id))
-        .filter(wanted(laravel::now().timestamp()) | Feed::last_refresh_at.is_null())
-        .first()
-        .await?;
-    let Some(feed) = unanswered else {
-        let feed = Feed::find(feed_id).await?.expect("feeds are never deleted");
-        return Ok(feed.failure_kind.map_or(InRequest::Fetched, InRequest::Failed));
+/// Refresh the feed, counting it toward the account's `budget`, unless a refresh already answered the
+/// request, which the lock keeps from changing.
+async fn refresh_unanswered(_lock: &PollerLock, budget: &str, feed_id: i64) -> laravel::Result<InRequest> {
+    let Some(feed) = unanswered(feed_id).await? else {
+        return last_refresh(feed_id).await;
     };
+    if rate_limit::attempt(budget, IN_REQUEST_REFRESHES).await?.is_err() {
+        return Ok(InRequest::OverBudget);
+    }
 
     Ok(match refresh(feed).await.result {
         Ok(()) => InRequest::Fetched,
         Err(failure) => InRequest::Failed(failure.kind),
     })
+}
+
+/// The feed while no refresh has answered a request for it: a tick would refresh it now, or no refresh has
+/// run for it yet.
+async fn unanswered(feed_id: i64) -> laravel::Result<Option<Feed>> {
+    Feed::query()
+        .filter(Feed::id.eq(feed_id))
+        .filter(wanted(laravel::now().timestamp()) | Feed::last_refresh_at.is_null())
+        .first()
+        .await
+}
+
+/// How the feed's last refresh went, as its row records it.
+async fn last_refresh(feed_id: i64) -> laravel::Result<InRequest> {
+    let feed = Feed::find(feed_id).await?.expect("feeds are never deleted");
+
+    Ok(feed.failure_kind.map_or(InRequest::Fetched, InRequest::Failed))
 }
 
 /// What a reader's "Fetch now" did.
