@@ -640,6 +640,55 @@ fn a_response_that_is_not_a_feed_is_an_error() {
 }
 
 #[test]
+fn xml_with_bare_ampersands_or_stray_bytes_reads_as_other_readers_read_it() {
+    let rss = b"<?xml version=\"1.0\"?>\n<rss version=\"2.0\"><channel><title>Ben & Jerry</title><link>https://amp.example.org/?a=1&b=2</link>
+        <item><guid>https://amp.example.org/?p=1&lang=en</guid><title>AT&T</title><link>https://amp.example.org/?p=1&lang=en</link>
+          <description>Fish & Chips &amp; more &#233;&#x20AC; &nbsp;&</description></item>
+        <item><guid>2</guid><title>Tom & Jerry</title><description>caf\xe9 au lait</description></item>
+        <item><guid>3</guid><title><![CDATA[Q&amp;A]]></title><!-- R&D --><description><![CDATA[<p>a & b</p>]]></description></item>
+        </channel></rss>";
+    let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>Q&A</title>
+        <entry><id>1</id><title>Q&A</title><summary>R & D</summary><link href="https://amp.example.org/e?a=1&b=2"/><updated>2026-11-10T18:00:00Z</updated></entry></feed>"#;
+    let latin =
+        b"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><rss version=\"2.0\"><channel><title>caf\xe9 & co</title>
+        <item><guid>1</guid><title>na\xefve</title></item></channel></rss>";
+    let url = Url::parse("https://amp.example.org/rss").unwrap();
+
+    let feed = parse(rss, &url, &url, now()).unwrap();
+    let entry = |key: &str| feed.entries.iter().find(|entry| entry.source_item_key == key).unwrap();
+
+    assert_eq!(feed.title.as_deref(), Some("Ben & Jerry"));
+    assert_eq!(feed.site_url.as_deref(), Some("https://amp.example.org/?a=1&b=2"));
+    let first = entry("https://amp.example.org/?p=1&lang=en");
+    assert_eq!(
+        (first.title.as_str(), first.url.as_deref()),
+        ("AT&T", Some("https://amp.example.org/?p=1&lang=en"))
+    );
+    assert_eq!(first.content_html, "Fish &amp; Chips &amp; more é€ &nbsp;&amp;");
+    assert_eq!(
+        (entry("2").title.as_str(), entry("2").content_html.as_str()),
+        ("Tom & Jerry", "caf\u{fffd} au lait")
+    );
+    assert_eq!(
+        (entry("3").title.as_str(), entry("3").content_html.as_str()),
+        ("Q&A", "<p>a &amp; b</p>"),
+        "CDATA is left as written"
+    );
+
+    let atom = parse(atom.as_bytes(), &url, &url, now()).unwrap();
+    assert_eq!(atom.title.as_deref(), Some("Q&A"));
+    let [entry] = &atom.entries[..] else { panic!("{atom:?}") };
+    assert_eq!(
+        (entry.title.as_str(), entry.content_html.as_str(), entry.url.as_deref()),
+        ("Q&A", "<p>R &amp; D</p>", Some("https://amp.example.org/e?a=1&b=2"))
+    );
+
+    let latin = parse(latin, &url, &url, now()).unwrap();
+    assert_eq!(latin.title.as_deref(), Some("café & co"));
+    assert_eq!(latin.entries[0].title, "naïve");
+}
+
+#[test]
 fn a_json_feed_item_with_a_numeric_id_is_keyed_by_it_as_text() {
     let body = r#" {"version":"https://jsonfeed.org/version/1.1","title":"Numbers","items":[
         {"id":12345,"content_text":"integer"},{"id":1.5,"content_text":"decimal"},{"id":"text","content_text":"string"},

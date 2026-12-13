@@ -556,23 +556,10 @@ fn reads_as_html(text: &str) -> bool {
         .match_indices("</")
         .any(|(at, _)| text[at + 2..].starts_with(|c: char| c.is_ascii_alphabetic()));
 
-    end_tag || text.match_indices('&').any(|(at, _)| is_reference(&text[at + 1..]))
-}
-
-/// Whether text after an `&` is the rest of a reference: a name, `#` and digits, or `#x` and hex
-/// digits, ended by `;`.
-fn is_reference(rest: &str) -> bool {
-    let (body, valid): (&str, fn(&char) -> bool) = match rest.strip_prefix('#') {
-        Some(number) => match number.strip_prefix(['x', 'X']) {
-            Some(hex) => (hex, char::is_ascii_hexdigit),
-            None => (number, char::is_ascii_digit),
-        },
-        None if rest.starts_with(|c: char| c.is_ascii_alphabetic()) => (rest, char::is_ascii_alphanumeric),
-        None => return false,
-    };
-    let length = body.chars().take_while(valid).count();
-
-    length > 0 && body[length..].starts_with(';')
+    end_tag
+        || text
+            .match_indices('&')
+            .any(|(at, _)| repair::is_reference(&text.as_bytes()[at + 1..]))
 }
 
 /// Whether a media type, such as `text/html` or `application/xhtml+xml`, is markup rather than text.
