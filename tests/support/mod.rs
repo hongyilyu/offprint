@@ -373,37 +373,6 @@ pub async fn refresh() -> Option<usize> {
         .map(|refreshed| refreshed.len())
 }
 
-/// The `X-XSRF-TOKEN` value for the session a response belongs to: its `XSRF-TOKEN` cookie as the web
-/// reader reads it from `document.cookie`, percent-decoded.
-pub fn xsrf_token(response: &TestResponse) -> String {
-    let raw = response
-        .headers()
-        .get_all("set-cookie")
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .find_map(|cookie| cookie.strip_prefix("XSRF-TOKEN="))
-        .expect("the response sets XSRF-TOKEN")
-        .split(';')
-        .next()
-        .unwrap();
-
-    percent_encoding::percent_decode_str(raw)
-        .decode_utf8()
-        .unwrap()
-        .into_owned()
-}
-
-/// Sign the browser in with the account password, returning the response whose cookies carry the session.
-pub async fn browser_sign_in(app: &Application, email: &str, password: &str) -> TestResponse {
-    let response = app
-        .post("/web-api/session")
-        .json(serde_json::json!({ "email": email, "password": password }))
-        .await;
-    response.assert_ok();
-
-    response
-}
-
 /// Assert a browser API error: JSON with a `message`, never the HTML error page or a redirect.
 pub fn assert_json_error(response: &TestResponse, status: u16, context: &str) {
     assert_eq!(response.status().as_u16(), status, "{context}: {}", response.text());

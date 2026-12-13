@@ -5,8 +5,9 @@ mod support;
 use app::actions::app_passwords;
 use app::models::User;
 use laravel::model::create;
+use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use support::{assert_json_error, browser_sign_in, xsrf_token};
+use support::assert_json_error;
 
 #[laravel::test]
 async fn the_account_password_signs_the_browser_in_and_out(app: Application) -> laravel::Result<()> {
@@ -273,4 +274,35 @@ async fn a_pin_to_another_account_neither_signs_out_nor_blocks_signing_in(app: A
         .assert_json_path("user.id", alice.id);
 
     Ok(())
+}
+
+/// The `X-XSRF-TOKEN` value for the session a response belongs to: its `XSRF-TOKEN` cookie as the web
+/// reader reads it from `document.cookie`, percent-decoded.
+pub fn xsrf_token(response: &TestResponse) -> String {
+    let raw = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find_map(|cookie| cookie.strip_prefix("XSRF-TOKEN="))
+        .expect("the response sets XSRF-TOKEN")
+        .split(';')
+        .next()
+        .unwrap();
+
+    percent_encoding::percent_decode_str(raw)
+        .decode_utf8()
+        .unwrap()
+        .into_owned()
+}
+
+/// Sign the browser in with the account password, returning the response whose cookies carry the session.
+pub async fn browser_sign_in(app: &Application, email: &str, password: &str) -> TestResponse {
+    let response = app
+        .post("/web-api/session")
+        .json(serde_json::json!({ "email": email, "password": password }))
+        .await;
+    response.assert_ok();
+
+    response
 }
