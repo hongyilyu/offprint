@@ -167,7 +167,11 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
         authors,
     } = source;
 
-    let page = page_link(&entry.links, fetched_from);
+    // An attachment is no page. `key` still reads it, so no stored entry's key moves.
+    let page = page_link(
+        entry.links.iter().filter(|link| !is_attachment(link, feed_type)),
+        fetched_from,
+    );
     let guid = rss.then(|| permalink(&entry.id)).flatten();
     let enclosures = enclosures(&entry, fetched_from, feed_type);
     // An episode with no page of its own opens its file, as other readers do, before its guid, which
@@ -232,7 +236,7 @@ fn enclosures(entry: &model::Entry, base: &Url, feed_type: &FeedType) -> Vec<Enc
         .iter()
         .filter(|link| match link.rel.as_deref() {
             Some(rel) => rel == "enclosure",
-            None => matches!(feed_type, FeedType::JSON) && link.media_type.is_some(),
+            None => is_attachment(link, feed_type),
         })
         .map(|link| (link.href.as_str(), link.media_type.clone(), link.length));
 
@@ -260,6 +264,12 @@ fn enclosures(entry: &model::Entry, base: &Url, feed_type: &FeedType) -> Vec<Enc
     enclosures.truncate(MAX_ENCLOSURES);
 
     enclosures
+}
+
+/// Whether a link is a JSON Feed attachment, which feed-rs lists among an item's links, as it does
+/// the item's `url`, telling them apart only by the attachment's media type.
+fn is_attachment(link: &Link, feed_type: &FeedType) -> bool {
+    matches!(feed_type, FeedType::JSON) && link.media_type.is_some()
 }
 
 /// Whether a file is audio or video, as a podcast episode's is: by its media type, in any letter
@@ -398,9 +408,9 @@ fn byline(person: &Person, feed_type: &FeedType) -> Option<String> {
 }
 
 /// The first link to a web page rather than to the feed itself, made absolute, if it's http or https.
-fn page_link(links: &[Link], base: &Url) -> Option<Url> {
+fn page_link<'a>(links: impl IntoIterator<Item = &'a Link>, base: &Url) -> Option<Url> {
     links
-        .iter()
+        .into_iter()
         .filter(|link| link.rel.as_deref().is_none_or(|rel| rel == "alternate"))
         .find_map(|link| web_url(&link.href, base))
 }

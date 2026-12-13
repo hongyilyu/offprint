@@ -297,7 +297,9 @@ fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_
         <link rel="alternate" href="https://atom.example.org/1"/><link rel="enclosure" type="video/mp4" length="99" href="/v/1.mp4"/></entry></feed>"#;
     let json = r#"{"version":"https://jsonfeed.org/version/1.1","title":"J","items":[
         {"id":"j-1","url":"https://json.example.org/1","attachments":[{"url":"https://json.example.org/1.m4a","mime_type":"audio/x-m4a","size_in_bytes":12}]},
-        {"id":"j-2","attachments":[{"url":"https://json.example.org/2.m4a","mime_type":"audio/x-m4a"}]}]}"#;
+        {"id":"j-2","attachments":[{"url":"https://json.example.org/2.m4a","mime_type":"audio/x-m4a"}]},
+        {"id":"j-3","content_html":"<img src=\"pic.png\">","attachments":[{"url":"https://cdn.example.org/j3/c.png","mime_type":"image/png"},
+          {"url":"https://cdn.example.org/j3/e.mp3","mime_type":"audio/mpeg"}]}]}"#;
 
     let feed = parsed_body(&rss, "https://cast.example.org/rss");
     let entry = |title: &str| feed.entries.iter().find(|entry| entry.title == title).unwrap();
@@ -336,7 +338,7 @@ fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_
     assert_eq!(atom.entries[0].url.as_deref(), Some("https://atom.example.org/1"));
 
     let json = parsed_body(json, "https://json.example.org/feed.json");
-    let [second, first] = &json.entries[..] else {
+    let [third, second, first] = &json.entries[..] else {
         panic!("{json:?}")
     };
     assert_eq!(
@@ -349,6 +351,12 @@ fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_
         [enclosure("https://json.example.org/2.m4a", "audio/x-m4a", 0)]
     );
     assert_eq!(second.url.as_deref(), Some("https://json.example.org/2.m4a"));
+    assert_eq!(
+        third.url.as_deref(),
+        Some("https://cdn.example.org/j3/e.mp3"),
+        "an attachment is no page, so an item without a url opens the file that plays"
+    );
+    assert_eq!(third.content_html, r#"<img src="https://json.example.org/pic.png">"#);
 }
 
 #[test]
