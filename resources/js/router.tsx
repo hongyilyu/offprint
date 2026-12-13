@@ -57,30 +57,34 @@ const readerRoute = createRoute({
     component: ReaderLayout,
 });
 
-const allRoute = createRoute({
+/** Every page that lists a stream, sharing the search that opens an article and lists read ones too. */
+const streamRoute = createRoute({
     getParentRoute: () => readerRoute,
-    path: '/',
+    id: 'stream',
     validateSearch: streamSearch,
+});
+
+const allRoute = createRoute({
+    getParentRoute: () => streamRoute,
+    path: '/',
     component: () => <StreamPage stream={{ kind: 'all' }} />,
 });
 
 const starredRoute = createRoute({
-    getParentRoute: () => readerRoute,
+    getParentRoute: () => streamRoute,
     path: '/starred',
-    validateSearch: streamSearch,
     component: () => <StreamPage stream={{ kind: 'starred' }} />,
 });
 
 const feedRoute = createRoute({
-    getParentRoute: () => readerRoute,
+    getParentRoute: () => streamRoute,
     path: '/feeds/$feedId',
     params: {
         parse: ({ feedId }) => ({ feedId: Number(feedId) }),
         stringify: ({ feedId }) => ({ feedId: String(feedId) }),
     },
-    validateSearch: streamSearch,
     component: function FeedPage() {
-        const { feedId } = useParams({ from: '/reader/feeds/$feedId' });
+        const { feedId } = useParams({ from: '/reader/stream/feeds/$feedId' });
         const subscriptions = useQuery(subscriptionsQuery);
         const unknown = subscriptions.data && !subscriptions.data.some((feed) => feed.feed_id === feedId);
         if (!Number.isSafeInteger(feedId) || unknown) return <NotFound />;
@@ -90,11 +94,10 @@ const feedRoute = createRoute({
 });
 
 const folderRoute = createRoute({
-    getParentRoute: () => readerRoute,
+    getParentRoute: () => streamRoute,
     path: '/folders/$name',
-    validateSearch: streamSearch,
     component: function FolderPage() {
-        const { name } = useParams({ from: '/reader/folders/$name' });
+        const { name } = useParams({ from: '/reader/stream/folders/$name' });
         const folders = useQuery(foldersQuery);
         if (folders.data && !folders.data.some((folder) => folder.name === name)) return <NotFound />;
 
@@ -110,7 +113,10 @@ const subscriptionsRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
     loginRoute,
-    readerRoute.addChildren([allRoute, starredRoute, feedRoute, folderRoute, subscriptionsRoute]),
+    readerRoute.addChildren([
+        streamRoute.addChildren([allRoute, starredRoute, feedRoute, folderRoute]),
+        subscriptionsRoute,
+    ]),
 ]);
 
 /** The sign-in page, coming back to `href` once signed in. */

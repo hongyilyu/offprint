@@ -14,7 +14,7 @@ import { ArticleView } from './article';
 /** A list of articles with the open one beside it, or in its place on narrow screens. `j` and `k` move
  * through the list. */
 export function StreamPage({ stream }: { stream: Stream }) {
-    const search: StreamSearch = useSearch({ strict: false });
+    const search = useSearch({ from: '/reader/stream' });
     const navigate = useNavigate();
     const unreadOnly = stream.kind !== 'starred' && !search.all;
     const entries = useInfiniteQuery(entriesQuery(stream, unreadOnly));
