@@ -13,10 +13,12 @@ use laravel::http::client::{self, Client, reqwest};
 use laravel::prelude::*;
 use laravel::stream::TryStreamExt;
 use laravel::task;
+use laravel::time::SignedDuration;
 use url::{Host, Url};
 
 const MAX_REDIRECTS: usize = 5;
 const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
+const FETCH_TIMEOUT: SignedDuration = SignedDuration::from_secs(30);
 const ACCEPT: &str = "application/rss+xml, application/atom+xml, application/feed+json, application/json;q=0.9, \
                       application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8";
 
@@ -33,7 +35,7 @@ const PRIVATE_NAMES: [&str; 7] = [
 ];
 
 /// The validators of a stored response, sent back so an unchanged feed answers `304`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Validators {
     pub etag: Option<String>,
     pub last_modified: Option<String>,
@@ -50,7 +52,7 @@ pub enum Fetched {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum FetchError {
     InvalidUrl,
     Blocked(Blocked),
@@ -98,7 +100,7 @@ pub fn is_public(ip: IpAddr) -> bool {
 pub async fn fetch(url: &str, validators: &Validators) -> Result<Fetched, FetchError> {
     let url = Url::parse(url).map_err(|_| FetchError::InvalidUrl)?;
 
-    task::timeout(30.seconds(), follow(url, validators))
+    task::timeout(FETCH_TIMEOUT, follow(url, validators))
         .await
         .unwrap_or(Err(FetchError::TimedOut))
 }

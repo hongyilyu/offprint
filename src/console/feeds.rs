@@ -1,7 +1,6 @@
 use laravel::console::{Console, command};
-use laravel::db;
 
-use crate::actions::feeds::{self, DueFeed};
+use crate::actions::feeds;
 use crate::models::Feed;
 
 /// Refresh the feeds that are due now, as the server's poller does, or one feed whether or not it's due.
@@ -25,16 +24,10 @@ pub async fn refresh_feeds(
         };
     };
 
-    let due: Option<DueFeed> =
-        db::query!("SELECT id, url, etag, last_modified, failure_count FROM feeds WHERE id = {feed_id}")
-            .select_one_as()
-            .await?;
-    let Some(due) = due else {
+    if !feeds::refresh_feed(feed_id).await? {
         console.error(format!("No feed has the id {feed_id}."));
         return Ok(1);
-    };
-
-    feeds::refresh(due).await?;
+    }
 
     let feed = Feed::find(feed_id).await?.expect("the feed was just refreshed");
     match feed.last_error {

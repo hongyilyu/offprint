@@ -20,13 +20,13 @@ pub const POLLER_LOCK: i64 = 0x6f66_6670_7269_6e74;
 const ENTRIES_PER_INSERT: usize = 1_000;
 
 /// A feed the poller is about to refresh.
-#[derive(Debug, Clone, db::FromRow)]
-pub struct DueFeed {
-    pub id: i64,
-    pub url: String,
-    pub etag: Option<String>,
-    pub last_modified: Option<String>,
-    pub failure_count: i32,
+#[derive(Debug, db::FromRow)]
+struct DueFeed {
+    id: i64,
+    url: String,
+    etag: Option<String>,
+    last_modified: Option<String>,
+    failure_count: i32,
 }
 
 /// Refresh a batch of due feeds that at least one account subscribes to, returning how many, or
@@ -55,34 +55,47 @@ pub async fn refresh_due_feeds() -> laravel::Result<Option<usize>> {
     Ok(Some(count))
 }
 
+/// Refresh one feed whether or not it's due or anyone subscribes to it, returning `false` when no feed
+/// has the id.
+pub async fn refresh_feed(feed_id: i64) -> laravel::Result<bool> {
+    let feed: Option<DueFeed> =
+        db::query!("SELECT id, url, etag, last_modified, failure_count FROM feeds WHERE id = {feed_id}")
+            .select_one_as()
+            .await?;
+    let Some(feed) = feed else {
+        return Ok(false);
+    };
+    refresh(feed).await?;
+
+    Ok(true)
+}
+
 /// Fetch one feed and store what changed. A failed fetch, or a response that isn't a feed, backs the
 /// feed off. Everything a refresh writes commits together, so one cut short leaves the feed due and
 /// the next tick repeats it.
-pub async fn refresh(feed: DueFeed) -> laravel::Result<()> {
-    let validators = Validators {
-        etag: feed.etag.clone(),
-        last_modified: feed.last_modified.clone(),
-    };
+async fn refresh(feed: DueFeed) -> laravel::Result<()> {
+    let DueFeed {
+        id,
+        url,
+        etag,
+        last_modified,
+        failure_count,
+    } = feed;
 
-    let outcome = match outbound::fetch(&feed.url, &validators).await {
-        Ok(Fetched::NotModified) => Ok(None),
+    let stored = match outbound::fetch(&url, &Validators { etag, last_modified }).await {
+        Ok(Fetched::NotModified) => not_modified(id).await,
         Ok(Fetched::Feed { body, url, validators }) => {
             let now = laravel::now().timestamp();
-            task::spawn_blocking(move || parse::parse(&body, &url, now))
-                .await?
-                .map(|parsed| Some((parsed, validators)))
+            match task::spawn_blocking(move || parse::parse(&body, &url, now)).await? {
+                Ok(parsed) => store(id, &parsed, &validators).await,
+                Err(reason) => return failed(id, failure_count, &reason).await,
+            }
         }
-        Err(error) => Err(error.to_string()),
-    };
-
-    let stored = match outcome {
-        Ok(None) => not_modified(feed.id).await,
-        Ok(Some((parsed, validators))) => store(feed.id, &parsed, &validators).await,
-        Err(reason) => return failed(&feed, &reason).await,
+        Err(error) => return failed(id, failure_count, &error.to_string()).await,
     };
     if let Err(error) = stored {
         laravel::report(error);
-        return failed(&feed, "the feed couldn't be stored").await;
+        return failed(id, failure_count, "the feed couldn't be stored").await;
     }
 
     Ok(())
@@ -99,7 +112,7 @@ async fn poller_lock() -> laravel::Result<Option<Transaction<'static>>> {
     let acquired = db::query!(lock, "SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
         .scalar::<bool>()
         .await?
-        .unwrap_or(false);
+        .expect("SELECT pg_try_advisory_xact_lock returns one row");
     if !acquired {
         lock.rollback().await?;
         return Ok(None);
@@ -197,15 +210,15 @@ async fn not_modified(feed_id: i64) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn failed(feed: &DueFeed, reason: &str) -> laravel::Result<()> {
+async fn failed(feed_id: i64, failures: i32, reason: &str) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
-    let failure_count = feed.failure_count.saturating_add(1);
+    let failure_count = failures.saturating_add(1);
     let next_fetch_at = now + backoff(failure_count);
 
     db::query!(
         "UPDATE feeds SET failure_count = {failure_count}, next_fetch_at = {next_fetch_at}, last_error = {reason},
              updated_at = {now}
-         WHERE id = {feed.id}"
+         WHERE id = {feed_id}"
     )
     .update()
     .await?;
@@ -214,7 +227,7 @@ async fn failed(feed: &DueFeed, reason: &str) -> laravel::Result<()> {
 }
 
 /// How long a feed that answered waits for its next fetch.
-pub fn refresh_interval() -> Span {
+fn refresh_interval() -> Span {
     30.minutes()
 }
 

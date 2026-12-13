@@ -85,7 +85,7 @@ async fn shared_feed(url: &str) -> laravel::Result<i64> {
 
 /// A change to one subscription, applied in Google Reader's order: leave a folder, file it in a folder,
 /// then rename it. A subscription is in at most one folder, so filing it replaces its folder.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Change<'a> {
     pub leave: Option<&'a str>,
     pub file: Option<&'a str>,
@@ -170,7 +170,6 @@ async fn folder(user_id: i64, name: &str) -> laravel::Result<i64> {
     }
 
     let existing = db::query!("SELECT id FROM folders WHERE user_id = {user_id} AND name = {name}")
-        .use_write_connection()
         .scalar::<i64>()
         .await?;
 
