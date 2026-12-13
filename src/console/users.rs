@@ -24,13 +24,13 @@ pub async fn create_user(
 ) -> laravel::Result<u8> {
     let email = normalize_email(&email);
 
-    let checked = Address { email: email.clone() }.validate().await;
-    if let Err(ValidationError::Failed(error)) = checked {
-        return Err(error);
-    }
-    if checked.is_err() {
-        console.error(format!("`{email}` isn't an email address."));
-        return Ok(1);
+    match (Address { email: email.clone() }).validate().await {
+        Ok(_) => {}
+        Err(ValidationError::Failed(error)) => return Err(error),
+        Err(_) => {
+            console.error(format!("`{email}` isn't an email address."));
+            return Ok(1);
+        }
     }
     if User::query().filter(User::email.eq(&email)).exists().await? {
         console.error(format!("An account with the email `{email}` already exists."));

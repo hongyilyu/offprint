@@ -169,8 +169,8 @@ pub struct Refreshed {
 }
 
 /// Refresh a batch of feeds that at least one account subscribes to and that are due or a reader asked
-/// to refresh, earliest first, or `None` when another process is polling. It returns only once every fetch in the batch has finished, so
-/// the next tick never overlaps a slow one.
+/// to refresh, earliest first, or `None` when another process is polling. It returns only once every
+/// fetch in the batch has finished, so the next tick never overlaps a slow one.
 pub async fn refresh_due_feeds() -> laravel::Result<Option<Vec<Refreshed>>> {
     let Some(lock) = PollerLock::take().await? else {
         return Ok(None);
