@@ -453,7 +453,9 @@ async fn marking_folder_starred_and_reading_list_streams_read(app: Application) 
 }
 
 #[laravel::test]
-async fn a_nul_byte_in_a_field_is_a_bad_request_not_a_server_error(app: Application) -> laravel::Result<()> {
+async fn a_nul_byte_in_text_bound_for_the_database_is_a_bad_request_not_a_server_error(
+    app: Application,
+) -> laravel::Result<()> {
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;
 
@@ -466,6 +468,41 @@ async fn a_nul_byte_in_a_field_is_a_bad_request_not_a_server_error(app: Applicat
         .form_body("s=user/-/label/Tech%00")
         .await
         .assert_bad_request();
+    app.get("/reader/api/0/stream/contents/user/-/label/%00")
+        .reader(&auth)
+        .await
+        .assert_bad_request();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nul_byte_fails_the_typed_field_it_is_in_rather_than_erasing_it(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let auth = sign_in(&app, &lib.alice).await;
+    let t = action_token(&app, &auth).await;
+
+    app.post("/reader/api/0/mark-all-as-read")
+        .reader(&auth)
+        .form_body(format!("s=feed/{}&ts=1%00&T={t}", lib.blog.id))
+        .await
+        .assert_bad_request();
+    assert_eq!(state(&lib.alice, &lib.items[0]).await, None);
+
+    app.get(format!("/reader/api/0/stream/contents?s=feed/{}%00", lib.blog.id))
+        .reader(&auth)
+        .await
+        .assert_bad_request();
+
+    let wrong_token = app
+        .post("/reader/api/0/edit-tag")
+        .reader(&auth)
+        .form_body(format!("i={}&a={READ}&T=wrong%00", lib.items[0].id))
+        .await;
+    wrong_token.assert_unauthorized();
+    assert_eq!(wrong_token.text(), "Unauthorized!");
+    assert_eq!(state(&lib.alice, &lib.items[0]).await, None);
+
     assert_ok_body(
         &app.post("/reader/api/0/edit-tag")
             .reader(&auth)
@@ -473,6 +510,27 @@ async fn a_nul_byte_in_a_field_is_a_bad_request_not_a_server_error(app: Applicat
             .await,
     );
     assert_eq!(state(&lib.alice, &lib.items[0]).await, stored_state(true, false));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_item_id_holding_a_nul_byte_still_counts_toward_the_item_limit(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let auth = sign_in(&app, &lib.alice).await;
+    let ids: Vec<String> = (1..=1_000).map(|id| format!("i={id}")).collect();
+    let body = format!("{}&i=%00", ids.join("&"));
+
+    app.post("/reader/api/0/edit-tag")
+        .reader(&auth)
+        .form_body(format!("{body}&a={READ}"))
+        .await
+        .assert_bad_request();
+    app.post("/reader/api/0/stream/items/contents")
+        .reader(&auth)
+        .form_body(body)
+        .await
+        .assert_bad_request();
 
     Ok(())
 }

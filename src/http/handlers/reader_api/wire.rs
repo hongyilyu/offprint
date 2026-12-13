@@ -39,8 +39,9 @@ impl StreamId {
             return None;
         }
 
+        // PostgreSQL refuses a NUL in text, and a label name is the one stream part that reaches SQL as text.
         if let Some(name) = rest.strip_prefix("label/") {
-            return (!name.is_empty()).then(|| Self::Label(name.to_owned()));
+            return (!name.is_empty() && !name.contains('\0')).then(|| Self::Label(name.to_owned()));
         }
 
         match rest {

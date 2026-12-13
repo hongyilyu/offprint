@@ -11,7 +11,8 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
     let (Some(email), Some(secret)) = (form.first("Email"), form.first("Passwd")) else {
         return Ok(bad_request());
     };
-    if email.is_empty() || secret.is_empty() {
+    // PostgreSQL refuses a NUL in text, and the email reaches SQL and the rate limiter's key as text.
+    if email.is_empty() || email.contains('\0') || secret.is_empty() {
         return Ok(bad_request());
     }
 
