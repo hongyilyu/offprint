@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::actions::entry_states::StateChange;
 use crate::actions::streams::{EntryView, Order, Scope, Selection, Window};
-use crate::http::reader_api::Form;
+use crate::http::reader_api::{Form, sql_text};
 
 pub const READING_LIST: &str = "user/-/state/com.google/reading-list";
 pub const READ: &str = "user/-/state/com.google/read";
@@ -39,9 +39,10 @@ impl StreamId {
             return None;
         }
 
-        // PostgreSQL refuses a NUL in text, and a label name is the one stream part that reaches SQL as text.
         if let Some(name) = rest.strip_prefix("label/") {
-            return (!name.is_empty() && !name.contains('\0')).then(|| Self::Label(name.to_owned()));
+            return sql_text(name)
+                .filter(|name| !name.is_empty())
+                .map(|name| Self::Label(name.to_owned()));
         }
 
         match rest {

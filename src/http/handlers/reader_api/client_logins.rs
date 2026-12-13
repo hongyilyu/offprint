@@ -2,17 +2,16 @@ use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 
 use crate::actions::app_passwords;
-use crate::http::reader_api::{Form, bad_request, text};
+use crate::http::reader_api::{Form, bad_request, sql_text, text};
 use crate::models::normalize_email;
 
 /// Sign a native client in with the account email and an app password.
 pub async fn store(request: Request) -> laravel::Result<Response> {
     let form = Form::body(&request);
-    let (Some(email), Some(secret)) = (form.first("Email"), form.first("Passwd")) else {
+    let (Some(email), Some(secret)) = (form.first("Email").and_then(sql_text), form.first("Passwd")) else {
         return Ok(bad_request());
     };
-    // PostgreSQL refuses a NUL in text, and the email reaches SQL and the rate limiter's key as text.
-    if email.is_empty() || email.contains('\0') || secret.is_empty() {
+    if email.is_empty() || secret.is_empty() {
         return Ok(bad_request());
     }
 

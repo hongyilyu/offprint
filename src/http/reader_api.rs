@@ -40,6 +40,11 @@ impl Form {
     }
 }
 
+/// Text from a request that reaches SQL as text, or `None` when it holds a NUL, which PostgreSQL refuses.
+pub fn sql_text(raw: &str) -> Option<&str> {
+    (!raw.contains('\0')).then_some(raw)
+}
+
 fn pairs(form: &[u8]) -> impl Iterator<Item = (String, String)> + '_ {
     url::form_urlencoded::parse(form).map(|(key, value)| (key.into_owned(), value.into_owned()))
 }
