@@ -256,28 +256,37 @@ fn enclosures(entry: &model::Entry, base: &Url, feed_type: &FeedType) -> Vec<Enc
             })
         })
         .collect();
-    enclosures.sort_by_key(|enclosure| !plays(enclosure));
+    enclosures.sort_by_cached_key(|enclosure| !plays(enclosure));
     enclosures.truncate(MAX_ENCLOSURES);
 
     enclosures
 }
 
-/// Whether a file is audio or video, as a podcast episode's is.
+/// Whether a file is audio or video, as a podcast episode's is: by its media type, in any letter
+/// case, or by its address's extension when it has none.
 fn plays(enclosure: &Enclosure) -> bool {
-    ["audio/", "video/"]
-        .iter()
-        .any(|kind| enclosure.media_type.starts_with(kind))
+    match enclosure.media_type.to_ascii_lowercase().as_str() {
+        "" => Url::parse(&enclosure.href).is_ok_and(|url| {
+            ends_in(
+                &url,
+                &[".mp3", ".m4a", ".aac", ".ogg", ".opus", ".mp4", ".m4v", ".webm", ".mov"],
+            )
+        }),
+        media_type => media_type.starts_with("audio/") || media_type.starts_with("video/"),
+    }
 }
 
 /// Whether a file's address ends in an image's extension. feed-rs keeps no Media RSS `medium`, so
 /// this is how a file without a type is still known as an image, which Newsboat would otherwise queue
 /// as a podcast.
 fn is_image(url: &Url) -> bool {
+    ends_in(url, &[".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"])
+}
+
+fn ends_in(url: &Url, extensions: &[&str]) -> bool {
     let path = url.path().to_ascii_lowercase();
 
-    [".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"]
-        .iter()
-        .any(|extension| path.ends_with(extension))
+    extensions.iter().any(|extension| path.ends_with(extension))
 }
 
 /// What an entry says: its content, else its summary, else what its first media object holds, and

@@ -57,6 +57,7 @@ fn an_rss_item_without_an_author_takes_its_itunes_author_and_then_the_channels()
         <item><guid>1</guid><itunes:author>Item Host</itunes:author><enclosure url="https://cast.example.org/1.mp3" type="audio/mpeg" length="1"/></item>
         <item><guid>2</guid><dc:creator>Writer</dc:creator><itunes:author>Host</itunes:author></item>
         <item><guid>3</guid></item>
+        <item><guid>4</guid><itunes:author>Guest Host</itunes:author><enclosure url="https://cast.example.org/4.mp3" length="5"/></item>
         </channel></rss>"#;
     let edited = r#"<rss version="2.0"><channel><title>News</title><managingEditor>editor@news.example.org (Ed)</managingEditor>
         <webMaster>web@news.example.org</webMaster><item><guid>1</guid></item></channel></rss>"#;
@@ -78,7 +79,8 @@ fn an_rss_item_without_an_author_takes_its_itunes_author_and_then_the_channels()
         [
             byline("1", Some("Item Host")),
             byline("2", Some("Writer")),
-            byline("3", Some("Channel Cast"))
+            byline("3", Some("Channel Cast")),
+            byline("4", Some("Guest Host"))
         ]
     );
     assert_eq!(bylines(edited, "https://news.example.org/rss"), [byline("1", None)]);
@@ -360,8 +362,12 @@ fn enclosures_a_client_would_misplay_come_typed_audio_first_or_not_at_all() {
           <enclosure url="https://cast.example.org/ep1.mp3" length="9" type="audio/mpeg"/></item>
         <item><guid>ep-2</guid><title>Empty</title><enclosure url="" length="0" type="image/jpeg"/>
           <enclosure url="{long}" type="audio/mpeg"/><enclosure url="https://cast.example.org/2.mp3" type="audio/mpeg"/></item>
+        <item><guid>ep-3</guid><title>Untyped</title><enclosure url="https://cast.example.org/3.pdf" length="5"/>
+          <media:content url="https://cast.example.org/3.png" type="image/png"/><enclosure url="https://cast.example.org/3.M4A?from=rss" length="5"/></item>
         </channel></rss>"#
     );
+    let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title><entry><id>a-1</id><title>Shouting</title><updated>2026-11-10T18:00:00Z</updated>
+        <link rel="enclosure" type="image/png" href="/a.png"/><link rel="enclosure" type="AUDIO/mpeg" href="/a.mp3"/></entry></feed>"#;
     let json = format!(
         r#"{{"version":"https://jsonfeed.org/version/1.1","title":"J","items":[{{"id":"1","url":"https://json.example.org/1","attachments":[{{"url":"https://json.example.org/1.bin","mime_type":"{}"}}]}}]}}"#,
         "x".repeat(300)
@@ -391,6 +397,26 @@ fn enclosures_a_client_would_misplay_come_typed_audio_first_or_not_at_all() {
         Some("https://cast.example.org/ep1.mp3")
     );
     assert_eq!(files("Empty"), [file("https://cast.example.org/2.mp3", "audio/mpeg")]);
+    assert_eq!(
+        files("Untyped"),
+        [
+            file("https://cast.example.org/3.M4A?from=rss", ""),
+            file("https://cast.example.org/3.pdf", ""),
+            file("https://cast.example.org/3.png", "image/png"),
+        ],
+        "a file without a type plays when its extension is audio's or video's"
+    );
+    let atom = parsed_body(atom, "https://atom.example.org/feed.atom");
+    let hrefs: Vec<&str> = atom.entries[0]
+        .enclosures
+        .iter()
+        .map(|enclosure| enclosure.href.as_str())
+        .collect();
+    assert_eq!(
+        hrefs,
+        ["https://atom.example.org/a.mp3", "https://atom.example.org/a.png"],
+        "a media type's letter case doesn't matter"
+    );
     let json = parsed_body(&json, "https://json.example.org/feed.json");
     assert_eq!(json.entries[0].enclosures[0].media_type, "x".repeat(255));
 }
