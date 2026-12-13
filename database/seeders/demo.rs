@@ -9,10 +9,8 @@ use crate::models::{Entry, Feed, Folder, Subscription, User};
 /// Seed two demo accounts that share one feed, for trying native clients locally:
 /// `db:seed demo`, then `app-password:create alice@example.org newsboat` prints a secret to sign in with.
 ///
-/// Alice and Bob both follow the shared feed under their own titles and folders, and only Alice
-/// follows the second feed. Four shared entries arrived at the same instant, so paging across equal
-/// crawl times shows up in a real client. Alice has read the oldest shared entry and Bob has starred
-/// the first burst entry. The browser password for both accounts is `password`.
+/// Four shared entries arrived at the same instant, so paging across equal crawl times shows up in a
+/// real client. The browser password for both accounts is `password`.
 #[seeder(without_events)]
 pub async fn demo() -> laravel::Result<()> {
     let alice = create!(User {
