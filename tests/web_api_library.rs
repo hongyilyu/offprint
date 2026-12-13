@@ -275,11 +275,52 @@ async fn the_browser_is_refused_what_the_reader_api_refuses(app: Application) ->
             .await
             .assert_invalid(&["title"]);
     }
+    for dots in [".", ".."] {
+        let filed = native
+            .post("subscription/edit", format!("s={blog}&ac=edit&a=user/-/label/{dots}"))
+            .await;
+        assert_bad_request(&filed, "filing in a dot-segment folder");
+        browser_patch(&subscription, json!({ "folder": dots }))
+            .await
+            .assert_invalid(&["folder"]);
+
+        let renamed = native
+            .post("rename-tag", format!("s=user/-/label/Tech&dest=user/-/label/{dots}"))
+            .await;
+        assert_bad_request(&renamed, "renaming the folder to a dot segment");
+        browser_patch("/web-api/folders/Tech", json!({ "name": dots }))
+            .await
+            .assert_invalid(&["name"]);
+    }
     app.assert_database_has(
         "subscriptions",
         json!({ "user_id": library.alice.id, "feed_id": library.blog.id, "title": null }),
     )
     .await;
+    assert_eq!(native.folders().await, ["user/-/label/Empty", "user/-/label/Tech"]);
+
+    let folder = async || {
+        app.get("/web-api/subscriptions").acting_as(&library.alice).await.json()["subscriptions"][0]["folder"].clone()
+    };
+    browser_patch(&subscription, json!({ "folder": null }))
+        .await
+        .assert_no_content();
+    assert_ok_body(
+        &native
+            .post(
+                "subscription/edit",
+                format!("s={blog}&ac=edit&a=user/-/label/%20Tech%20"),
+            )
+            .await,
+    );
+    assert_eq!(folder().await, "Tech");
+    browser_patch(&subscription, json!({ "folder": null }))
+        .await
+        .assert_no_content();
+    browser_patch(&subscription, json!({ "folder": " Tech " }))
+        .await
+        .assert_no_content();
+    assert_eq!(folder().await, "Tech");
     assert_eq!(native.folders().await, ["user/-/label/Empty", "user/-/label/Tech"]);
 
     assert_ok_body(
