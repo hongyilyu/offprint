@@ -24,17 +24,24 @@ pub fn body<'a>(body: &'a [u8], charset: Option<&str>) -> Cow<'a, [u8]> {
 }
 
 /// An XML document as UTF-8, with its `&`s escaped as `escaped` says, outside comments, CDATA,
-/// processing instructions and the document type. A document that declares UTF-8 becomes valid UTF-8,
-/// with U+FFFD for each byte that isn't, and one that declares no encoding is read in `charset`, the
-/// one its response named, as feed readers do, else as UTF-8 too. feed-rs refuses a document over a
-/// bad byte or a bare `&`, or drops the text around the `&`, where other readers recover.
+/// processing instructions and the document type. feed-rs refuses a document over a bad byte or a
+/// bare `&`, or drops the text around the `&`, where other readers recover.
+///
+/// The bytes are read as feed readers do, in the first of these that applies: the byte order mark,
+/// the encoding the document declares, UTF-8 when the bytes are valid UTF-8, the `charset` the
+/// response named, and else UTF-8 with U+FFFD for each byte that isn't. It repairs only what feed-rs
+/// would misread or refuse, so a document that declares an encoding other than UTF-8 is left for
+/// feed-rs to read. ASCII text in UTF-16 is valid UTF-8, but XML in an ASCII-compatible encoding holds
+/// no NUL, so a body that holds one is read in the response's `charset` too.
 fn well_formed<'a>(body: &'a [u8], charset: Option<&str>) -> Cow<'a, [u8]> {
     let named = charset
         .and_then(|label| Encoding::for_label(label.as_bytes()))
         .filter(|encoding| *encoding != UTF_8 && !body.starts_with(BYTE_ORDER_MARK));
     let text = match (declared_encoding(body), named) {
         (Some(name), _) if !is_utf8(&name) => Cow::Borrowed(body),
-        (None, Some(encoding)) => Cow::Owned(encoding.decode_without_bom_handling(body).0.into_owned().into_bytes()),
+        (None, Some(encoding)) if std::str::from_utf8(body).is_err() || body.contains(&0) => {
+            Cow::Owned(encoding.decode_without_bom_handling(body).0.into_owned().into_bytes())
+        }
         _ => match String::from_utf8_lossy(body) {
             Cow::Borrowed(text) => Cow::Borrowed(text.as_bytes()),
             Cow::Owned(text) => Cow::Owned(text.into_bytes()),
@@ -47,13 +54,22 @@ fn well_formed<'a>(body: &'a [u8], charset: Option<&str>) -> Cow<'a, [u8]> {
     }
 }
 
-/// The encoding an XML document's declaration names, if it has a declaration that names one.
+/// The encoding an XML document declares, as quick-xml, which feed-rs reads with, finds it: the
+/// first declaration anywhere in the document that names an encoding it knows.
 fn declared_encoding(body: &[u8]) -> Option<Vec<u8>> {
-    let Ok(Event::Decl(declaration)) = Reader::from_reader(body).read_event() else {
-        return None;
-    };
-
-    declaration.encoding()?.ok().map(Cow::into_owned)
+    let mut reader = Reader::from_reader(body);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Decl(declaration)) => {
+                let label = declaration.encoding().and_then(Result::ok);
+                if let Some(label) = label.filter(|label| Encoding::for_label(label).is_some()) {
+                    return Some(label.into_owned());
+                }
+            }
+            Ok(Event::Eof) | Err(_) => return None,
+            Ok(_) => {}
+        }
+    }
 }
 
 fn is_utf8(name: &[u8]) -> bool {

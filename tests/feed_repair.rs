@@ -126,6 +126,93 @@ fn xml_with_bare_ampersands_or_stray_bytes_reads_as_other_readers_read_it() {
     assert_eq!(latin.entries[0].title, "naïve");
 }
 
+fn title(body: &[u8], charset: Option<&str>) -> Option<String> {
+    let url = Url::parse("https://encoding.example.org/feed").unwrap();
+
+    parse(body, charset, &url, &url, now()).ok()?.title
+}
+
+fn rss(head: &str, title: &[u8]) -> Vec<u8> {
+    [
+        head.as_bytes(),
+        b"<rss version=\"2.0\"><channel><title>",
+        title,
+        b"</title></channel></rss>",
+    ]
+    .concat()
+}
+
+#[test]
+fn an_encoding_declared_after_whitespace_a_comment_or_a_bare_declaration_is_read() {
+    let iso = r#"<?xml version="1.0" encoding="ISO-8859-1"?>"#;
+    let utf8 = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
+
+    for (head, latin, charset) in [
+        (format!("\n{iso}"), true, None),
+        (format!("\n{iso}"), true, Some("ISO-8859-1")),
+        (format!("\r\n{utf8}"), false, Some("ISO-8859-1")),
+        (format!("<!-- a comment -->{iso}"), true, None),
+        (format!(r#"<?xml version="1.0"?>{iso}"#), true, None),
+    ] {
+        let body = rss(&head, if latin { b"Caf\xe9" } else { "Café".as_bytes() });
+        assert_eq!(
+            title(&body, charset).as_deref(),
+            Some("Café"),
+            "{head:?} under {charset:?}"
+        );
+    }
+}
+
+#[test]
+fn a_body_that_declares_no_encoding_is_read_as_utf8_when_it_is_utf8_else_in_its_response_charset() {
+    let utf16 = |text: &str| text.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+    let ascii_utf16 = utf16(r#"<rss version="2.0"><channel><title>Cafe</title></channel></rss>"#);
+
+    for (body, charset, read) in [
+        (rss("", "Café".as_bytes()), "ISO-8859-1", "Café"),
+        (rss("", "Café".as_bytes()), "utf-16", "Café"),
+        (rss("", b"Caf\xe9"), "ISO-8859-1", "Café"),
+        (ascii_utf16, "utf-16le", "Cafe"),
+    ] {
+        assert_eq!(title(&body, Some(charset)).as_deref(), Some(read), "under {charset}");
+    }
+}
+
+#[test]
+fn whatever_encoding_feed_rs_reads_on_its_own_the_repaired_body_reads_the_same() {
+    let truth = "Café déjà vu";
+    let mut wrong = Vec::new();
+    for prefix in ["", "\n", "\r\n", "\u{feff}\n", "<!-- a comment -->\n"] {
+        for declared in [None, Some("UTF-8"), Some("ISO-8859-1")] {
+            for charset in [None, Some("UTF-8"), Some("ISO-8859-1")] {
+                for encoding in ["UTF-8", "ISO-8859-1"] {
+                    let named: Vec<&str> = [declared, charset].into_iter().flatten().collect();
+                    let named_and_unmarked = !named.is_empty() && !prefix.starts_with('\u{feff}');
+                    let honest =
+                        named.iter().all(|name| *name == encoding) && (encoding == "UTF-8" || named_and_unmarked);
+                    if !honest {
+                        continue;
+                    }
+                    let declaration = declared.map(|name| format!(r#"<?xml version="1.0" encoding="{name}"?>"#));
+                    let text = encoding_rs::Encoding::for_label(encoding.as_bytes())
+                        .unwrap()
+                        .encode(truth)
+                        .0;
+                    let body = [prefix.as_bytes(), &rss(&declaration.unwrap_or_default(), &text)].concat();
+
+                    let alone = feed_rs::parser::parse(&body[..]).ok().and_then(|feed| feed.title);
+                    let repaired = title(&body, charset);
+                    if alone.is_some_and(|title| title.content == truth) && repaired.as_deref() != Some(truth) {
+                        wrong.push(format!("{prefix:?} {declared:?} {charset:?} {encoding}: {repaired:?}"));
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(wrong.is_empty(), "feed-rs reads these, the repair doesn't: {wrong:#?}");
+}
+
 #[test]
 fn a_flood_of_unclosed_declarations_is_read_in_one_pass() {
     let url = Url::parse("https://flood.example.org/rss").unwrap();
