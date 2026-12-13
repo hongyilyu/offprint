@@ -280,7 +280,7 @@ pub async fn refresh_now(user_id: i64, feed_id: i64) -> laravel::Result<RefreshN
          WHERE id = {feed_id} AND (last_refresh_at IS NULL OR last_refresh_at <= {opens})
          RETURNING last_refresh_at"
     )
-    .scalar::<Timestamp>()
+    .update_returning_as::<Timestamp>()
     .await?;
     let Some(admitted) = admitted else {
         return too_soon(feed_id, now).await;
