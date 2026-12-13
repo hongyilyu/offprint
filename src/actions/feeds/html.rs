@@ -11,13 +11,13 @@ use super::parse::web_url;
 /// markup holds no NUL, which PostgreSQL refuses, since html5ever drops or replaces every one.
 pub(super) fn sanitize(html: &str, base: &Url) -> String {
     let cleaned = cleaner(base)
-        .add_tags(["iframe"])
+        .add_tags(["iframe", "noscript"])
         .add_tag_attributes("iframe", ["src", "width", "height"])
         .clean(html)
         .to_string();
 
-    match framed_links(&cleaned, base) {
-        Some(linked) => cleaner(base).clean(&linked).to_string(),
+    match unwrapped(&cleaned, base) {
+        Some(unwrapped) => cleaner(base).clean(&unwrapped).to_string(),
         None => cleaned,
     }
 }
@@ -31,47 +31,60 @@ fn cleaner(base: &Url) -> ammonia::Builder<'static> {
     cleaner
 }
 
-/// Cleaned markup with each frame the cleaner kept replaced by a link to its `src`, when that's a web
-/// address and the frame is more than a pixel across, followed by what the frame held, or `None` when
-/// it kept no frame. The cleaner drops
-/// frames, so an embedded video would otherwise vanish without a trace, and a frame written as if it
-/// closed itself holds the rest of the article. What this returns still holds a frame's raw text, so
-/// it must be cleaned again.
+/// Cleaned markup with each frame and `<noscript>` the cleaner kept replaced by the raw text it held,
+/// a frame's after a link to its `src` when that's a web address and the frame is more than a pixel
+/// across, or `None` when it kept neither. The cleaner drops both: an embedded video would vanish
+/// without a trace, a frame written as if it closed itself holds the rest of the article, and a lazily
+/// loaded image's fallback would show as escaped markup. What this returns holds raw text, so it must
+/// be cleaned again.
 ///
 /// The cleaner writes a `<` in text and in attribute values as `&lt;` and a `"` in a value as `&quot;`,
-/// so in what it writes `<iframe` starts a frame and nothing else, and a frame's raw text, which it
-/// doesn't escape, ends at the first `</iframe>`.
-fn framed_links(cleaned: &str, base: &Url) -> Option<String> {
-    const OPEN: &str = "<iframe";
-    const CLOSE: &str = "</iframe>";
-
-    let mut rest = cleaned;
-    let mut linked = String::new();
-    while let Some(at) = rest.find(OPEN) {
-        let held = at + rest[at..].find('>').map_or(rest.len() - at, |gt| gt + 1);
-        let close = held + rest[held..].find(CLOSE).unwrap_or(rest.len() - held);
-        let tag = &rest[at..held];
-        let hidden = ["width", "height"]
+/// so in what it writes a `<` starts a tag, and the raw text of a frame or a `<noscript>`, which it
+/// doesn't escape, ends at the element's first end tag.
+fn unwrapped(cleaned: &str, base: &Url) -> Option<String> {
+    let mut unwrapped = String::new();
+    let (mut copied, mut from) = (0, 0);
+    while let Some(found) = cleaned[from..].find('<') {
+        let at = from + found;
+        let rest = &cleaned[at..];
+        let Some(name) = ["iframe", "noscript"]
             .into_iter()
-            .any(|side| attribute(tag, side).is_some_and(|length| matches!(length.trim(), "0" | "1")));
-        let src = attribute(tag, "src")
-            .filter(|_| !hidden)
-            .and_then(|src| web_url(&decoded(src), base));
+            .find(|name| rest[1..].starts_with(name) && rest[1 + name.len()..].starts_with([' ', '>']))
+        else {
+            from = at + 1;
+            continue;
+        };
+        let held = at + rest.find('>').map_or(rest.len(), |gt| gt + 1);
+        let close = format!("</{name}>");
+        let end = cleaned[held..].find(&close).map_or(cleaned.len(), |end| held + end);
 
-        linked.push_str(&rest[..at]);
-        if let Some(url) = src {
+        unwrapped.push_str(&cleaned[copied..at]);
+        if let Some(url) = frame_link(&cleaned[at..held], base).filter(|_| name == "iframe") {
             let href = ammonia::clean_text(url.as_str());
-            linked.push_str(&format!(r#"<a href="{href}">{href}</a>"#));
+            unwrapped.push_str(&format!(r#"<a href="{href}">{href}</a>"#));
         }
-        linked.push_str(&rest[held..close]);
-        rest = &rest[(close + CLOSE.len()).min(rest.len())..];
+        unwrapped.push_str(&cleaned[held..end]);
+        copied = (end + close.len()).min(cleaned.len());
+        from = copied;
     }
-    if rest.len() == cleaned.len() {
+    if copied == 0 {
         return None;
     }
-    linked.push_str(rest);
+    unwrapped.push_str(&cleaned[copied..]);
 
-    Some(linked)
+    Some(unwrapped)
+}
+
+/// Where a frame's start tag, as the cleaner writes it, links to: its `src`, when that's a web address
+/// and the frame is more than a pixel across.
+fn frame_link(tag: &str, base: &Url) -> Option<Url> {
+    let hidden = ["width", "height"]
+        .into_iter()
+        .any(|side| attribute(tag, side).is_some_and(|length| matches!(length.trim(), "0" | "1")));
+
+    attribute(tag, "src")
+        .filter(|_| !hidden)
+        .and_then(|src| web_url(&decoded(src), base))
 }
 
 /// The value of the attribute `name` in a start tag as the cleaner writes it: ` name="value"`, with

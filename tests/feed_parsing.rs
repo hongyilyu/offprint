@@ -265,6 +265,21 @@ fn a_frame_written_in_a_comment_a_script_or_an_attribute_takes_no_text_with_it()
 }
 
 #[test]
+fn what_a_noscript_holds_is_read_as_markup() {
+    let body = r#"<rss version="2.0"><channel><title>Lazy</title><item><guid>1</guid><description><![CDATA[
+        <p><img class="lazyload" data-src="a.jpg"><noscript><img src="https://lazy.example.org/a.jpg" alt="A"></noscript></p>
+        <noscript><script>alert(1)</script><p onclick="x()">No script</p></noscript>]]></description></item></channel></rss>"#;
+
+    let html = &parsed_body(body, "https://lazy.example.org/feed").entries[0].content_html;
+
+    assert_eq!(
+        html.trim(),
+        r#"<p><img><img src="https://lazy.example.org/a.jpg" alt="A"></p>
+        <p>No script</p>"#
+    );
+}
+
+#[test]
 fn entries_without_guids_get_the_same_keys_every_time() {
     let url = "https://noguid.example.org/feed.xml";
     let once = parsed("rss2-without-guids.xml", url);
