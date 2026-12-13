@@ -5,7 +5,7 @@ use app::models::User;
 use laravel::http::Method;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use support::{ReaderRequest, sign_in};
+use support::{ReaderRequest, auth_of, client_login, sign_in};
 
 #[laravel::test]
 async fn client_login_returns_sid_lsid_and_auth_lines(app: Application) -> laravel::Result<()> {
@@ -19,19 +19,9 @@ async fn client_login_returns_sid_lsid_and_auth_lines(app: Application) -> larav
         ))
         .await;
 
-    response
-        .assert_ok()
-        .assert_header("content-type", "text/plain; charset=UTF-8");
-    let body = response.text();
-    let auth = body.strip_prefix("SID=").unwrap().split('\n').next().unwrap();
-    assert_eq!(body, format!("SID={auth}\nLSID=null\nAuth={auth}\n"));
+    response.assert_header("content-type", "text/plain; charset=UTF-8");
+    let auth = auth_of(&response);
     assert!(!auth.is_empty() && auth.chars().all(|c| c.is_ascii_alphanumeric()));
-    assert_eq!(
-        body.split_whitespace()
-            .filter(|token| token.starts_with("Auth="))
-            .count(),
-        1
-    );
 
     Ok(())
 }
@@ -134,21 +124,13 @@ async fn every_device_signing_in_with_an_app_password_gets_the_same_working_toke
 ) -> laravel::Result<()> {
     let user = create!(User::factory() { email: "alice@example.org" }).await?;
     let secret = app_passwords::issue(&user, "phone").await?;
-    let login = async || {
-        let response = app
-            .post("/accounts/ClientLogin")
-            .form_body(format!("Email=alice%40example.org&Passwd={secret}"))
-            .await;
-        response.assert_ok();
-        response.text()
-    };
+    let login = async || client_login(&app, format!("Email=alice%40example.org&Passwd={secret}")).await;
 
     let first = login().await;
     let second = login().await;
 
     assert_eq!(first, second);
-    let auth = first.strip_prefix("SID=").unwrap().split('\n').next().unwrap();
-    app.get("/reader/api/0/token").reader(auth).await.assert_ok();
+    app.get("/reader/api/0/token").reader(&first).await.assert_ok();
     app.assert_database_count("app_passwords", 1).await;
 
     Ok(())
@@ -338,13 +320,7 @@ async fn a_base_url_ending_in_a_slash_still_routes_without_a_redirect(app: Appli
         .post("//accounts/ClientLogin")
         .form_body(format!("Email=alice%40example.org&Passwd={secret}"))
         .await;
-    login.assert_ok();
-    let auth = login
-        .text()
-        .lines()
-        .find_map(|line| line.strip_prefix("Auth="))
-        .unwrap()
-        .to_owned();
+    let auth = auth_of(&login);
 
     app.get("//reader/api/0/token").reader(&auth).await.assert_ok();
 

@@ -36,17 +36,7 @@ async fn a_client_signs_in_to_the_demo_with_an_operator_issued_app_password(app:
     issued.assert_successful();
     let secret = issued.output().trim().to_owned();
 
-    let login = app
-        .post("/accounts/ClientLogin")
-        .form_body(format!("Email=alice%40example.org&Passwd={secret}"))
-        .await;
-    login.assert_ok();
-    let auth = login
-        .text()
-        .lines()
-        .find_map(|line| line.strip_prefix("Auth="))
-        .unwrap()
-        .to_owned();
+    let auth = support::client_login(&app, format!("Email=alice%40example.org&Passwd={secret}")).await;
 
     let ids = app
         .get(

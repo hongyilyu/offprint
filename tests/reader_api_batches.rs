@@ -4,7 +4,7 @@ use app::models::{Entry, Feed, Subscription, User};
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use support::{READ, ReaderRequest, action_token, sign_in};
+use support::{READ, ReaderRequest, action_token, long_id, sign_in};
 
 struct Batch {
     user: User,
@@ -55,7 +55,7 @@ async fn batch(app: &Application) -> Batch {
 
 fn long_ids(ids: &[i64]) -> String {
     ids.iter()
-        .map(|id| format!("i=tag:google.com,2005:reader/item/{id:016x}"))
+        .map(|id| format!("i={}", long_id(*id)))
         .collect::<Vec<_>>()
         .join("&")
 }
@@ -123,7 +123,7 @@ async fn one_contents_request_returns_a_thousand_items(app: Application) -> lara
     response.assert_ok();
     let items = response.json()["items"].as_array().unwrap().clone();
     assert_eq!(items.len(), 1_000);
-    let newest = format!("tag:google.com,2005:reader/item/{:016x}", batch.own[999]);
+    let newest = long_id(batch.own[999]);
     assert_eq!(items[0]["id"], newest);
 
     let mixed = app

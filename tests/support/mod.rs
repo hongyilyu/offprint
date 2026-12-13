@@ -4,32 +4,49 @@ use app::actions::app_passwords;
 use app::models::{Entry, Feed, Folder, Subscription, User};
 use laravel::db;
 use laravel::model::create;
-use laravel::testing::TestRequest;
 use laravel::testing::prelude::*;
+use laravel::testing::{TestRequest, TestResponse};
+use serde_json::Value;
 
 pub const FORM: &str = "application/x-www-form-urlencoded";
 pub const READING_LIST: &str = "user/-/state/com.google/reading-list";
 pub const READ: &str = "user/-/state/com.google/read";
 pub const STARRED: &str = "user/-/state/com.google/starred";
 
-/// Sign a native client in for the user through ClientLogin, returning the `Auth` token.
+/// Sign a native client in for the user through ClientLogin with a new app password, returning the `Auth` token.
 pub async fn sign_in(app: &Application, user: &User) -> String {
     let secret = app_passwords::issue(user, &format!("client {}", laravel::str::random(8)))
         .await
         .unwrap();
 
+    client_login(app, format!("Email={}&Passwd={secret}", user.email)).await
+}
+
+/// Post a ClientLogin form body, returning the `Auth` token from the exact success body.
+pub async fn client_login(app: &Application, body: impl Into<String>) -> String {
     let response = app
         .post("/accounts/ClientLogin")
         .header("content-type", FORM)
-        .body(format!("Email={}&Passwd={secret}", user.email))
+        .body(body.into())
         .await;
-    response.assert_ok();
 
+    auth_of(&response)
+}
+
+/// The `Auth` token of a successful ClientLogin, whose body must be exactly `SID=<a>\nLSID=null\nAuth=<a>\n`.
+pub fn auth_of(response: &TestResponse) -> String {
+    response.assert_ok();
     let body = response.text();
-    body.lines()
-        .find_map(|line| line.strip_prefix("Auth="))
+    let auth = body
+        .strip_prefix("SID=")
         .unwrap()
-        .to_owned()
+        .split('\n')
+        .next()
+        .unwrap()
+        .to_owned();
+    assert_eq!(body, format!("SID={auth}\nLSID=null\nAuth={auth}\n"));
+
+    auth
 }
 
 /// Fetch the write token `T` for an auth token.
@@ -169,11 +186,21 @@ pub fn ids<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Vec<String> {
     entries.into_iter().map(|entry| entry.id.to_string()).collect()
 }
 
-pub fn long_id(entry: &Entry) -> String {
-    format!("tag:google.com,2005:reader/item/{:016x}", entry.id)
+pub fn long_id(id: i64) -> String {
+    format!("tag:google.com,2005:reader/item/{id:016x}")
 }
 
-pub fn item_refs(response: &laravel::testing::TestResponse) -> Vec<String> {
+/// The ids of a stream/contents or items/contents `items` array, in order.
+pub fn item_ids(items: &Value) -> Vec<String> {
+    items
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+pub fn item_refs(response: &TestResponse) -> Vec<String> {
     response.json()["itemRefs"]
         .as_array()
         .unwrap()

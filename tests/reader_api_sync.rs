@@ -8,36 +8,9 @@ use app::models::Subscription;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-use support::{FORM, READ, READING_LIST, ReaderRequest, STARRED, item_refs, library, long_id, sign_in};
-
-async fn client_login(app: &Application, body: String) -> String {
-    let response = app
-        .post("/accounts/ClientLogin")
-        .header("content-type", FORM)
-        .body(body)
-        .await;
-    response.assert_ok();
-    let text = response.text();
-    let auth = text
-        .strip_prefix("SID=")
-        .unwrap()
-        .split('\n')
-        .next()
-        .unwrap()
-        .to_owned();
-    assert_eq!(text, format!("SID={auth}\nLSID=null\nAuth={auth}\n"));
-
-    auth
-}
-
-fn item_ids(items: &Value) -> Vec<String> {
-    items
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|item| item["id"].as_str().unwrap().to_owned())
-        .collect()
-}
+use support::{
+    READ, READING_LIST, ReaderRequest, STARRED, client_login, item_ids, item_refs, library, long_id, sign_in,
+};
 
 fn categories_of<'a>(items: &'a Value, id: &str) -> Vec<&'a str> {
     let item = items.as_array().unwrap().iter().find(|item| item["id"] == id).unwrap();
@@ -114,7 +87,7 @@ async fn netnewswire_and_newsboat_see_the_same_articles_and_each_others_changes(
         .items
         .iter()
         .rev()
-        .map(|item| format!("i={}", long_id(item)))
+        .map(|item| format!("i={}", long_id(item.id)))
         .collect::<Vec<_>>()
         .join("&");
     let contents = app
@@ -126,7 +99,7 @@ async fn netnewswire_and_newsboat_see_the_same_articles_and_each_others_changes(
     assert!(contents["updated"].is_i64());
     let nnw_items = contents["items"].clone();
     assert_eq!(item_ids(&nnw_items).len(), 5);
-    assert!(categories_of(&nnw_items, &long_id(three)).contains(&READ));
+    assert!(categories_of(&nnw_items, &long_id(three.id)).contains(&READ));
 
     // Newsboat signs in separately and opens the feed stream directly, without `output`...
     let newsboat = client_login(
@@ -151,29 +124,32 @@ async fn netnewswire_and_newsboat_see_the_same_articles_and_each_others_changes(
     assert_eq!(newsboat_items[2]["summary"], nnw_items[2]["summary"]);
 
     for body in [
-        format!("T={nnw_t}&i={}&a={READ}", long_id(one)),
-        format!("T={nnw_t}&i={}&a={STARRED}", long_id(two)),
+        format!("T={nnw_t}&i={}&a={READ}", long_id(one.id)),
+        format!("T={nnw_t}&i={}&a={STARRED}", long_id(two.id)),
     ] {
         let response = app.post("/reader/api/0/edit-tag").reader(&nnw).form_body(body).await;
         assert_eq!(response.text(), "OK");
     }
     let newsboat_items = app.get(&stream_path).reader(&newsboat).await.json()["items"].clone();
-    assert!(categories_of(&newsboat_items, &long_id(one)).contains(&READ));
+    assert!(categories_of(&newsboat_items, &long_id(one.id)).contains(&READ));
     let newsboat_starred = app
         .get("/reader/api/0/stream/contents/user/-/state/com.google/starred?n=20")
         .reader(&newsboat)
         .await
         .json();
-    assert_eq!(item_ids(&newsboat_starred["items"]), [long_id(five), long_id(two)]);
+    assert_eq!(
+        item_ids(&newsboat_starred["items"]),
+        [long_id(five.id), long_id(two.id)]
+    );
 
     // Newsboat marks item 4 read and stars item 3, echoing its ids and a token ending in "\n"...
     let newsboat_t = app.get("/reader/api/0/token").reader(&newsboat).await.text();
     for body in [
         format!(
             "i={}&a={READ}&r=user/-/state/com.google/kept-unread&ac=edit&T={newsboat_t}",
-            long_id(four)
+            long_id(four.id)
         ),
-        format!("i={}&a={STARRED}&ac=edit&T={newsboat_t}", long_id(three)),
+        format!("i={}&a={STARRED}&ac=edit&T={newsboat_t}", long_id(three.id)),
     ] {
         let response = app
             .post("/reader/api/0/edit-tag")

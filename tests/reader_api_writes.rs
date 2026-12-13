@@ -7,7 +7,7 @@ use laravel::task;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
-use support::{READ, ReaderRequest, STARRED, action_token, library, long_id, set_state, sign_in};
+use support::{READ, ReaderRequest, STARRED, action_token, entries, library, long_id, set_state, sign_in};
 
 #[derive(Debug, PartialEq, Eq, db::FromRow)]
 struct State {
@@ -51,10 +51,10 @@ async fn edit_tag_marks_read_unread_starred_and_unstarred(app: Application) -> l
     };
     let edit = async |body: String| app.post("/reader/api/0/edit-tag").reader(&auth).form_body(body).await;
 
-    assert_ok_body(&edit(format!("T={t}&i={}&r={READ}", long_id(three))).await);
-    assert_ok_body(&edit(format!("T={t}&i={}&i={}&a={READ}", long_id(one), long_id(two))).await);
-    assert_ok_body(&edit(format!("T={t}&i={}&a={STARRED}", long_id(four))).await);
-    assert_ok_body(&edit(format!("T={t}&i={}&r={STARRED}", long_id(five))).await);
+    assert_ok_body(&edit(format!("T={t}&i={}&r={READ}", long_id(three.id))).await);
+    assert_ok_body(&edit(format!("T={t}&i={}&i={}&a={READ}", long_id(one.id), long_id(two.id))).await);
+    assert_ok_body(&edit(format!("T={t}&i={}&a={STARRED}", long_id(four.id))).await);
+    assert_ok_body(&edit(format!("T={t}&i={}&r={STARRED}", long_id(five.id))).await);
 
     assert_eq!(state(&lib.alice, one).await, stored_state(true, false));
     assert_eq!(state(&lib.alice, two).await, stored_state(true, false));
@@ -94,7 +94,7 @@ async fn newsboat_bodies_with_kept_unread_tags_and_a_trailing_newline_work(app: 
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;
     let t = app.get("/reader/api/0/token").reader(&auth).await.text();
-    let item = long_id(&lib.items[3]);
+    let item = long_id(lib.items[3].id);
     let edit = async |body: String| app.post("/reader/api/0/edit-tag").reader(&auth).form_body(body).await;
 
     assert_ok_body(
@@ -141,7 +141,7 @@ async fn edit_tag_applies_additions_before_removals(app: Application) -> laravel
 async fn writes_accept_an_empty_or_x_write_token_as_freshrss_does(app: Application) -> laravel::Result<()> {
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;
-    let item = long_id(&lib.items[0]);
+    let item = long_id(lib.items[0].id);
 
     for token in ["T=&", "T=x&", "T=%20x%0A&", ""] {
         set_state(&lib.alice, &lib.items[0], Some(false), None).await;
@@ -175,7 +175,7 @@ async fn writes_reject_any_other_write_token(app: Application) -> laravel::Resul
     let auth = sign_in(&app, &lib.alice).await;
     let t = action_token(&app, &auth).await;
     let other = action_token(&app, &sign_in(&app, &lib.alice).await).await;
-    let item = long_id(&lib.items[0]);
+    let item = long_id(lib.items[0].id);
 
     for token in ["A".repeat(57), "xx".to_owned(), t.to_uppercase(), other] {
         for (path, body) in [
@@ -222,7 +222,7 @@ async fn edit_tag_ignores_unknown_tags_and_ids_and_never_touches_another_account
     let bobs = &lib.bob_items[1];
     let edit = async |body: String| app.post("/reader/api/0/edit-tag").reader(&auth).form_body(body).await;
 
-    assert_ok_body(&edit(format!("T={t}&i={}&i=1000000000&i=junk&a={READ}", long_id(bobs))).await);
+    assert_ok_body(&edit(format!("T={t}&i={}&i=1000000000&i=junk&a={READ}", long_id(bobs.id))).await);
     assert_ok_body(&edit(format!("T={t}&a={READ}")).await);
     assert_ok_body(
         &edit(format!(
@@ -265,7 +265,7 @@ async fn repeated_edits_of_the_same_entries_never_conflict(app: Application) -> 
     let t = app.get("/reader/api/0/token").reader(&auth).await.text();
     let bodies: Vec<String> = (0..20)
         .map(|index| {
-            let item = long_id(&lib.items[index % 2]);
+            let item = long_id(lib.items[index % 2].id);
             match index % 4 {
                 0 | 1 => format!("i={item}&a={READ}&r=user/-/state/com.google/kept-unread&ac=edit&T={t}"),
                 _ => format!("i={item}&r={READ}&a=user/-/state/com.google/kept-unread&ac=edit&T={t}"),
@@ -291,7 +291,7 @@ async fn repeated_edits_of_the_same_entries_never_conflict(app: Application) -> 
 async fn marking_a_feed_read_covers_every_entry_so_far_for_this_account_only(app: Application) -> laravel::Result<()> {
     let lib = library().await;
     let carol = User::factory().create().await?;
-    laravel::model::create!(app::models::Subscription {
+    create!(Subscription {
         user: &carol,
         feed: &lib.blog
     })
@@ -398,13 +398,13 @@ async fn a_zero_ts_of_any_width_marks_read_up_to_now(app: Application) -> larave
 #[laravel::test]
 async fn marking_folder_starred_and_reading_list_streams_read(app: Application) -> laravel::Result<()> {
     let lib = library().await;
-    let other = app::models::Feed::factory().create().await?;
-    laravel::model::create!(app::models::Subscription {
+    let other = Feed::factory().create().await?;
+    create!(Subscription {
         user: &lib.alice,
         feed: &other
     })
     .await?;
-    let loose = support::entries(&other, 1).await.remove(0);
+    let loose = entries(&other, 1).await.remove(0);
     let auth = sign_in(&app, &lib.alice).await;
     let t = action_token(&app, &auth).await;
     let mark = async |stream: &str| {

@@ -5,7 +5,7 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::Value;
-use support::{READING_LIST, ReaderRequest, entries, ids, item_refs, library, long_id, set_state, sign_in};
+use support::{READING_LIST, ReaderRequest, entries, ids, item_ids, item_refs, library, long_id, set_state, sign_in};
 
 #[laravel::test]
 async fn item_ids_page_by_id_across_equal_crawl_times_newest_first(app: Application) -> laravel::Result<()> {
@@ -311,14 +311,8 @@ async fn stream_contents_reads_a_feed_by_encoded_or_raw_path_with_read_items_inc
     assert!(body["updated"].is_i64());
     assert!(body.get("continuation").is_none());
     let items = body["items"].as_array().unwrap();
-    let expected: Vec<String> = lib.items.iter().rev().map(long_id).collect();
-    assert_eq!(
-        items
-            .iter()
-            .map(|item| item["id"].as_str().unwrap())
-            .collect::<Vec<_>>(),
-        expected
-    );
+    let expected: Vec<String> = lib.items.iter().rev().map(|item| long_id(item.id)).collect();
+    assert_eq!(item_ids(&body["items"]), expected);
     assert_eq!(
         items[2]["categories"],
         json!([READING_LIST, "user/-/label/Tech", "user/-/state/com.google/read"])
@@ -348,7 +342,7 @@ async fn items_have_the_strict_types_both_clients_decode(app: Application) -> la
     assert_eq!(
         first,
         json!({
-            "id": long_id(item),
+            "id": long_id(item.id),
             "crawlTimeMsec": (crawled / 1_000).to_string(),
             "timestampUsec": crawled.to_string(),
             "published": item.published_at.unwrap().as_second(),
@@ -444,26 +438,19 @@ async fn stream_contents_reads_the_starred_and_label_streams_and_defaults_to_the
     .await?;
     let headline = entries(&news, 1).await.remove(0);
     let auth = sign_in(&app, &lib.alice).await;
-    let ids_of = async |path: &str| -> Vec<String> {
-        app.get(path).reader(&auth).await.json()["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|item| item["id"].as_str().unwrap().to_owned())
-            .collect()
-    };
+    let ids_of = async |path: &str| item_ids(&app.get(path).reader(&auth).await.json()["items"]);
 
     assert_eq!(
         ids_of("/reader/api/0/stream/contents/user/-/state/com.google/starred?n=20").await,
-        [long_id(&lib.items[4])]
+        [long_id(lib.items[4].id)]
     );
     assert_eq!(
         ids_of("/reader/api/0/stream/contents/user/-/label/Daily%20News").await,
-        [long_id(&headline)]
+        [long_id(headline.id)]
     );
     assert_eq!(
         ids_of("/reader/api/0/stream/contents?s=user/-/label/Daily%20News").await,
-        [long_id(&headline)]
+        [long_id(headline.id)]
     );
     assert_eq!(ids_of("/reader/api/0/stream/contents").await.len(), 6);
     assert_eq!(ids_of("/reader/api/0/stream/contents?n=2").await.len(), 2);
@@ -494,10 +481,10 @@ async fn item_contents_accepts_every_id_form_and_drops_ids_the_account_cannot_se
     };
     let body = format!(
         "T=ignored&output=json&i={}&i={}&i={:016x}&i=1000000000&i={}&i=not-an-id&i=0",
-        long_id(three),
+        long_id(three.id),
         one.id,
         two.id,
-        long_id(&lib.bob_items[0]),
+        long_id(lib.bob_items[0].id),
     );
 
     let response = app
@@ -509,31 +496,28 @@ async fn item_contents_accepts_every_id_form_and_drops_ids_the_account_cannot_se
     let json = response.json();
     assert_eq!(json["id"], READING_LIST);
     assert!(json["updated"].is_i64());
-    let returned: Vec<&str> = json["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|item| item["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(returned, [long_id(three), long_id(two), long_id(one)]);
+    assert_eq!(
+        item_ids(&json["items"]),
+        [long_id(three.id), long_id(two.id), long_id(one.id)]
+    );
 
     let ascending = app
         .post("/reader/api/0/stream/items/contents?r=o")
         .reader(&auth)
         .form_body(&body)
         .await;
-    assert_eq!(ascending.json()["items"][0]["id"], long_id(one));
+    assert_eq!(ascending.json()["items"][0]["id"], long_id(one.id));
 
     let in_query = app
         .get(format!("/reader/api/0/stream/items/contents?i={}", one.id))
         .reader(&auth)
         .await;
-    assert_eq!(in_query.json()["items"][0]["id"], long_id(one));
+    assert_eq!(in_query.json()["items"][0]["id"], long_id(one.id));
 
     let foreign_only = app
         .post("/reader/api/0/stream/items/contents")
         .reader(&auth)
-        .form_body(format!("i={}", long_id(&lib.bob_items[0])))
+        .form_body(format!("i={}", long_id(lib.bob_items[0].id)))
         .await;
     foreign_only.assert_ok().assert_json(json!({ "items": [] }));
 
