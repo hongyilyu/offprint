@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, type MouseEvent, useEffect, useRef, useState } from 'react';
 
 import { ApiError, type Folder, type Subscription, type SubscriptionChange, api, errorMessage } from '../api';
 import { FeedStatusLine } from '../feed-status';
@@ -10,6 +10,7 @@ export function SubscriptionsPage() {
     const subscriptions = useQuery(subscriptionsQuery);
     const folders = useQuery(foldersQuery);
     const heading = useRef<HTMLHeadingElement>(null);
+    const [announcement, setAnnouncement] = useState('');
 
     useEffect(() => {
         heading.current?.focus();
@@ -28,8 +29,12 @@ export function SubscriptionsPage() {
                 <AddFeed />
             </section>
 
-            <section aria-labelledby="feeds" className="mt-12">
-                <h2 id="feeds" className="text-lg font-semibold">
+            <p role="status" className="mt-4 min-h-5 text-sm text-muted">
+                {announcement}
+            </p>
+
+            <section aria-labelledby="feeds" className="mt-8">
+                <h2 id="feeds" tabIndex={-1} className="text-lg font-semibold focus:outline-none">
                     Feeds
                 </h2>
                 {subscriptions.isPending && <p className="mt-4 text-muted">Loading your feeds…</p>}
@@ -43,17 +48,17 @@ export function SubscriptionsPage() {
                 )}
                 <ul className="mt-4 divide-y divide-rule border-y border-rule">
                     {subscriptions.data?.map((subscription) => (
-                        // Keyed on the saved title and folder too, so its inputs start over when they change...
                         <SubscriptionRow
-                            key={`${subscription.feed_id}\n${subscription.title}\n${subscription.folder}`}
+                            key={subscription.feed_id}
                             subscription={subscription}
+                            announce={setAnnouncement}
                         />
                     ))}
                 </ul>
             </section>
 
             <section aria-labelledby="folders" className="mt-12">
-                <h2 id="folders" className="text-lg font-semibold">
+                <h2 id="folders" tabIndex={-1} className="text-lg font-semibold focus:outline-none">
                     Folders
                 </h2>
                 {folders.data?.length === 0 && (
@@ -61,7 +66,7 @@ export function SubscriptionsPage() {
                 )}
                 <ul className="mt-4 divide-y divide-rule border-y border-rule">
                     {folders.data?.map((folder) => (
-                        <FolderRow key={folder.name} folder={folder} />
+                        <FolderRow key={folder.name} folder={folder} announce={setAnnouncement} />
                     ))}
                 </ul>
             </section>
@@ -141,9 +146,12 @@ function AddFeed() {
     );
 }
 
-function SubscriptionRow({ subscription }: { subscription: Subscription }) {
-    const [title, setTitle] = useState(subscription.title);
-    const [folder, setFolder] = useState(subscription.folder ?? '');
+// The inputs hold only what the reader typed, `null` showing the saved value, so a save or a background
+// reload shows what the server keeps, and only a field the reader edited is sent...
+function SubscriptionRow({ subscription, announce }: { subscription: Subscription; announce: Announce }) {
+    const [title, setTitle] = useState<string | null>(null);
+    const [folder, setFolder] = useState<string | null>(null);
+    const name = useRef<HTMLInputElement>(null);
     const change = useLibraryChange((input: SubscriptionChange) => api.changeSubscription(subscription.feed_id, input));
     const unsubscribe = useLibraryChange(() => api.unsubscribe(subscription.feed_id));
     const error = change.error ?? unsubscribe.error;
@@ -152,15 +160,31 @@ function SubscriptionRow({ subscription }: { subscription: Subscription }) {
     function save(event: FormEvent) {
         event.preventDefault();
         const input: SubscriptionChange = {};
-        if (title.trim() && title.trim() !== subscription.title) input.title = title.trim();
-        if ((folder.trim() || null) !== subscription.folder) input.folder = folder.trim() || null;
-        if (Object.keys(input).length > 0) change.mutate(input);
+        if (title?.trim() && title.trim() !== subscription.title) input.title = title.trim();
+        if (folder !== null && folder !== (subscription.folder ?? '')) input.folder = folder.trim() || null;
+        if (Object.keys(input).length === 0) return;
+
+        change.mutate(input, {
+            onSuccess: () => {
+                setTitle(null);
+                setFolder(null);
+                name.current?.focus();
+                announce('Saved.');
+            },
+        });
     }
 
-    function remove() {
-        if (window.confirm(`Unsubscribe from ${subscription.title}? Your stars in it stay if you subscribe again.`)) {
-            unsubscribe.mutate(undefined);
+    function remove(event: MouseEvent<HTMLButtonElement>) {
+        if (!window.confirm(`Unsubscribe from ${subscription.title}? Your stars in it stay if you subscribe again.`)) {
+            return;
         }
+        const row = event.currentTarget.closest('li');
+        unsubscribe.mutate(undefined, {
+            onSuccess: () => {
+                focusAfterRemoval(row, 'feeds');
+                announce('Removed.');
+            },
+        });
     }
 
     return (
@@ -176,7 +200,8 @@ function SubscriptionRow({ subscription }: { subscription: Subscription }) {
                     </label>
                     <input
                         id={`${id}-title`}
-                        value={title}
+                        ref={name}
+                        value={title ?? subscription.title}
                         onChange={(event) => setTitle(event.target.value)}
                         className="field mt-1 w-full"
                     />
@@ -188,7 +213,7 @@ function SubscriptionRow({ subscription }: { subscription: Subscription }) {
                     <input
                         id={`${id}-folder`}
                         list="folder-names"
-                        value={folder}
+                        value={folder ?? subscription.folder ?? ''}
                         placeholder="No folder"
                         onChange={(event) => setFolder(event.target.value)}
                         className="field mt-1 w-full"
@@ -219,22 +244,36 @@ function SubscriptionRow({ subscription }: { subscription: Subscription }) {
     );
 }
 
-function FolderRow({ folder }: { folder: Folder }) {
+function FolderRow({ folder, announce }: { folder: Folder; announce: Announce }) {
     const [name, setName] = useState(folder.name);
     const rename = useLibraryChange((to: string) => api.renameFolder(folder.name, to));
     const remove = useLibraryChange(() => api.deleteFolder(folder.name));
     const error = rename.error ?? remove.error;
-    const id = `folder-${encodeURIComponent(folder.name)}`;
+    const id = folderInputId(folder.name);
 
     function save(event: FormEvent) {
         event.preventDefault();
-        if (name.trim() && name.trim() !== folder.name) rename.mutate(name.trim());
+        const to = name.trim();
+        if (!to || to === folder.name) return;
+
+        // The renamed folder's row is a new one, there once the folders have loaded again...
+        rename.mutate(to, {
+            onSuccess: () => {
+                requestAnimationFrame(() => document.getElementById(folderInputId(to))?.focus());
+                announce('Renamed.');
+            },
+        });
     }
 
-    function destroy() {
-        if (window.confirm(`Delete the folder ${folder.name}? Its feeds stay, without a folder.`)) {
-            remove.mutate(undefined);
-        }
+    function destroy(event: MouseEvent<HTMLButtonElement>) {
+        if (!window.confirm(`Delete the folder ${folder.name}? Its feeds stay, without a folder.`)) return;
+        const row = event.currentTarget.closest('li');
+        remove.mutate(undefined, {
+            onSuccess: () => {
+                focusAfterRemoval(row, 'folders');
+                announce('Removed.');
+            },
+        });
     }
 
     return (
@@ -280,4 +319,17 @@ function FolderNames({ folders }: { folders: Folder[] }) {
             ))}
         </datalist>
     );
+}
+
+type Announce = (message: string) => void;
+
+/** After a row's removal, focus the next row's first field, or the previous one's, or the list's heading. */
+function focusAfterRemoval(row: HTMLLIElement | null, headingId: string) {
+    const neighbor = row?.nextElementSibling ?? row?.previousElementSibling;
+    const field = neighbor?.querySelector('input') ?? document.getElementById(headingId);
+    field?.focus();
+}
+
+function folderInputId(name: string): string {
+    return `folder-${encodeURIComponent(name)}`;
 }

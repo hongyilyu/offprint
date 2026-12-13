@@ -55,7 +55,14 @@ export function library(subscriptions: Subscription[]): FakeApi {
     };
 }
 
-export type RenderedReader = { router: ReturnType<typeof createReaderRouter>; unmount: () => void };
+/** A request the reader sent: its `METHOD /path?query` key and its JSON body. */
+export type SentRequest = { key: string; body: unknown };
+
+export type RenderedReader = {
+    router: ReturnType<typeof createReaderRouter>;
+    requests: SentRequest[];
+    unmount: () => void;
+};
 
 /** Render the reader at `path` with a screen as wide as `wide` says. A request the fake API doesn't answer
  * fails the test with its key. */
@@ -65,8 +72,10 @@ export async function renderReader(path: string, api: FakeApi, { wide }: { wide:
     Element.prototype.scrollIntoView = () => {};
     Element.prototype.scrollTo = () => {};
     window.scrollTo = () => {};
+    const requests: SentRequest[] = [];
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
         const key = `${init.method ?? 'GET'} ${url.replace(/^\/web-api/, '')}`;
+        requests.push({ key, body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined });
         if (!(key in api)) throw new Error(`The fake API has no answer for ${key}`);
         const answer = api[key];
         return answer instanceof Response ? answer : Response.json(answer);
@@ -89,6 +98,7 @@ export async function renderReader(path: string, api: FakeApi, { wide }: { wide:
 
     return {
         router,
+        requests,
         unmount: () => {
             act(() => root?.unmount());
             container.remove();
