@@ -19,15 +19,14 @@ pub async fn rename(user_id: i64, from: &str, to: &str) -> laravel::Result<bool>
     }
 }
 
-/// Delete the account's folders with these names. Their subscriptions stay, unfiled.
-pub async fn delete(user_id: i64, names: &[&str]) -> laravel::Result<()> {
+/// Delete the account's folders with these names, returning how many it had. Their subscriptions
+/// stay, unfiled.
+pub async fn delete(user_id: i64, names: &[&str]) -> laravel::Result<u64> {
     if names.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
 
     db::query!("DELETE FROM folders WHERE user_id = {user_id} AND name IN ({...names})")
         .delete()
-        .await?;
-
-    Ok(())
+        .await
 }

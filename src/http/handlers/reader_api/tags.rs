@@ -56,13 +56,22 @@ pub async fn update(Authenticated(user): Authenticated<User>, request: Request) 
 }
 
 /// Delete every folder in `s`, leaving its subscriptions unfiled. A folder the account doesn't have is
-/// already gone. NetNewsWire sends `s` without percent-encoding it, so a name with a space arrives as
-/// sent, while `+` arrives as a space and `&` ends the name.
+/// already gone.
+///
+/// NetNewsWire sends `s` last and without percent-encoding it, so the decoded form misreads a name
+/// with `&`, `+` or `%`: `News & Politics` decodes as `News `. The raw rest of the body is tried first,
+/// and decoded names are only trimmed of a line break, so a misread never matches another folder.
 pub async fn destroy(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
+    if let Some(name) = label(unencoded_last_stream(&request), user.id)
+        && folders::delete(user.id, &[&name]).await? > 0
+    {
+        return Ok(ok());
+    }
+
     let form = Form::of(&request);
     let names: Option<Vec<String>> = form
         .all("s")
-        .map(|stream| label(Some(stream.trim()), user.id))
+        .map(|stream| label(Some(stream.trim_end_matches(['\r', '\n'])), user.id))
         .collect();
     let Some(names) = names.filter(|names| !names.is_empty()) else {
         return Ok(bad_request());
@@ -72,4 +81,16 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, request: Request)
     folders::delete(user.id, &names).await?;
 
     Ok(ok())
+}
+
+/// Everything after the body's first `s=`, as sent.
+fn unencoded_last_stream(request: &Request) -> Option<&str> {
+    let body = std::str::from_utf8(request.content()?).ok()?;
+    let start = if body.starts_with("s=") {
+        0
+    } else {
+        body.find("&s=")? + 1
+    };
+
+    Some(body[start + 2..].trim_end_matches(['\r', '\n']))
 }
