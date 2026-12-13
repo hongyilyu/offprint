@@ -52,6 +52,12 @@
 
 @layer components {
     .link,
+    .article-body a {
+        color: var(--color-accent);
+        text-decoration: underline;
+        text-underline-offset: 0.15em;
+    }
+
     .link {
         cursor: pointer;
     }
