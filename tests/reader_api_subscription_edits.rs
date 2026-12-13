@@ -527,16 +527,11 @@ async fn folder_names_lose_surrounding_whitespace_and_cant_be_dot_segments_in_ev
         ] {
             assert_bad_request(&alice.post("subscription/edit", &body).await, &body);
         }
-        for body in [
-            format!("s=user/-/label/Later&dest=user/-/label/{name}"),
-            format!("s=user/-/label/{name}&dest=user/-/label/Other"),
-            format!("s=user%2F-%2Flabel%2F{name}"),
+        for (path, body) in [
+            ("rename-tag", format!("s=user/-/label/Later&dest=user/-/label/{name}")),
+            ("rename-tag", format!("s=user/-/label/{name}&dest=user/-/label/Other")),
+            ("disable-tag", format!("s=user%2F-%2Flabel%2F{name}")),
         ] {
-            let path = if body.contains("dest=") {
-                "rename-tag"
-            } else {
-                "disable-tag"
-            };
             assert_bad_request(&alice.post(path, &body).await, &body);
         }
     }
