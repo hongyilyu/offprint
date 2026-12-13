@@ -1,8 +1,9 @@
 mod support;
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use laravel::testing::prelude::*;
@@ -191,45 +192,59 @@ fn a_server_starts_with_its_settings_and_a_local_one_without_them() {
         ("staging", &SETTINGS[..]),
         ("local", &SETTINGS[2..]),
     ] {
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
-            .to_string();
-        let mut env = vec![("APP_ENV", environment), ("SERVER_PORT", port.as_str())];
+        let mut env = vec![("APP_ENV", environment)];
         env.extend_from_slice(settings);
         let mut server = in_production(&[], &env);
 
-        let answer = up(&port, &mut server);
+        let answer = address_of(&mut server).map(|address| up(&address));
         let _ = server.kill();
         server.wait().unwrap();
 
         assert!(
-            answer.starts_with("HTTP/1.1 200"),
-            "{environment}: {answer}{}",
-            errors_of(server)
+            answer.as_ref().is_ok_and(|answer| answer.starts_with("HTTP/1.1 200")),
+            "{environment}: {answer:?}"
         );
     }
 }
 
-/// `GET /up` on `port`, as soon as the server answers, or nothing once it exits or ten seconds pass.
-fn up(port: &str, server: &mut Child) -> String {
+/// The address `server` reports once it listens on the free port it picked, or all it printed once it
+/// exits or ten seconds pass. A port found free here and handed over could still be listening in a child
+/// another test forked meanwhile, whose exec then resets a connection made to it...
+fn address_of(server: &mut Child) -> Result<String, String> {
+    let errors = BufReader::new(server.stderr.take().unwrap());
+    let (sender, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        errors
+            .lines()
+            .map_while(Result::ok)
+            .try_for_each(|line| sender.send(line))
+    });
+
     let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if let Ok(mut connection) = TcpStream::connect(format!("127.0.0.1:{port}")) {
-            connection
-                .write_all(b"GET /up HTTP/1.1\r\nHost: reader.example.org\r\nConnection: close\r\n\r\n")
-                .unwrap();
-            let mut answer = String::new();
-            connection.read_to_string(&mut answer).unwrap();
-            return answer;
+    let mut printed = Vec::new();
+    while let Ok(line) = lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        if let Some((address, _)) = line
+            .split_once("Server running at `http://")
+            .and_then(|(_, rest)| rest.split_once('`'))
+        {
+            return Ok(address.to_owned());
         }
-        if Instant::now() > deadline || server.try_wait().unwrap().is_some() {
-            return String::new();
-        }
-        std::thread::sleep(Duration::from_millis(20));
+        printed.push(line);
     }
+
+    Err(printed.join("\n"))
+}
+
+/// `GET /up` on `address`.
+fn up(address: &str) -> String {
+    let mut connection = TcpStream::connect(address).unwrap();
+    connection
+        .write_all(b"GET /up HTTP/1.1\r\nHost: reader.example.org\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut answer = String::new();
+    connection.read_to_string(&mut answer).unwrap();
+
+    answer
 }
 
 const FAILED_LOGIN: &str = "Email=alice%40example.org&Passwd=wrong";
