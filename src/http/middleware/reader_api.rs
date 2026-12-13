@@ -81,7 +81,7 @@ fn unauthorized() -> Response {
 pub async fn require_action_token(mut request: Request, next: Next) -> laravel::Result<Response> {
     request.load_input().await?;
     let form = Form::of(&request);
-    let auth_token = google_login_token(&request).unwrap_or_default();
+    let auth_token = google_login_token(&request).or_abort(401)?;
 
     if !accepts_action_token(form.first("T"), auth_token) {
         return Ok(StatusCode::UNAUTHORIZED.into_response());

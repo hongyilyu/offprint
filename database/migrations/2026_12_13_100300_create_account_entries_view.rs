@@ -12,7 +12,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 COALESCE(st.is_starred, false) AS is_starred
          FROM subscriptions s
          JOIN entries e ON e.feed_id = s.feed_id
-         LEFT JOIN feeds f ON f.id = s.feed_id
+         JOIN feeds f ON f.id = s.feed_id
          LEFT JOIN folders fo ON fo.id = s.folder_id
          LEFT JOIN entry_states st ON st.user_id = s.user_id AND st.entry_id = e.id",
     )

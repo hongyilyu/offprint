@@ -1,8 +1,7 @@
-use laravel::db;
+use laravel::db::{self, col};
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::str;
-use laravel::time::Timestamp;
 use sha2::{Digest, Sha256};
 
 use crate::models::{AppPassword, User, normalize_email};
@@ -38,45 +37,31 @@ pub async fn sign_in(email: &str, secret: &str) -> laravel::Result<Option<String
     let email = normalize_email(email);
     let secret_hash = digest(secret);
 
-    let found = db::query!(
-        "SELECT EXISTS (SELECT 1 FROM app_passwords p JOIN users u ON u.id = p.user_id
-                        WHERE u.email = {email} AND p.secret_hash = {secret_hash})"
-    )
-    .scalar::<bool>()
-    .await?;
+    let found = db::table("app_passwords as p")
+        .join("users as u", col("u.id").eq(col("p.user_id")))
+        .filter(col("u.email").eq(email) & col("p.secret_hash").eq(secret_hash))
+        .exists()
+        .await?;
 
-    Ok(found.unwrap_or_default().then(|| auth_token(secret)))
-}
-
-#[derive(db::FromRow)]
-struct TokenOwner {
-    app_password_id: i64,
-    user_id: i64,
-    last_used_at: Option<Timestamp>,
+    Ok(found.then(|| auth_token(secret)))
 }
 
 /// Find the account an auth token belongs to, recording its app password's use at most once an hour.
 pub async fn user_for_token(token: &str) -> laravel::Result<Option<User>> {
     let token_hash = digest(token);
 
-    let owner: Option<TokenOwner> = db::query!(
-        "SELECT id AS app_password_id, user_id, last_used_at FROM app_passwords WHERE token_hash = {token_hash}"
-    )
-    .select_one_as()
-    .await?;
-
-    let Some(owner) = owner else {
+    let Some(app_password) = AppPassword::first_where(AppPassword::token_hash.eq(token_hash)).await? else {
         return Ok(None);
     };
 
     let now = laravel::now().timestamp();
-    if owner.last_used_at.is_none_or(|at| at < now - 1.hour()) {
-        db::query!("UPDATE app_passwords SET last_used_at = {now} WHERE id = {owner.app_password_id}")
+    if app_password.last_used_at.is_none_or(|at| at < now - 1.hour()) {
+        db::query!("UPDATE app_passwords SET last_used_at = {now} WHERE id = {app_password.id}")
             .update()
             .await?;
     }
 
-    User::find(owner.user_id).await
+    User::find(app_password.user_id).await
 }
 
 /// The auth token for an app password: derived from the secret so it never needs storing in the clear.

@@ -8,7 +8,6 @@ use crate::http::handlers::reader_api::{
     unread_counts, user_info,
 };
 use crate::http::middleware::require_action_token;
-use crate::http::reader_api::bad_request;
 
 const GET_OR_POST: &[Method] = &[Method::GET, Method::POST];
 
@@ -33,8 +32,5 @@ pub fn routes(route: &mut Router) {
                 route.post("/edit-tag", item_tags::store);
                 route.post("/mark-all-as-read", stream_reads::store);
             });
-
-            route.any("/", async || bad_request());
-            route.any("/{*path}", async || bad_request());
         });
 }

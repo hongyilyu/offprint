@@ -249,6 +249,7 @@ async fn the_bare_api_prefix_and_wrong_methods_get_api_errors_not_html(app: Appl
     for (method, path) in [
         (Method::GET, "/reader/api/0"),
         (Method::POST, "/reader/api/0/"),
+        (Method::POST, "/reader/api/0/nope"),
         (Method::GET, "/reader/api/0/edit-tag"),
         (Method::DELETE, "/reader/api/0/token"),
         (Method::GET, "/reader/api/1/token"),

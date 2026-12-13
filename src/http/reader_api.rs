@@ -50,7 +50,7 @@ fn pairs(form: &[u8]) -> impl Iterator<Item = (String, String)> + '_ {
 }
 
 /// The write token `T` for an auth token, in FreshRSS's 57-character form of 40 hex digits padded with
-/// `Z`. It is derived from the auth token alone, so rotating `APP_KEY` never invalidates a cached `T`.
+/// `Z`. It is derived from the auth token alone, so it lasts exactly as long as the token.
 pub fn action_token(auth_token: &str) -> String {
     let digest = hex::encode(Sha256::digest(format!("offprint:action:{auth_token}")));
 

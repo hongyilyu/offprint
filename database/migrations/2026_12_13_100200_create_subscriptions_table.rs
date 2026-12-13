@@ -27,8 +27,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         })
         .await?;
 
-    // The folder must belong to the subscriber, and deleting it unfiles the subscription. The schema
-    // builder's null_on_delete would null user_id too, so the column list (PostgreSQL 15+) is raw SQL.
+    // The schema builder's null_on_delete would null user_id too, so the column list (PostgreSQL 15+) is raw SQL...
     tx.query(
         "ALTER TABLE subscriptions ADD CONSTRAINT subscriptions_folder_id_user_id_foreign
          FOREIGN KEY (folder_id, user_id) REFERENCES folders (id, user_id) ON DELETE SET NULL (folder_id)",

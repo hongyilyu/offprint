@@ -1,7 +1,6 @@
 use laravel::db::{self, col};
 use laravel::time::Timestamp;
 
-/// Which of an account's entries a stream covers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Scope {
     /// No entry at all, as when a stream's filters contradict each other.
@@ -97,22 +96,6 @@ pub struct EntryView {
     pub is_starred: bool,
 }
 
-const ENTRY_VIEW: [&str; 13] = [
-    "e.id",
-    "e.feed_id",
-    "e.url",
-    "e.title",
-    "e.author",
-    "e.content_html",
-    "e.published_at",
-    "e.first_seen_at",
-    "e.feed_title",
-    "e.site_url",
-    "e.folder",
-    "e.is_read",
-    "e.is_starred",
-];
-
 pub async fn ids(user_id: i64, selection: &Selection, window: &Window) -> laravel::Result<Page<i64>> {
     let ids = paged(visible(user_id), selection, window)
         .select(["e.id"])
@@ -123,10 +106,7 @@ pub async fn ids(user_id: i64, selection: &Selection, window: &Window) -> larave
 }
 
 pub async fn entries(user_id: i64, selection: &Selection, window: &Window) -> laravel::Result<Page<EntryView>> {
-    let entries = paged(visible(user_id), selection, window)
-        .select(ENTRY_VIEW)
-        .get()
-        .await?;
+    let entries = paged(visible(user_id), selection, window).get().await?;
 
     Ok(page(entries, window, |entry: &EntryView| entry.id))
 }
@@ -140,7 +120,6 @@ pub async fn entries_by_id(user_id: i64, ids: &[i64], order: Order) -> laravel::
     visible(user_id)
         .filter(col("e.id").is_in(ids))
         .order_by(ordering(order))
-        .select(ENTRY_VIEW)
         .get()
         .await
 }
