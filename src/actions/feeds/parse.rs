@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fmt;
 
 use ammonia::UrlRelative;
-use feed_rs::model::{self, FeedType, Link, Person, Text};
+use feed_rs::model::{self, FeedType, Link, MediaObject, Person, Text};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use sha2::{Digest, Sha256};
@@ -56,6 +56,7 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
         site,
         now,
         feed_type: feed.feed_type.clone(),
+        authors: feed.authors.clone(),
     };
 
     let mut seen = HashSet::new();
@@ -86,6 +87,8 @@ struct Source<'a> {
     site: Url,
     now: Timestamp,
     feed_type: FeedType,
+    /// The feed's own authors, which an Atom entry without any inherits (RFC 4287 §4.2.1).
+    authors: Vec<Person>,
 }
 
 impl Source<'_> {
@@ -103,6 +106,7 @@ fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
         site,
         now,
         feed_type,
+        authors,
     } = source;
     let body = entry
         .content
@@ -111,7 +115,8 @@ fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
             entry
                 .summary
                 .map(|summary| (summary.content, source.is_rss() || is_html(&summary.content_type)))
-        });
+        })
+        .or_else(|| media_body(&entry.media));
     let dated = entry.published.or(entry.updated);
     let source_item_key = key(
         &entry.id,
@@ -138,7 +143,12 @@ fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
 
     ParsedEntry {
         source_item_key,
-        author: entry.authors.iter().find_map(|person| byline(person, feed_type)),
+        author: match (&entry.authors[..], feed_type) {
+            ([], FeedType::Atom) => authors,
+            _ => &entry.authors,
+        }
+        .iter()
+        .find_map(|person| byline(person, feed_type)),
         url,
         title: entry
             .title
@@ -219,6 +229,26 @@ fn sanitize(html: &str, base: &Url) -> String {
         .to_string();
 
     without_nul(&clean)
+}
+
+/// A body for an entry with neither content nor summary, such as a YouTube video's: its first media
+/// object's thumbnail and description, as HTML.
+fn media_body(media: &[MediaObject]) -> Option<(String, bool)> {
+    let object = media
+        .iter()
+        .find(|object| object.description.is_some() || !object.thumbnails.is_empty())?;
+    let thumbnail = object.thumbnails.first().map_or(String::new(), |thumbnail| {
+        format!(r#"<p><img src="{}"></p>"#, ammonia::clean_text(&thumbnail.image.uri))
+    });
+    let description = object.description.as_ref().map_or(String::new(), |text| {
+        if is_html(&text.content_type) {
+            text.content.clone()
+        } else {
+            paragraphs(&text.content)
+        }
+    });
+
+    Some((thumbnail + &description, true))
 }
 
 /// Plain text as HTML: a blank line ends a paragraph, and a single line break stays one.

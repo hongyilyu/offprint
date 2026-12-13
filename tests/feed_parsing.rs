@@ -227,6 +227,40 @@ fn rss_titles_with_markup_or_entities_become_plain_text() {
 }
 
 #[test]
+fn media_only_entries_get_their_description_and_thumbnail_and_atom_entries_inherit_the_feed_author() {
+    let body = r#"<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
+        <title>Channel</title><author><name>Channel Owner</name></author>
+        <entry><id>yt:video:abc</id><title>Video</title><updated>2026-11-10T18:00:00Z</updated>
+          <link rel="alternate" href="https://video.example.org/watch?v=abc"/>
+          <media:group><media:title>Video</media:title>
+            <media:thumbnail url="https://img.example.org/abc.jpg" width="480" height="360"/>
+            <media:description>Line one
+Line two &amp; more</media:description>
+          </media:group>
+        </entry>
+        <entry><id>sneaky</id><title>Sneaky</title><updated>2026-11-09T18:00:00Z</updated>
+          <media:group><media:thumbnail url="javascript:alert(1)&quot; onerror=&quot;steal()"/></media:group>
+        </entry>
+        <entry><id>post</id><title>Post</title><updated>2026-11-11T18:00:00Z</updated>
+          <author><name>Guest</name></author><content type="html">&lt;p&gt;Hi&lt;/p&gt;</content></entry>
+        </feed>"#;
+    let url = Url::parse("https://video.example.org/feeds/videos.xml").unwrap();
+
+    let feed = parse(body.as_bytes(), &url, &url, now()).unwrap();
+
+    let [sneaky, video, post] = &feed.entries[..] else {
+        panic!("{feed:?}")
+    };
+    assert_eq!(
+        video.content_html,
+        r#"<p><img src="https://img.example.org/abc.jpg"></p><p>Line one<br>Line two &amp; more</p>"#
+    );
+    assert_eq!(video.author.as_deref(), Some("Channel Owner"));
+    assert_eq!(sneaky.content_html, "<p><img></p>");
+    assert_eq!(post.author.as_deref(), Some("Guest"));
+}
+
+#[test]
 fn rss_1_atom_and_json_feeds_parse_into_entries() {
     let rdf = parsed("rss1.rdf", "https://rdf.example.org/index.rdf");
     assert_eq!(rdf.title.as_deref(), Some("RDF Site"));
