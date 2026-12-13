@@ -30,7 +30,7 @@ pub fn configure() -> ApplicationBuilder {
                 .web(routes::web::routes)
                 .api(routes::reader_api::routes)
                 .api_prefix("")
-                .assets("reader", reader::build())
+                .assets("reader", reader::assets())
                 .health("/up");
         })
         .with_ticks(|ticks, _| {

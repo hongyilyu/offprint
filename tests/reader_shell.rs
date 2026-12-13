@@ -33,8 +33,22 @@ async fn the_shell_loads_its_script_and_stylesheet_from_the_embedded_build(app: 
         .await
         .assert_ok()
         .assert_header("content-type", "text/css");
-    app.get("/vendor/reader/favicon.ico").await.assert_ok();
+    app.get(attribute_after(&shell, "<link rel=\"icon\" href=\""))
+        .await
+        .assert_ok()
+        .assert_header("content-type", "image/x-icon");
     app.get("/vendor/reader/assets/missing.js").await.assert_not_found();
+}
+
+#[laravel::test]
+async fn the_shell_is_served_only_under_its_policy(app: Application) {
+    for path in [
+        "/vendor/reader/index.html",
+        "/vendor/reader/shell/index.html",
+        "/vendor/shell/index.html",
+    ] {
+        app.get(path).await.assert_not_found();
+    }
 }
 
 #[laravel::test]

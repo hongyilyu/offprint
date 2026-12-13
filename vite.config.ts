@@ -2,9 +2,9 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, lazyPlugins, loadEnv, type Plugin } from 'vite-plus';
 
-// The Rust server embeds dist/ and serves it under /vendor/reader/, and answers /app and every page under it
-// with dist/index.html.
-const base = '/vendor/reader/';
+// The Rust server serves dist/reader/ under /vendor/reader/, and answers /app and every page under it with
+// dist/shell/index.html, which therefore stays out of the served directory.
+const base = '/vendor/';
 
 // In development, Vite serves the reader and forwards everything else to the Rust server on its .env port...
 const env = loadEnv('development', process.cwd(), 'SERVER_');
@@ -22,8 +22,9 @@ export default defineConfig({
         singleQuote: true,
         ignorePatterns: ['**/*.md', 'dist/**'],
     },
-    plugins: lazyPlugins(() => [react(), tailwindcss(), readerPages()]),
-    build: { outDir: 'dist' },
+    publicDir: false,
+    plugins: lazyPlugins(() => [react(), tailwindcss(), readerPages(), shellApart()]),
+    build: { outDir: 'dist', assetsDir: 'reader/assets' },
     test: { include: ['resources/js/**/*.test.{ts,tsx}'] },
     server: {
         host: '127.0.0.1',
@@ -51,6 +52,18 @@ function readerPages(): Plugin {
                 }
                 next();
             });
+        },
+    };
+}
+
+/** Write the HTML shell to dist/shell/, beside the served assets rather than among them. */
+function shellApart(): Plugin {
+    return {
+        name: 'offprint:shell-apart',
+        enforce: 'post',
+        generateBundle(_options, bundle) {
+            const shell = bundle['index.html'];
+            if (shell) shell.fileName = 'shell/index.html';
         },
     };
 }

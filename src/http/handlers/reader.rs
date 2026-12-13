@@ -1,4 +1,6 @@
-//! The web reader: a React app that Vite builds into `dist/`, which the binary embeds.
+//! The web reader: a React app that Vite builds into `dist/`, which the binary embeds: its scripts, styles and
+//! icon from `dist/reader/`, and its HTML shell from `dist/shell/`, kept apart so the shell is only ever
+//! served with its policy.
 
 use laravel::embed::Embedded;
 use laravel::http::header;
@@ -10,15 +12,15 @@ const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; st
      img-src 'self' https: http:; connect-src 'self'; font-src 'self'; object-src 'none'; frame-src 'none'; \
      base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
-/// The reader's build, served under `/vendor/reader/`.
-pub fn build() -> Embedded {
-    laravel::embed!("dist")
+/// The reader's scripts, styles and icon, served under `/vendor/reader/`.
+pub fn assets() -> Embedded {
+    laravel::embed!("dist/reader")
 }
 
 /// The reader's HTML shell, for `/app` and every page under it, so a direct link to any reader page or a
 /// reload loads the app, which then routes on the client.
 pub async fn show() -> Response {
-    let Some(shell) = build().get("index.html") else {
+    let Some(shell) = laravel::embed!("dist/shell").get("index.html") else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             "The web reader isn't built: run `npm run build`, then build the server again.",
