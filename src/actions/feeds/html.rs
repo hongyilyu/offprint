@@ -12,7 +12,7 @@ use super::parse::web_url;
 pub(super) fn sanitize(html: &str, base: &Url) -> String {
     let cleaned = cleaner(base)
         .add_tags(["iframe"])
-        .add_tag_attributes("iframe", ["src"])
+        .add_tag_attributes("iframe", ["src", "width", "height"])
         .clean(html)
         .to_string();
 
@@ -32,7 +32,8 @@ fn cleaner(base: &Url) -> ammonia::Builder<'static> {
 }
 
 /// Cleaned markup with each frame the cleaner kept replaced by a link to its `src`, when that's a web
-/// address, followed by what the frame held, or `None` when it kept no frame. The cleaner drops
+/// address and the frame is more than a pixel across, followed by what the frame held, or `None` when
+/// it kept no frame. The cleaner drops
 /// frames, so an embedded video would otherwise vanish without a trace, and a frame written as if it
 /// closed itself holds the rest of the article. What this returns still holds a frame's raw text, so
 /// it must be cleaned again.
@@ -43,7 +44,6 @@ fn cleaner(base: &Url) -> ammonia::Builder<'static> {
 fn framed_links(cleaned: &str, base: &Url) -> Option<String> {
     const OPEN: &str = "<iframe";
     const CLOSE: &str = "</iframe>";
-    const SRC: &str = r#" src=""#;
 
     let mut rest = cleaned;
     let mut linked = String::new();
@@ -51,11 +51,12 @@ fn framed_links(cleaned: &str, base: &Url) -> Option<String> {
         let held = at + rest[at..].find('>').map_or(rest.len() - at, |gt| gt + 1);
         let close = held + rest[held..].find(CLOSE).unwrap_or(rest.len() - held);
         let tag = &rest[at..held];
-        let src = tag
-            .find(SRC)
-            .map(|start| &tag[start + SRC.len()..])
-            .and_then(|value| value.split_once('"'))
-            .and_then(|(src, _)| web_url(&decoded(src), base));
+        let hidden = ["width", "height"]
+            .into_iter()
+            .any(|side| attribute(tag, side).is_some_and(|length| matches!(length.trim(), "0" | "1")));
+        let src = attribute(tag, "src")
+            .filter(|_| !hidden)
+            .and_then(|src| web_url(&decoded(src), base));
 
         linked.push_str(&rest[..at]);
         if let Some(url) = src {
@@ -71,6 +72,14 @@ fn framed_links(cleaned: &str, base: &Url) -> Option<String> {
     linked.push_str(rest);
 
     Some(linked)
+}
+
+/// The value of the attribute `name` in a start tag as the cleaner writes it: ` name="value"`, with
+/// any `"` in the value written `&quot;`.
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let start = tag.find(&format!(r#" {name}=""#))? + name.len() + 3;
+
+    tag[start..].split_once('"').map(|(value, _)| value)
 }
 
 /// What an entry too long to keep shows instead: a note, and a link to the entry when it has one.

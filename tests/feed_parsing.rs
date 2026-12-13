@@ -202,6 +202,13 @@ fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
         "a frame that never closes keeps what follows it"
     );
     assert_eq!(
+        cleaned(
+            r#"<p>a</p><iframe src="https://track.example.org/p" width="1" height="1"></iframe><iframe src="https://track.example.org/q" height="0" style="display:none"></iframe><p>b</p>"#
+        ),
+        "<p>a</p><p>b</p>",
+        "a frame one pixel or less across shows nothing, so it links nowhere"
+    );
+    assert_eq!(
         cleaned(r#"<iframe src=/embed/2></iframe><iframe/src="https://frames.example.org/embed/3">"#),
         format!(
             "{}{}",
