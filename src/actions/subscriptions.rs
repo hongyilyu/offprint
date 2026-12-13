@@ -21,3 +21,158 @@ pub async fn list(user_id: i64) -> laravel::Result<Vec<Listing>> {
     .select_as()
     .await
 }
+
+/// The account's subscription to a feed, as quickadd reports it.
+#[derive(Debug, db::FromRow)]
+pub struct Subscribed {
+    pub feed_id: i64,
+    pub title: String,
+}
+
+/// Subscribe the account to the feed at `url`, sharing the feed's row with every other account that
+/// subscribes to the same URL. A feed seen for the first time is due for its first fetch at once.
+/// Subscribing again changes nothing.
+pub async fn subscribe(user_id: i64, url: &str) -> laravel::Result<Subscribed> {
+    let feed_id = shared_feed(url).await?;
+    let now = laravel::now().timestamp();
+
+    db::query!(
+        "INSERT INTO subscriptions (user_id, feed_id, created_at, updated_at)
+         VALUES ({user_id}, {feed_id}, {now}, {now})
+         ON CONFLICT (user_id, feed_id) DO NOTHING"
+    )
+    .insert()
+    .await?;
+
+    let subscribed = db::query!(
+        "SELECT s.feed_id, COALESCE(s.title, f.title) AS title
+         FROM subscriptions s JOIN feeds f ON f.id = s.feed_id
+         WHERE s.user_id = {user_id} AND s.feed_id = {feed_id}"
+    )
+    .use_write_connection()
+    .select_one_as()
+    .await?;
+
+    Ok(subscribed.expect("the subscription was just written"))
+}
+
+/// The id of the feed row for `url`, inserting it when no account has subscribed to it yet.
+///
+/// The lookup is a statement of its own because, under READ COMMITTED, a statement that waited on a
+/// concurrent insert of the same URL can't see that row in its own snapshot...
+async fn shared_feed(url: &str) -> laravel::Result<i64> {
+    let now = laravel::now().timestamp();
+
+    let inserted = db::query!(
+        "INSERT INTO feeds (url, title, next_fetch_at, created_at, updated_at)
+         VALUES ({url}, {url}, {now}, {now}, {now})
+         ON CONFLICT (url) DO NOTHING
+         RETURNING id"
+    )
+    .insert_returning_id()
+    .await?;
+    if let Some(feed_id) = inserted {
+        return Ok(feed_id);
+    }
+
+    let existing = db::query!("SELECT id FROM feeds WHERE url = {url}")
+        .use_write_connection()
+        .scalar::<i64>()
+        .await?;
+
+    Ok(existing.expect("a feed with this URL exists after the conflicting insert"))
+}
+
+/// A change to one subscription, applied in Google Reader's order: leave a folder, file it in a folder,
+/// then rename it. A subscription is in at most one folder, so filing it replaces its folder.
+#[derive(Debug, Default)]
+pub struct Change<'a> {
+    pub leave: Option<&'a str>,
+    pub file: Option<&'a str>,
+    pub title: Option<&'a str>,
+}
+
+/// Apply the change to the account's subscription to the feed, creating the folder it's filed in on
+/// demand. Returns `false`, changing nothing, when the account doesn't subscribe to the feed.
+pub async fn change(user_id: i64, feed_id: i64, change: &Change<'_>) -> laravel::Result<bool> {
+    db::transaction(async |_| {
+        let now = laravel::now().timestamp();
+        let subscribed =
+            db::query!("SELECT 1 FROM subscriptions WHERE user_id = {user_id} AND feed_id = {feed_id} FOR UPDATE")
+                .select_one()
+                .await?
+                .is_some();
+        if !subscribed {
+            return Ok(false);
+        }
+
+        if let Some(name) = change.leave {
+            db::query!(
+                "UPDATE subscriptions s SET folder_id = NULL, updated_at = {now}
+                 FROM folders fo
+                 WHERE s.user_id = {user_id} AND s.feed_id = {feed_id}
+                   AND fo.id = s.folder_id AND fo.name = {name}"
+            )
+            .update()
+            .await?;
+        }
+        if let Some(name) = change.file {
+            let folder_id = folder(user_id, name).await?;
+            db::query!(
+                "UPDATE subscriptions SET folder_id = {folder_id}, updated_at = {now}
+                 WHERE user_id = {user_id} AND feed_id = {feed_id}"
+            )
+            .update()
+            .await?;
+        }
+        if let Some(title) = change.title.filter(|title| !title.is_empty()) {
+            db::query!(
+                "UPDATE subscriptions SET title = {title}, updated_at = {now}
+                 WHERE user_id = {user_id} AND feed_id = {feed_id}"
+            )
+            .update()
+            .await?;
+        }
+
+        Ok(true)
+    })
+    .await
+}
+
+/// Remove the account's subscriptions to these feeds, ignoring feeds it doesn't subscribe to. Its read
+/// and starred states stay, so subscribing again restores them, and other accounts keep the feed.
+pub async fn unsubscribe(user_id: i64, feed_ids: &[i64]) -> laravel::Result<()> {
+    if feed_ids.is_empty() {
+        return Ok(());
+    }
+
+    db::query!("DELETE FROM subscriptions WHERE user_id = {user_id} AND feed_id IN ({...feed_ids})")
+        .delete()
+        .await?;
+
+    Ok(())
+}
+
+/// The id of the account's folder with this name, creating the folder when it doesn't exist.
+async fn folder(user_id: i64, name: &str) -> laravel::Result<i64> {
+    let now = laravel::now().timestamp();
+
+    let inserted = db::query!(
+        "INSERT INTO folders (user_id, name, created_at, updated_at)
+         VALUES ({user_id}, {name}, {now}, {now})
+         ON CONFLICT (user_id, name) DO NOTHING
+         RETURNING id"
+    )
+    .insert_returning_id()
+    .await?;
+    if let Some(folder_id) = inserted {
+        return Ok(folder_id);
+    }
+
+    let existing = db::query!("SELECT id FROM folders WHERE user_id = {user_id} AND name = {name}")
+        .use_write_connection()
+        .scalar::<i64>()
+        .await?;
+
+    Ok(existing.expect("a folder with this name exists after the conflicting insert"))
+}

@@ -4,8 +4,8 @@ use laravel::prelude::*;
 
 use crate::http::guards::GoogleLogin;
 use crate::http::handlers::reader_api::{
-    client_logins, item_contents, item_ids, item_tags, stream_contents, stream_reads, subscriptions, tags, tokens,
-    unread_counts, user_info,
+    client_logins, item_contents, item_ids, item_tags, stream_contents, stream_reads, subscription_edits,
+    subscriptions, tags, tokens, unread_counts, user_info,
 };
 use crate::http::middleware::require_action_token;
 
@@ -31,6 +31,10 @@ pub fn routes(route: &mut Router) {
             route.middleware(require_action_token).group(|route| {
                 route.post("/edit-tag", item_tags::store);
                 route.post("/mark-all-as-read", stream_reads::store);
+                route.post("/subscription/quickadd", subscriptions::store);
+                route.post("/subscription/edit", subscription_edits::store);
+                route.post("/rename-tag", tags::update);
+                route.post("/disable-tag", tags::destroy);
             });
         });
 }
