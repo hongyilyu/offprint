@@ -1,7 +1,7 @@
 //! Turning a publisher's RSS, Atom or JSON Feed document into entries safe to store and serve.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use ammonia::UrlRelative;
@@ -53,7 +53,7 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
     // shown comes from a read against the URL that answered, which relative links are relative to.
     let keyed = read(body, feed_url)?;
     let rss = is_rss(&keyed.feed_type);
-    let keys: Vec<String> = keyed.entries.iter().map(|entry| key(entry, feed_url, rss)).collect();
+    let keys = keys(&keyed.entries, feed_url, rss);
     let feed = if fetched_from == feed_url {
         keyed
     } else {
@@ -201,18 +201,36 @@ fn body(entry: &model::Entry, rss: bool) -> Option<(Cow<'_, str>, bool)> {
         .or_else(|| media_body(&entry.media).map(|html| (Cow::Owned(html), true)))
 }
 
-/// The publisher's id, or else the entry's link against the stored URL, or else a hash of what the
-/// publisher sent: the raw title, date and body, before any cleaning. Never random, and never from the
-/// clock or the URL that answered, so the same entry gets the same key every time it's fetched.
-fn key(entry: &model::Entry, feed_url: &Url, rss: bool) -> String {
-    let id = without_nul(entry.id.trim());
-    if !id.is_empty() {
-        return capped(id);
-    }
-    if let Some(link) = page_link(&entry.links, feed_url) {
-        return capped(link.into());
+/// Each entry's key: the publisher's id, or else the entry's link against the stored URL, or else a
+/// hash of what the publisher sent. Never random, and never from the clock or the URL that answered,
+/// so the same entry gets the same key every time it's fetched. Entries without an id that share a
+/// link, as a status page's do, are keyed by their hash, so a new one never takes an older one's key.
+fn keys(entries: &[model::Entry], feed_url: &Url, rss: bool) -> Vec<String> {
+    let ids: Vec<String> = entries.iter().map(|entry| without_nul(entry.id.trim())).collect();
+    let links: Vec<Option<Url>> = entries
+        .iter()
+        .zip(&ids)
+        .map(|(entry, id)| page_link(&entry.links, feed_url).filter(|_| id.is_empty()))
+        .collect();
+    let mut sharing: HashMap<&Url, usize> = HashMap::new();
+    for link in links.iter().flatten() {
+        *sharing.entry(link).or_default() += 1;
     }
 
+    entries
+        .iter()
+        .zip(ids)
+        .zip(&links)
+        .map(|((entry, id), link)| match link {
+            _ if !id.is_empty() => capped(id),
+            Some(link) if sharing[link] == 1 => capped(link.to_string()),
+            _ => hash(entry, rss),
+        })
+        .collect()
+}
+
+/// A hash of what the publisher sent: the raw title, date and body, before any cleaning.
+fn hash(entry: &model::Entry, rss: bool) -> String {
     let title = entry.title.as_ref().map_or("", |title| title.content.as_str());
     let published = entry
         .published
