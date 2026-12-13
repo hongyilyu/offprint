@@ -106,6 +106,50 @@ fn feed_html_loses_scripts_handlers_frames_and_javascript_urls_and_gets_absolute
 }
 
 #[test]
+fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
+    let body = |html: &str| {
+        format!(
+            r#"{{"version":"https://jsonfeed.org/version/1.1","title":"Frames","items":[{{"id":"1","url":"https://frames.example.org/posts/1","content_html":{}}}]}}"#,
+            serde_json::to_string(html).unwrap()
+        )
+    };
+    let cleaned = |html: &str| {
+        parsed_body(&body(html), "https://frames.example.org/feed.json").entries[0]
+            .content_html
+            .clone()
+    };
+    let link = |href: &str| format!(r#"<a href="{href}" rel="noopener noreferrer nofollow">{href}</a>"#);
+
+    assert_eq!(
+        cleaned(
+            r#"<p><iframe width="560" src="https://www.youtube.com/embed/jH0_d4i72WQ?si=a&amp;start=5" frameborder=0 allowfullscreen></iframe></p>"#
+        ),
+        format!(
+            "<p>{}</p>",
+            link("https://www.youtube.com/embed/jH0_d4i72WQ?si=a&amp;start=5")
+        )
+    );
+    assert_eq!(
+        cleaned(r#"<div><IFRAME SRC='//player.vimeo.com/video/1'>fallback <b>text</b></IFRAME> after</div>"#),
+        format!("<div>{} after</div>", link("https://player.vimeo.com/video/1"))
+    );
+    assert_eq!(
+        cleaned(r#"<iframe src=/embed/2></iframe><iframe/src="https://frames.example.org/embed/3">"#),
+        format!(
+            "{}{}",
+            link("https://frames.example.org/embed/2"),
+            link("https://frames.example.org/embed/3")
+        )
+    );
+    assert_eq!(
+        cleaned(
+            r#"<p>a<iframe src="javascript:alert(1)"></iframe><iframe srcdoc="<script>alert(1)</script>"></iframe><iframe data-src="https://x.example.org/" src="data:text/html,hi"></iframe>b</p>"#
+        ),
+        "<p>ab</p>"
+    );
+}
+
+#[test]
 fn entries_without_guids_get_the_same_keys_every_time() {
     let url = "https://noguid.example.org/feed.xml";
     let once = parsed("rss2-without-guids.xml", url);
@@ -382,7 +426,7 @@ fn rss_1_atom_and_json_feeds_parse_into_entries() {
     assert_eq!(item.content_html, "An item from an RDF feed.");
     assert_eq!(
         markup.content_html,
-        r#"<p>Debian 13 (codename <q>trixie</q>) — <a href="https://rdf.example.org/x" rel="noopener noreferrer nofollow">read more</a></p>"#,
+        r#"<p>Debian 13 (codename <q>trixie</q>) — <a href="https://rdf.example.org/x" rel="noopener noreferrer nofollow">read more</a></p><a href="https://rdf.example.org/embed" rel="noopener noreferrer nofollow">https://rdf.example.org/embed</a>"#,
         "an RSS 1.0 description is HTML, as in RSS 2.0"
     );
 
