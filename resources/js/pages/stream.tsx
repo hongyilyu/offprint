@@ -21,6 +21,7 @@ export function StreamPage({ stream }: { stream: Stream }) {
     const markRead = useMarkStreamRead();
     const heading = useRef<HTMLHeadingElement>(null);
     const list = useRef<HTMLOListElement>(null);
+    const moving = useRef(false);
 
     const loaded = entries.data?.pages.flatMap((page) => page.entries) ?? [];
     const subscription =
@@ -49,17 +50,25 @@ export function StreamPage({ stream }: { stream: Stream }) {
         }
     }
 
-    function move(by: 1 | -1) {
-        const index = loaded.findIndex((entry) => entry.id === selected);
-        const next = loaded[index === -1 ? 0 : index + by];
-        if (next) {
-            open(next.id, true);
-        } else if (by === 1 && entries.hasNextPage && !entries.isFetchingNextPage) {
-            void entries.fetchNextPage();
+    // One move at a time, so `j` pressed again while the next page loads doesn't open a second entry...
+    async function move(by: 1 | -1) {
+        if (moving.current) return;
+        moving.current = true;
+        try {
+            const more = entries.hasNextPage
+                ? async () =>
+                      (await entries.fetchNextPage({ cancelRefetch: false })).data?.pages.flatMap(
+                          (page) => page.entries,
+                      ) ?? []
+                : undefined;
+            const next = await step(loaded, selected, by, more);
+            if (next) open(next.id, true);
+        } finally {
+            moving.current = false;
         }
     }
 
-    useShortcuts({ j: () => move(1), k: () => move(-1) });
+    useShortcuts({ j: () => void move(1), k: () => void move(-1) });
 
     return (
         <div className="lg:grid lg:h-dvh lg:grid-cols-[minmax(18rem,26rem)_1fr]">
@@ -160,6 +169,31 @@ export function StreamPage({ stream }: { stream: Stream }) {
             </section>
         </div>
     );
+}
+
+/** The entry `by` steps to from the open one in a newest-first list, or the first one when none is open. An open
+ * entry that left the list, as a read one does when an unread-only list loads again, is placed by its id. */
+export function neighbor(entries: Entry[], selected: number | undefined, by: 1 | -1): Entry | undefined {
+    if (selected === undefined) return entries[0];
+
+    const index = entries.findIndex((entry) => entry.id === selected);
+    if (index !== -1) return entries[index + by];
+
+    return by === 1 ? entries.find((entry) => entry.id < selected) : entries.findLast((entry) => entry.id > selected);
+}
+
+/** Where `j` or `k` goes: a neighbor in the loaded list, or past the last one, the first entry of the next page,
+ * which `more` loads and returns with the rest. */
+export async function step(
+    entries: Entry[],
+    selected: number | undefined,
+    by: 1 | -1,
+    more: (() => Promise<Entry[]>) | undefined,
+): Promise<Entry | undefined> {
+    const next = neighbor(entries, selected, by);
+    if (next || by === -1 || !more) return next;
+
+    return neighbor(await more(), selected, by);
 }
 
 function EntryRow({ entry, selected }: { entry: Entry; selected: boolean }) {
