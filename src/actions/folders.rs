@@ -42,35 +42,51 @@ pub async fn find_or_create(user_id: i64, name: &FolderName) -> laravel::Result<
     Ok(folder_id.expect("an upsert returns its row"))
 }
 
-/// Rename one of the account's folders. Returns `false`, changing nothing, when the account has no
-/// folder named `from` or already has another one named `to`.
+/// What renaming a folder did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rename {
+    Renamed,
+    /// The account has no folder named `from`.
+    Missing,
+    /// The account already has another folder named `to`.
+    Taken,
+}
+
+/// Rename one of the account's folders, changing nothing unless it can.
 ///
 /// It locks the folders named `from` and `to` in id order before renaming, so a rename of `A` onto `B`
 /// and one of `B` onto `A` queue on the same first row. Renaming straight away, each would lock its own
 /// row and then wait on the other's unique-index entry, a deadlock. Deleting folders locks them in its
 /// own order, so a rename and a delete can still deadlock; PostgreSQL then aborts one, and it runs again.
-pub async fn rename(user_id: i64, from: &FolderName, to: &FolderName) -> laravel::Result<bool> {
+pub async fn rename(user_id: i64, from: &FolderName, to: &FolderName) -> laravel::Result<Rename> {
     let now = laravel::now().timestamp();
     let (from, to) = (from.as_str(), to.as_str());
 
     // Its own transaction, a savepoint inside a caller's, so a unique violation rolls back only this
     // rename instead of aborting the enclosing transaction...
     let renamed = db::transaction_with_attempts(DEADLOCK_ATTEMPTS, async |_| {
-        db::query!(
-            "SELECT id FROM folders WHERE user_id = {user_id} AND name IN ({from}, {to}) ORDER BY id FOR UPDATE"
+        let names = db::query!(
+            "SELECT name FROM folders WHERE user_id = {user_id} AND name IN ({from}, {to}) ORDER BY id FOR UPDATE"
         )
-        .select()
+        .select_as::<String>()
         .await?;
+        if !names.iter().any(|name| name == from) {
+            return Ok(Rename::Missing);
+        }
+        if from != to && names.iter().any(|name| name == to) {
+            return Ok(Rename::Taken);
+        }
         db::query!("UPDATE folders SET name = {to}, updated_at = {now} WHERE user_id = {user_id} AND name = {from}")
             .update()
-            .await
+            .await?;
+
+        Ok(Rename::Renamed)
     })
     .await;
 
     match renamed {
-        Ok(rows) => Ok(rows > 0),
-        Err(error) if db::is_unique_violation(&error) => Ok(false),
-        Err(error) => Err(error),
+        Err(error) if db::is_unique_violation(&error) => Ok(Rename::Taken),
+        renamed => renamed,
     }
 }
 

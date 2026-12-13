@@ -4,9 +4,9 @@ use laravel::validation::invalid;
 use serde::Serialize;
 
 use super::folder_name;
-use crate::actions::folders::{self, FolderName};
+use crate::actions::folders::{self, FolderName, Rename};
 use crate::actions::unread_counts;
-use crate::models::{Folder, User};
+use crate::models::User;
 
 #[derive(Serialize)]
 pub struct Folders {
@@ -48,17 +48,12 @@ pub async fn update(
 ) -> laravel::Result<NoContent> {
     let to = folder_name("name", &input.name)?;
     let from = FolderName::parse(&name).or_abort(404)?;
-    let owned = Folder::query()
-        .filter(Folder::user_id.eq(user.id) & Folder::name.eq(from.as_str()))
-        .exists()
-        .await?;
-    laravel::abort_unless(owned, 404)?;
 
-    if !folders::rename(user.id, &from, &to).await? {
-        invalid!(name => "You already have a folder with this name.");
+    match folders::rename(user.id, &from, &to).await? {
+        Rename::Renamed => Ok(NoContent),
+        Rename::Missing => Err(laravel::abort(404)),
+        Rename::Taken => invalid!(name => "You already have a folder with this name."),
     }
-
-    Ok(NoContent)
 }
 
 /// Delete a folder, leaving its subscriptions unfiled.
