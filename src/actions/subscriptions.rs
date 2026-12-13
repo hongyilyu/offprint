@@ -117,9 +117,10 @@ pub async fn quickadd(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribed
 }
 
 /// Subscribe the account to the feed at `url`, sharing the feed's row with every other account that
-/// subscribes to the same URL, and file the subscription in `folder` in the same transaction. A feed seen
-/// for the first time is due for its first fetch at once, and so is a shared feed that's failing or not
-/// fetched yet, when this account is new to it. Subscribing again changes nothing but the folder.
+/// subscribes to the same URL, and file the subscription in `folder` in the same transaction. When this
+/// account is new to the feed, a feed not fetched yet is due at once, and a failing one gets an extra try
+/// from the next tick, which keeps its backoff, so adding a feed again can't push the next try later for
+/// every account that reads it. Subscribing again changes nothing but the folder.
 ///
 /// An account new to a feed that other accounts already read starts with only the feed's last week
 /// unread: entries first seen before then are read for it, rather than years of backlog at its first
@@ -144,8 +145,14 @@ pub async fn subscribe(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>)
         .is_some();
         if created {
             db::query!(
+                "UPDATE feeds SET refresh_requested_at = COALESCE(refresh_requested_at, {now})
+                 WHERE id = {feed_id} AND failure_count > 0"
+            )
+            .update()
+            .await?;
+            db::query!(
                 "UPDATE feeds SET next_fetch_at = LEAST(next_fetch_at, {now})
-                 WHERE id = {feed_id} AND (failure_count > 0 OR last_fetched_at IS NULL)"
+                 WHERE id = {feed_id} AND failure_count = 0 AND last_fetched_at IS NULL"
             )
             .update()
             .await?;

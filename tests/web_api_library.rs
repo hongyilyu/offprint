@@ -4,6 +4,7 @@
 
 mod support;
 
+use app::actions::feeds;
 use app::models::{FailureKind, Feed, Folder, Subscription, User};
 use laravel::db;
 use laravel::http::client;
@@ -173,27 +174,46 @@ async fn a_refused_browser_subscribe_leaves_the_folders_as_they_were(app: Applic
     Ok(())
 }
 
+/// Adding a failing shared feed again asks for an extra try, which the next tick runs without counting it
+/// as another failure in a row, so deleting and adding a feed can't push the next try later for every
+/// account that reads it.
 #[laravel::test]
-async fn subscribing_to_a_failing_shared_feed_makes_it_due_at_once(app: Application) -> laravel::Result<()> {
+async fn adding_a_failing_feed_again_asks_for_a_try_that_keeps_its_backoff(app: Application) -> laravel::Result<()> {
     app.freeze_second();
     let library = library().await;
-    let later = laravel::now().timestamp() + 1.hour();
+    let now = laravel::now().timestamp();
+    let (since, later, kind) = (now - 3.hours(), now + 1.hour(), FailureKind::Status(503));
     db::query!(
-        "UPDATE feeds SET last_error = 'the server answered 503', failure_count = 3, next_fetch_at = {later}
+        "UPDATE feeds SET last_error = 'the server answered 503', failure_count = 3, failure_kind = {kind},
+             failing_since = {since}, last_fetched_at = {since}, last_refresh_at = {since}, next_fetch_at = {later}
          WHERE id = {library.blog.id}"
     )
     .update()
     .await?;
+    let _parser = parser();
+    let failing = client::fake().with("example.org/feed.xml", client::response().status(503));
+    let path = format!("/web-api/subscriptions/{}", library.blog.id);
 
+    app.delete(&path).acting_as(&library.alice).await.assert_no_content();
     app.post("/web-api/subscriptions")
-        .acting_as(&library.bob)
+        .acting_as(&library.alice)
         .json(json!({ "url": "https://example.org/feed.xml" }))
         .await
         .assert_created()
         .assert_json_path("feed_id", library.blog.id);
 
     let feed = Feed::find(library.blog.id).await?.unwrap();
-    assert_eq!(feed.next_fetch_at, laravel::now().timestamp());
+    assert_eq!((feed.refresh_requested_at, feed.next_fetch_at), (Some(now), later));
+    feeds::refresh_due_feeds().await?;
+    let tries = failing
+        .sent()
+        .iter()
+        .filter(|request| request.url() == library.blog.url)
+        .count();
+    assert_eq!(tries, 1);
+    let feed = Feed::find(library.blog.id).await?.unwrap();
+    assert_eq!((feed.failure_count, feed.refresh_requested_at), (3, None));
+    assert!(feed.next_fetch_at <= later, "the next try is never later than it was");
 
     Ok(())
 }
