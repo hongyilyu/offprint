@@ -12,7 +12,7 @@ use laravel::model::create;
 use laravel::task;
 use laravel::testing::prelude::*;
 use support::{
-    ReaderRequest, due_feed, entries_of, fixture, item_refs, parser, refresh, reload, rss, set_state, sign_in,
+    Client, ReaderRequest, due_feed, entries_of, fixture, item_refs, parser, refresh, reload, rss, set_state, sign_in,
 };
 
 #[laravel::test]
@@ -642,6 +642,44 @@ async fn quickadd_leaves_a_new_feed_due_for_the_tick_while_another_refresh_holds
         (laravel::now().timestamp(), None, 0),
         "the feed is due at once"
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_account_fetches_at_most_one_new_feed_a_minute_while_it_quickadds(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let alice = Client::new(&app, &User::factory().create().await?).await;
+    let bob = Client::new(&app, &User::factory().create().await?).await;
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+
+    let first = alice.quickadd("https:%2F%2Fone.example.org%2Ffeed").await;
+    let second = alice.quickadd("https:%2F%2Ftwo.example.org%2Ffeed").await;
+    let by_bob = bob.quickadd("https:%2F%2Fthree.example.org%2Ffeed").await;
+
+    http.assert_sent_count(2);
+    assert_eq!(
+        [&first, &second, &by_bob].map(|added| added["streamName"].clone()),
+        [
+            json!("Fixture"),
+            json!("https://two.example.org/feed"),
+            json!("Fixture")
+        ]
+    );
+    let second = Feed::first_where(Feed::url.eq("https://two.example.org/feed"))
+        .await?
+        .unwrap();
+    assert_eq!(
+        (second.next_fetch_at, second.last_fetched_at),
+        (laravel::now().timestamp(), None),
+        "left due for the tick"
+    );
+
+    app.travel(1.minutes());
+    let later = alice.quickadd("https:%2F%2Ffour.example.org%2Ffeed").await;
+    http.assert_sent_count(3);
+    assert_eq!(later["streamName"], "Fixture");
 
     Ok(())
 }

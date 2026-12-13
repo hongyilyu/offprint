@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use laravel::db;
 use laravel::prelude::*;
+use laravel::rate_limit::{self, Limit};
 use laravel::time::Span;
 use url::Url;
 
@@ -63,9 +64,18 @@ pub struct Subscribed {
 /// Subscribe the account to the feed at `url`, unfiled, as quickadd does, and fetch a feed no account
 /// had subscribed to during the request when it can be, so the answer names it by its own title and
 /// the account's first sync finds its entries.
+///
+/// An account's quickadds fetch at most one new feed a minute: each fetch holds the poller's lock,
+/// and a tick that finds it held skips its turn, so a burst of them would hold up every account's
+/// feeds. The others stay due for the next tick.
 pub async fn quickadd(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribed> {
     let mut subscribed = subscribe(user_id, url, None).await?;
-    if subscribed.new_feed && feeds::refresh_new_feed(subscribed.feed_id).await {
+    if subscribed.new_feed
+        && rate_limit::attempt(&format!("quickadd-fetch:{user_id}"), Limit::per_minute(1))
+            .await?
+            .is_ok()
+        && feeds::refresh_new_feed(subscribed.feed_id).await
+    {
         subscribed.title = title(user_id, subscribed.feed_id).await?;
     }
 
