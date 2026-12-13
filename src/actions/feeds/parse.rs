@@ -7,8 +7,7 @@ use ammonia::UrlRelative;
 use feed_rs::model::{self, FeedType, Link, MediaObject, Person, Text};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use quick_xml::events::Event;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::Url;
 
@@ -16,16 +15,11 @@ use url::Url;
 /// `(feed_id, source_item_key)`, which refuses keys of more than about 2.7 KB.
 const MAX_KEY_BYTES: usize = 512;
 
-/// The deepest element nesting parsed. feed-rs recurses once per level, and 1,000 nested
-/// `<itunes:category>` overflow a 2 MiB stack and abort the process; real feeds nest about 10 deep.
-const MAX_XML_DEPTH: usize = 128;
+/// The most cleaned HTML an entry keeps: about twice the longest real entry on record, 562 KB on
+/// danluu.com. A body that cleans to more is dropped, and the entry keeps its title and link.
+const MAX_CONTENT_BYTES: usize = 1024 * 1024;
 
-/// The most tags one piece of feed HTML may hold and still be cleaned as HTML. html5ever's work per
-/// tag grows with how many elements are open, so 20,000 tags take up to 0.6 s and 220,000 take a
-/// minute; the longest real entries hold about 8,500.
-const MAX_HTML_TAGS: usize = 20_000;
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParsedFeed {
     pub title: Option<String>,
     pub site_url: Option<String>,
@@ -33,7 +27,7 @@ pub struct ParsedFeed {
     pub entries: Vec<ParsedEntry>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParsedEntry {
     pub source_item_key: String,
     pub url: Option<String>,
@@ -45,13 +39,9 @@ pub struct ParsedEntry {
 
 /// Parse a feed stored as `feed_url` and fetched from `fetched_from`, the URL that answered after
 /// redirects, keying each entry by its publisher's id, its link, or a hash of what it says, and
-/// sanitizing its HTML.
+/// sanitizing its HTML. A body can make this take any amount of memory and time, so the poller runs it
+/// only in a parser child (`child::parse`), which the operating system bounds.
 pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) -> Result<ParsedFeed, String> {
-    if is_xml(body) && nests_deeper_than(body, MAX_XML_DEPTH) {
-        return Err(format!(
-            "the response isn't a feed: its XML nests more than {MAX_XML_DEPTH} elements deep"
-        ));
-    }
     // feed-rs fills a missing id with a random UUID by default, which would store a replayed entry twice...
     // Its base is the stored URL, which a redirect never changes, so keys built from links stay put.
     let feed = feed_rs::parser::Builder::new()
@@ -149,9 +139,14 @@ fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
     let url = page_link(&entry.links, fetched_from);
     let content_base = url.clone().unwrap_or_else(|| site.clone());
     let content_html = match body {
-        Some((html, true)) if !too_many_tags(&html) => sanitize(&html, &content_base),
+        Some((html, true)) => sanitize(&html, &content_base),
         Some((text, _)) => sanitize(&paragraphs(&text), &content_base),
         None => String::new(),
+    };
+    let content_html = if content_html.len() > MAX_CONTENT_BYTES {
+        String::new()
+    } else {
+        content_html
     };
     // A date more than a day ahead is dropped rather than capped, so it can't move with the clock.
     let published_at = dated
@@ -195,38 +190,6 @@ fn key(id: &str, link: Option<&str>, title: &str, published_micros: Option<i64>,
         .finalize();
 
     format!("sha256:{}", hex::encode(digest))
-}
-
-/// Whether feed-rs reads the body as XML, which it decides by whether a `<` comes before any `{`. JSON
-/// needs no depth check: serde_json stops at 128 levels itself.
-fn is_xml(body: &[u8]) -> bool {
-    body.iter().find(|byte| matches!(byte, b'<' | b'{')) == Some(&b'<')
-}
-
-/// Whether an XML document opens more than `max` elements inside one another, read without recursion.
-/// It reads with feed-rs's settings and steps over every error it can, as feed-rs does when an error
-/// falls inside text it reads, so it counts every element feed-rs could descend into. An error it
-/// can't step over counts as too deep.
-fn nests_deeper_than(body: &[u8], max: usize) -> bool {
-    let mut reader = quick_xml::Reader::from_reader(body);
-    reader.config_mut().expand_empty_elements = true;
-    let mut depth = 0_usize;
-    loop {
-        let position = reader.buffer_position();
-        match reader.read_event() {
-            Ok(Event::Start(_)) => {
-                depth += 1;
-                if depth > max {
-                    return true;
-                }
-            }
-            Ok(Event::End(_)) => depth -= 1,
-            Ok(Event::Eof) => return false,
-            Ok(_) => {}
-            Err(_) if reader.buffer_position() > position => {}
-            Err(_) => return true,
-        }
-    }
 }
 
 fn capped(key: String) -> String {
@@ -331,7 +294,7 @@ fn paragraphs(text: &str) -> String {
 /// only when it holds a character reference or an end tag, as SimplePie decides. `Vec<T>` and `AT&T`
 /// stay as written, at the cost of an RSS title whose only markup is a start tag.
 fn plain_text(text: &Text, rss: bool) -> String {
-    let html = (is_html(&text.content_type) || (rss && reads_as_html(&text.content))) && !too_many_tags(&text.content);
+    let html = is_html(&text.content_type) || (rss && reads_as_html(&text.content));
     let text = if html {
         // With no tags allowed, the cleaner's output is text whose only escapes are these four...
         ammonia::Builder::empty()
@@ -346,16 +309,6 @@ fn plain_text(text: &Text, rss: bool) -> String {
     };
 
     without_nul(text.split_whitespace().collect::<Vec<_>>().join(" ").as_str())
-}
-
-/// Whether HTML holds more start and end tags than it may to be cleaned as HTML.
-fn too_many_tags(html: &str) -> bool {
-    let tags = html
-        .as_bytes()
-        .windows(2)
-        .filter(|pair| pair[0] == b'<' && (pair[1] == b'/' || pair[1].is_ascii_alphabetic()));
-
-    tags.take(MAX_HTML_TAGS + 1).count() > MAX_HTML_TAGS
 }
 
 /// Whether text holds a character reference (`&amp;`, `&#8217;`, `&#x2019;`) or an end tag (`</b>`).

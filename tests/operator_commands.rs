@@ -1,3 +1,5 @@
+mod support;
+
 use app::actions::app_passwords;
 use app::actions::feeds::POLLER_LOCK;
 use app::models::{AppPassword, Feed, Subscription, User};
@@ -6,6 +8,7 @@ use laravel::hash;
 use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::prelude::*;
+use support::parser;
 
 #[laravel::test]
 async fn creating_an_account_prints_a_generated_browser_password_once(app: Application) -> laravel::Result<()> {
@@ -180,6 +183,7 @@ async fn feeds_refresh_polls_due_feeds_or_one_feed_on_demand(app: Application) -
     })
     .await?;
     let unsubscribed = create!(Feed::factory() { url: "https://alone.example.org/feed.xml" }).await?;
+    let _parser = parser();
     let http = client::fake()
         .with(
             "due.example.org/*",
@@ -247,6 +251,7 @@ async fn refreshing_due_feeds_runs_every_batch_and_names_the_feeds_that_failed(
         })
         .await?;
     }
+    let _parser = parser();
     let http = client::fake()
         .with("feed7.example.org/*", 404)
         .with("feed8.example.org/*", 503)

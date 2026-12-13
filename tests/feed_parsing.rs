@@ -460,23 +460,29 @@ fn relative_xml_base_on_the_feed_and_its_entries_is_honored() {
 }
 
 #[test]
-fn html_with_more_tags_than_can_be_cleaned_quickly_is_kept_as_text() {
-    let deep = "<span>".repeat(10_001) + &"</i>".repeat(10_000);
+fn an_entry_drops_a_body_that_cleans_to_more_than_a_mebibyte_and_keeps_a_long_one_whole() {
+    let huge = format!("<p>{}</p>", "word ".repeat(220_000));
+    let tagged = "<p>a <em>b</em></p>".repeat(6_250);
     let body = format!(
-        r#"<rss version="2.0"><channel><title>t</title><item><guid>1</guid>
-        <title><![CDATA[{deep}</b>]]></title><description><![CDATA[{deep}]]></description></item></channel></rss>"#
+        r#"<rss version="2.0"><channel><title>t</title>
+        <item><guid>huge</guid><title>Huge</title><link>https://long.example.org/huge</link><description><![CDATA[{huge}]]></description></item>
+        <item><guid>tagged</guid><title>Tagged</title><description><![CDATA[{tagged}]]></description></item>
+        </channel></rss>"#
     );
-    let url = Url::parse("https://deep.example.org/feed.xml").unwrap();
+    let url = Url::parse("https://long.example.org/feed.xml").unwrap();
 
     let feed = parse(body.as_bytes(), &url, &url, now()).unwrap();
 
-    let entry = &feed.entries[0];
-    let start = |text: &str| text.chars().take(40).collect::<String>();
-    assert!(entry.title.starts_with("<span><span>"), "{}", start(&entry.title));
-    assert!(
-        entry.content_html.starts_with("<p>&lt;span&gt;&lt;span&gt;"),
-        "{}",
-        start(&entry.content_html)
+    let entry = |key: &str| feed.entries.iter().find(|entry| entry.source_item_key == key).unwrap();
+    let huge = entry("huge");
+    assert_eq!(
+        (huge.title.as_str(), huge.url.as_deref(), huge.content_html.as_str()),
+        ("Huge", Some("https://long.example.org/huge"), "")
+    );
+    assert_eq!(
+        entry("tagged").content_html,
+        tagged,
+        "25,000 tags are cleaned as HTML, not kept as escaped source"
     );
 }
 

@@ -1,6 +1,6 @@
 use laravel::console::{Console, command};
 
-use crate::actions::feeds::{self, BATCH_SIZE, PollerLock, Refreshed};
+use crate::actions::feeds::{self, BATCH_SIZE, PollerLock, Refreshed, child};
 
 /// Refresh every feed that's due now, batch after batch as the server's poller would, or one feed
 /// whether or not it's due.
@@ -82,4 +82,17 @@ async fn refresh_due_feeds(console: &mut Console) -> laravel::Result<u8> {
     }
 
     Ok(1)
+}
+
+/// Parse one fetched feed from standard input into JSON on standard output, within memory and CPU
+/// limits this process sets itself. The poller runs it as a child for every body it fetches.
+#[command("feeds:parse", hide = true)]
+pub async fn parse_feed(console: &mut Console) -> u8 {
+    match child::run() {
+        Ok(()) => 0,
+        Err(reason) => {
+            console.error(reason);
+            1
+        }
+    }
 }

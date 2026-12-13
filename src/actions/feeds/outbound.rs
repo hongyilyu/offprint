@@ -17,7 +17,7 @@ use laravel::time::SignedDuration;
 use url::{Host, Url};
 
 const MAX_REDIRECTS: usize = 5;
-const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
+pub const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
 const FETCH_TIMEOUT: SignedDuration = SignedDuration::from_secs(30);
 const ACCEPT: &str = "application/rss+xml, application/atom+xml, application/feed+json, application/json;q=0.9, \
                       application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8";

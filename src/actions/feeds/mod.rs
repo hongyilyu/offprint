@@ -1,6 +1,7 @@
 //! Polling subscribed feeds: one fetch per feed URL however many accounts subscribe to it, with
 //! conditional requests, backoff after failures, and one poller at a time across every process.
 
+pub mod child;
 pub mod outbound;
 pub mod parse;
 
@@ -24,9 +25,6 @@ pub const POLLER_LOCK: i64 = 0x6f66_6670_7269_6e74;
 /// At 10 columns a row, 1,000 rows stay well under PostgreSQL's 65,535 bind parameters per statement.
 const ENTRIES_PER_INSERT: usize = 1_000;
 const MAX_ERROR_CHARS: usize = 500;
-/// How long a refresh waits for its feed to parse. The slowest real feed parses in about 0.1 s; a
-/// parse given up on still runs to its end on its own thread, which parse's tag budget keeps short.
-const PARSE_SECONDS: i64 = 10;
 /// The `last_error` a refresh claims its feed with, which reads true both while the refresh runs and
 /// after a crash cut it off.
 const UNFINISHED: &str = "the last refresh didn't finish";
@@ -80,8 +78,8 @@ pub async fn refresh_feed(_lock: &PollerLock, feed_id: i64) -> laravel::Result<O
 /// fails, so one feed can't end the batch it's in.
 ///
 /// It records the refresh as failed before it starts, and finishing overwrites that. A feed whose
-/// fetch or parse kills the process then backs off like any failure, rather than staying due and
-/// crashing the immediate tick of every restart.
+/// refresh kills the process then backs off like any failure, rather than staying due and crashing
+/// the immediate tick of every restart.
 async fn refresh(feed: Feed) -> Refreshed {
     let failures = feed.failure_count.saturating_add(1);
     if let Err(error) = failed(feed.id, failures, UNFINISHED).await {
@@ -116,13 +114,7 @@ async fn fetch_and_store(feed: &Feed) -> Result<(), String> {
         Fetched::NotModified(validators) => (ParsedFeed::default(), validators),
         Fetched::Feed { body, url, validators } => {
             let now = laravel::now().timestamp();
-            let parsing = task::spawn_blocking(move || parse::parse(&body, &feed_url, &url, now));
-            let parsed = match task::timeout(PARSE_SECONDS.seconds(), parsing).await {
-                Ok(Ok(parsed)) => parsed?,
-                Ok(Err(_)) => return Err("the response isn't a feed: the parser crashed on it".to_owned()),
-                Err(_) => return Err(format!("the feed took more than {PARSE_SECONDS} seconds to parse")),
-            };
-            (parsed, validators)
+            (child::parse(&feed_url, &url, &body, now).await?, validators)
         }
     };
 

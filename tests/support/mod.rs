@@ -1,9 +1,19 @@
 #![allow(dead_code)]
 
+use std::ffi::OsStr;
+use std::io::Write;
+use std::os::unix::process::ExitStatusExt;
+use std::path::Path;
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+
 use app::actions::app_passwords;
+use app::actions::feeds::child;
 use app::models::{Entry, Feed, Folder, Subscription, User};
 use laravel::db;
 use laravel::model::create;
+use laravel::process::{self, FakeResult, Invocation, ProcessFake};
 use laravel::testing::prelude::*;
 use laravel::testing::{TestRequest, TestResponse};
 use serde_json::Value;
@@ -303,4 +313,140 @@ impl<'a> Client<'a> {
             .find(|subscription| subscription["id"] == stream)
             .cloned()
     }
+}
+
+/// Fake the feed parser child with the answer it would give, worked out in this process from the
+/// input the poller sent it.
+pub fn parser() -> ProcessFake {
+    process::fake().with("* feeds:parse", |child: &Invocation| {
+        match child::answer(child.input().unwrap_or_default()) {
+            Ok(json) => process::result().output(json),
+            Err(reason) => process::result().error_output(reason).exit_code(1),
+        }
+    })
+}
+
+/// How one run of the real `offprint feeds:parse` went.
+#[derive(Debug)]
+pub struct ParserRun {
+    pub input: Vec<u8>,
+    pub status: ExitStatus,
+    pub output: Vec<u8>,
+    pub errors: Vec<u8>,
+    /// The child's own peak RSS, from its `VmHWM`. `wait4`'s maximum RSS can't stand in: a forked
+    /// child's starts at its parent's RSS.
+    pub peak_rss_bytes: u64,
+}
+
+impl ParserRun {
+    /// The stored feed URL, the first line of the input.
+    pub fn feed_url(&self) -> String {
+        let line = self.input.split(|byte| *byte == b'\n').next().unwrap_or_default();
+
+        String::from_utf8_lossy(line).into_owned()
+    }
+}
+
+/// The environment the poller gives a parser child, and nothing else.
+pub const PARSER_ENV: [(&str, &str); 2] = [("MIMALLOC_ARENA_RESERVE", "0"), ("LOG_LEVEL", "off")];
+
+/// Fake the feed parser child with runs of the real `offprint` binary, made from `/` with
+/// `PARSER_ENV` on each input before the poll: a run can take seconds, longer than the test
+/// database's one connection lets a query wait (5 s), so it can't happen inside the poll. The fake
+/// answers the poller with the run made on exactly the input it sent, to a child started as the runs
+/// were.
+pub fn binary_parser(inputs: impl IntoIterator<Item = Vec<u8>>) -> (ProcessFake, Arc<Vec<ParserRun>>) {
+    let inputs: Vec<Vec<u8>> = inputs.into_iter().collect();
+    let runs: Arc<Vec<ParserRun>> = Arc::new(std::thread::scope(|scope| {
+        let running: Vec<_> = inputs
+            .into_iter()
+            .map(|input| scope.spawn(|| run_parser(Path::new("/"), &PARSER_ENV, input)))
+            .collect();
+        running.into_iter().map(|run| run.join().unwrap()).collect()
+    }));
+    let answers = Arc::clone(&runs);
+    let fake = process::fake().with("* feeds:parse", move |child: &Invocation| {
+        assert!(
+            !child.inherits_env(),
+            "a parser child must not see the server's environment"
+        );
+        assert_eq!(child.path(), Path::new("/"));
+        for (name, value) in PARSER_ENV {
+            assert_eq!(child.env(name).and_then(OsStr::to_str), Some(value), "{name}");
+        }
+        let input = child.input().unwrap_or_default();
+        let run = answers
+            .iter()
+            .find(|run| run.input == input)
+            .expect("the poller sent a parser child an input no run was made for");
+
+        faked(run)
+    });
+
+    (fake, runs)
+}
+
+/// Run the real binary's `feeds:parse` in `dir` with only `env`, writing `input` to it.
+pub fn run_parser(dir: &Path, env: &[(&str, &str)], input: Vec<u8>) -> ParserRun {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_offprint"))
+        .arg("feeds:parse")
+        .current_dir(dir)
+        .env_clear()
+        .envs(env.iter().copied())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let mut stdin = child.stdin.take().unwrap();
+    let written = input.clone();
+
+    let writer = std::thread::spawn(move || {
+        // A child that dies at its limit stops reading, which isn't the test's failure.
+        let _ = stdin.write_all(&written);
+    });
+    let sampler = std::thread::spawn(move || peak_rss(pid));
+    let finished = child.wait_with_output().unwrap();
+    writer.join().unwrap();
+
+    ParserRun {
+        input,
+        status: finished.status,
+        output: finished.stdout,
+        errors: finished.stderr,
+        peak_rss_bytes: sampler.join().unwrap(),
+    }
+}
+
+/// The highest `VmHWM` a process reports before its memory is gone, polled every half millisecond.
+fn peak_rss(pid: u32) -> u64 {
+    let mut peak = 0;
+    loop {
+        let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/status")) else {
+            return peak;
+        };
+        let Some(kib) = status
+            .lines()
+            .find_map(|line| line.strip_prefix("VmHWM:"))
+            .and_then(|kib| kib.trim().strip_suffix("kB")?.trim().parse::<u64>().ok())
+        else {
+            return peak;
+        };
+        peak = peak.max(kib * 1024);
+        std::thread::sleep(Duration::from_micros(500));
+    }
+}
+
+/// A run as the poller would have seen it, with a signal as a shell reports it, 128 plus its number.
+fn faked(run: &ParserRun) -> FakeResult {
+    let code = run
+        .status
+        .code()
+        .unwrap_or_else(|| 128 + run.status.signal().unwrap_or_default());
+
+    process::result()
+        .output(run.output.clone())
+        .error_output(run.errors.clone())
+        .exit_code(code)
 }
