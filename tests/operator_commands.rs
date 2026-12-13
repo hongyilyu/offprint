@@ -1,5 +1,7 @@
 use app::actions::app_passwords;
+use app::actions::feeds::POLLER_LOCK;
 use app::models::{AppPassword, Feed, Subscription, User};
+use laravel::db;
 use laravel::hash;
 use laravel::http::client;
 use laravel::model::create;
@@ -203,6 +205,26 @@ async fn feeds_refresh_polls_due_feeds_or_one_feed_on_demand(app: Application) -
         .await
         .assert_exit_code(1)
         .assert_error_output_contains("No feed has the id 999999999.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn refreshing_one_feed_waits_its_turn_behind_the_poller(app: Application) -> laravel::Result<()> {
+    let feed = create!(Feed::factory() { url: "https://busy.example.org/feed.xml" }).await?;
+    let http = client::fake().with("*", 404);
+
+    let acquired = db::query!("SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
+        .scalar::<bool>()
+        .await?;
+    assert_eq!(acquired, Some(true), "the test session takes the lock first");
+
+    app.command(&format!("feeds:refresh --feed={}", feed.id))
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("Another process is polling feeds right now.");
+    http.assert_nothing_sent();
+    assert_eq!(Feed::find(feed.id).await?.unwrap().failure_count, 0);
 
     Ok(())
 }

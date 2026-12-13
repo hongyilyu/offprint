@@ -1,6 +1,6 @@
 use laravel::console::{Console, command};
 
-use crate::actions::feeds;
+use crate::actions::feeds::{self, PollerLock};
 use crate::models::Feed;
 
 /// Refresh the feeds that are due now, as the server's poller does, or one feed whether or not it's due.
@@ -24,7 +24,13 @@ pub async fn refresh_feeds(
         };
     };
 
-    if !feeds::refresh_feed(feed_id).await? {
+    let Some(lock) = PollerLock::take().await? else {
+        console.warn("Another process is polling feeds right now.");
+        return Ok(1);
+    };
+    let found = feeds::refresh_feed(&lock, feed_id).await?;
+    lock.release().await?;
+    if !found {
         console.error(format!("No feed has the id {feed_id}."));
         return Ok(1);
     }

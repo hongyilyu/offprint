@@ -36,7 +36,7 @@ struct DueFeed {
 /// `None` when another process is polling. It returns only once every fetch in the batch has
 /// finished, so the next tick never overlaps a slow one.
 pub async fn refresh_due_feeds() -> laravel::Result<Option<usize>> {
-    let Some(lock) = poller_lock().await? else {
+    let Some(lock) = PollerLock::take().await? else {
         return Ok(None);
     };
 
@@ -56,14 +56,14 @@ pub async fn refresh_due_feeds() -> laravel::Result<Option<usize>> {
         Ok::<_, Infallible>(refresh(feed).await)
     })
     .await;
-    lock.rollback().await?;
+    lock.release().await?;
 
     Ok(Some(count))
 }
 
 /// Refresh one feed whether or not it's due or anyone subscribes to it, returning `false` when no feed
-/// has the id.
-pub async fn refresh_feed(feed_id: i64) -> laravel::Result<bool> {
+/// has the id. Holding the poller's lock keeps a tick from refreshing the same feed at the same time.
+pub async fn refresh_feed(_lock: &PollerLock, feed_id: i64) -> laravel::Result<bool> {
     let feed: Option<DueFeed> =
         db::query!("SELECT id, url, etag, last_modified, failure_count FROM feeds WHERE id = {feed_id}")
             .select_one_as()
@@ -125,24 +125,33 @@ fn last_error(reason: &str) -> String {
     reason.replace('\0', "").chars().take(MAX_ERROR_CHARS).collect()
 }
 
-/// Hold the poller's advisory lock for as long as the returned transaction lives, or `None` when
-/// another process holds it.
+/// The poller's advisory lock, held for as long as this value lives, so one process at a time fetches
+/// and writes feeds, whether a tick or `feeds:refresh` asked.
 ///
 /// A transaction-level lock ends with its transaction, and dropping an uncommitted transaction
-/// discards its connection, so a tick that fails or panics can't hand a held lock back to the pool.
+/// discards its connection, so a refresh that fails or panics can't hand a held lock back to the pool.
 /// The transaction is on a connection of its own, so the refreshes commit independently of it.
-async fn poller_lock() -> laravel::Result<Option<Transaction<'static>>> {
-    let mut lock = db::default_connection()?.outside_transaction().begin().await?;
-    let acquired = db::query!(lock, "SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
-        .scalar::<bool>()
-        .await?
-        .expect("SELECT pg_try_advisory_xact_lock returns one row");
-    if !acquired {
-        lock.rollback().await?;
-        return Ok(None);
+pub struct PollerLock(Transaction<'static>);
+
+impl PollerLock {
+    /// Take the lock, or `None` when another process holds it.
+    pub async fn take() -> laravel::Result<Option<Self>> {
+        let mut lock = db::default_connection()?.outside_transaction().begin().await?;
+        let acquired = db::query!(lock, "SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
+            .scalar::<bool>()
+            .await?
+            .expect("SELECT pg_try_advisory_xact_lock returns one row");
+        if !acquired {
+            lock.rollback().await?;
+            return Ok(None);
+        }
+
+        Ok(Some(Self(lock)))
     }
 
-    Ok(Some(lock))
+    pub async fn release(self) -> laravel::Result<()> {
+        self.0.rollback().await
+    }
 }
 
 struct EntryRow<'a> {
