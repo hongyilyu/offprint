@@ -66,15 +66,16 @@ pub struct Subscribed {
     new_feed: bool,
 }
 
-/// Subscribe the account to the feed at `url`, unfiled, as quickadd does, and fetch a feed no account
-/// had subscribed to during the request when it can be, so the answer names it by its own title and
-/// the account's first sync finds its entries.
+/// Subscribe the account to the feed at `url`, filed in `folder`, for a person adding one feed, and
+/// fetch a feed no account had subscribed to during the request when it can be, so the answer names it
+/// by its own title and the account's first sync finds its entries. Quickadd and the browser's
+/// subscribe add a feed this way; an OPML import, of up to 1,000 feeds, only subscribes.
 ///
 /// An account's quickadds fetch at most one new feed a minute: each fetch holds the poller's lock,
 /// and a tick that finds it held skips its turn, so a burst of them would hold up every account's
 /// feeds. The others stay due for the next tick.
-pub async fn quickadd(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribed> {
-    let mut subscribed = subscribe(user_id, url, None).await?;
+pub async fn quickadd(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> laravel::Result<Subscribed> {
+    let mut subscribed = subscribe(user_id, url, folder).await?;
     if subscribed.new_feed
         && rate_limit::attempt(&format!("quickadd-fetch:{user_id}"), Limit::per_minute(1))
             .await?

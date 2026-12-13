@@ -4,13 +4,14 @@
 mod support;
 
 use app::actions::feeds;
+use app::actions::subscriptions::{self, FeedUrl};
 use app::models::{Feed, Folder, Subscription, User};
 use laravel::db;
 use laravel::http::client::{self, Request};
 use laravel::model::create;
 use laravel::task;
 use laravel::testing::prelude::*;
-use support::{Client, assert_bad_request, assert_json_error, assert_ok_body, library, parser};
+use support::{Client, assert_bad_request, assert_json_error, assert_ok_body, library, parser, rss};
 
 /// Every endpoint here, with a body for the ones that write. `{feed}` stands for a feed's id.
 const ENDPOINTS: [(&str, &str, Option<&str>); 7] = [
@@ -109,11 +110,7 @@ async fn each_subscription_says_where_its_feeds_polling_stands(app: Application)
     app.freeze_second();
     let user = User::factory().create().await?;
     let url = "https://flaky.example.org/feed.xml";
-    app.post("/web-api/subscriptions")
-        .acting_as(&user)
-        .json(json!({ "url": url }))
-        .await
-        .assert_created();
+    subscriptions::subscribe(user.id, &FeedUrl::parse(url).unwrap(), None).await?;
     let status =
         async || app.get("/web-api/subscriptions").acting_as(&user).await.json()["subscriptions"][0]["status"].clone();
     let feed = async || Feed::first_where(Feed::url.eq(url)).await.unwrap().unwrap();
@@ -345,25 +342,35 @@ async fn the_browser_is_refused_what_the_reader_api_refuses(app: Application) ->
 
 #[laravel::test]
 async fn subscribing_shares_one_feed_per_url_and_files_it_in_a_folder(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
     let library = library().await;
     let url = "https://news.example.org/feed.xml?format=rss";
+    let _parser = parser();
+    let http = client::fake().with("news.example.org/*", rss(&[("a", "A")]));
 
     let alice = app
         .post("/web-api/subscriptions")
         .acting_as(&library.alice)
         .json(json!({ "url": format!("  {url} "), "folder": "News" }))
         .await;
-    alice.assert_created().assert_json_path("title", url);
+    alice.assert_created().assert_json_path("title", "Fixture");
     let feed = Feed::first_where(Feed::url.eq(url)).await?.unwrap();
     alice.assert_json_path("feed_id", feed.id);
+    assert_eq!(
+        feed.last_fetched_at,
+        Some(laravel::now().timestamp()),
+        "the new feed is fetched during the request, as quickadd fetches it"
+    );
 
     app.post("/web-api/subscriptions")
         .acting_as(&library.bob)
         .json(json!({ "url": url }))
         .await
         .assert_created()
-        .assert_json_path("feed_id", feed.id);
+        .assert_json_path("feed_id", feed.id)
+        .assert_json_path("title", "Fixture");
 
+    http.assert_sent_count(1);
     app.assert_database_count("feeds", 3).await;
     let news = Folder::first_where(Folder::user_id.eq(library.alice.id) & Folder::name.eq("News"))
         .await?

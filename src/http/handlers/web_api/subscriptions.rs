@@ -77,8 +77,9 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     Ok(Json(Subscriptions { subscriptions }))
 }
 
-/// Subscribe to a feed URL as quickadd does, sharing the feed with every account that subscribes to it. The
-/// next poll fetches it, so its title is its URL until then.
+/// Subscribe to a feed URL as quickadd does, sharing the feed with every account that subscribes to it and
+/// fetching a feed no account had subscribed to during the request when it can be, so the answer names it
+/// by its own title. Otherwise its title is its URL until the next poll fetches it.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<NewSubscription>,
@@ -90,7 +91,7 @@ pub async fn store(
         .map(|name| folder_name("folder", name))
         .transpose()?;
 
-    let subscribed = subscriptions::subscribe(user.id, &url, folder.as_ref()).await?;
+    let subscribed = subscriptions::quickadd(user.id, &url, folder.as_ref()).await?;
 
     Ok(Created(Subscribed {
         feed_id: subscribed.feed_id,
