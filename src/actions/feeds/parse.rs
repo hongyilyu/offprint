@@ -65,7 +65,7 @@ pub fn parse(
     feed_url: &Url,
     fetched_from: &Url,
     now: Timestamp,
-) -> Result<ParsedFeed, String> {
+) -> Result<ParsedFeed, NotAFeed> {
     let body = &repair::body(body, charset)[..];
     // feed-rs resolves every XML link against the base it's given, and keeps no raw href. Keys come
     // from a read against the stored URL, which a redirect never changes, so they stay put; what's
@@ -124,15 +124,20 @@ pub fn parse(
     })
 }
 
+/// Why a body isn't a feed, in feed-rs's words: the parser's one refusal, which crosses the child's pipe
+/// as its text.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotAFeed(pub String);
+
 /// Read a document with feed-rs, resolving its links against `base`.
-fn read(body: &[u8], base: &Url) -> Result<model::Feed, String> {
+fn read(body: &[u8], base: &Url) -> Result<model::Feed, NotAFeed> {
     // feed-rs fills a missing id with a random UUID by default, which would store a replayed entry twice...
     feed_rs::parser::Builder::new()
         .id_generator(|_, _, _| String::new())
         .base_uri(Some(base.as_str()))
         .build()
         .parse(body)
-        .map_err(|error| format!("the response isn't a feed: {error}"))
+        .map_err(|error| NotAFeed(format!("the response isn't a feed: {error}")))
 }
 
 /// What every entry of one parsed document is read against.

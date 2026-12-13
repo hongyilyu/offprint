@@ -24,7 +24,7 @@ use url::Url;
 
 use super::Failure;
 use super::outbound::MAX_BODY_BYTES;
-use super::parse::{self, ParsedFeed};
+use super::parse::{self, NotAFeed, ParsedFeed};
 use crate::models::FailureKind;
 
 /// How long a body may take to parse: CPU seconds in the child, and wall-clock seconds the poller waits.
@@ -44,8 +44,7 @@ pub const MAX_CHILDREN: usize = 2;
 static PARSING: Semaphore = Semaphore::const_new(MAX_CHILDREN);
 
 /// Parse a body fetched for the feed stored as `feed_url` from `fetched_from`, the URL that answered,
-/// with the `charset` its response named, in a child process. The parser's only refusal is a body
-/// that isn't a feed; every other failure is the child's.
+/// with the `charset` its response named, in a child process.
 ///
 /// The child's own environment holds no secret: it gets none of this process's environment, so not
 /// `DATABASE_URL` or `APP_KEY`, and it runs from `/`, so it reads no `.env`. That isn't isolation, since
@@ -92,16 +91,18 @@ pub async fn parse(
     }
 
     match child.wait().await {
-        Ok(finished) if finished.successful() => match serde_json::from_slice::<Result<ParsedFeed, String>>(&output) {
-            Ok(parsed) => parsed.map_err(|reason| Failure {
-                kind: FailureKind::NotAFeed,
-                reason,
-            }),
-            Err(error) => {
-                laravel::report(error);
-                Err(no_answer("the feed parser's answer isn't JSON"))
+        Ok(finished) if finished.successful() => {
+            match serde_json::from_slice::<Result<ParsedFeed, NotAFeed>>(&output) {
+                Ok(parsed) => parsed.map_err(|NotAFeed(reason)| Failure {
+                    kind: FailureKind::NotAFeed,
+                    reason,
+                }),
+                Err(error) => {
+                    laravel::report(error);
+                    Err(no_answer("the feed parser's answer isn't JSON"))
+                }
             }
-        },
+        }
         Ok(_) => Err(no_answer(&stopped(&errors))),
         Err(error) if error.is::<ProcessTimedOut>() => Err(Failure::of(FailureKind::ParseTimedOut)),
         Err(error) => {
