@@ -78,6 +78,28 @@ async fn issuing_an_app_password_prints_a_secret_that_is_stored_only_as_a_hash(
     Ok(())
 }
 
+fn app_behind_a_url_with_a_path() -> Application {
+    app::testing::configure()
+        .with_env("APP_URL", "https://reader.example.org/offprint/")
+        .create()
+}
+
+#[laravel::test(app = app_behind_a_url_with_a_path)]
+async fn issuing_an_app_password_says_which_server_url_and_username_to_use(app: Application) -> laravel::Result<()> {
+    create!(User::factory() { email: "alice@example.org" }).await?;
+
+    let result = app.command("app-password:create Alice@Example.org phone").await;
+
+    result
+        .assert_successful()
+        .assert_error_output_contains("server URL https://reader.example.org ")
+        .assert_error_output_contains("username alice@example.org")
+        .assert_error_output_contains("/api/greader.php");
+    assert_eq!(result.output().trim().len(), 32);
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn an_app_password_label_is_unique_per_account(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() { email: "alice@example.org" }).await?;
