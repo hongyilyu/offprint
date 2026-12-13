@@ -109,9 +109,10 @@ pub fn feeds(document: &[u8]) -> Option<Vec<Listed>> {
 }
 
 /// An element's attribute, matched without regard to case as readers write `xmlUrl` both ways, the
-/// first one when a name repeats. A value that doesn't decode, such as one holding a bare `&` or an
-/// entity the document declares, reads as written, as feed-rs reads a feed's attributes;
-/// `FeedUrl` and `FolderName` still decide what it may name.
+/// first one when a name repeats. A bare `&`, which exports write in a URL's query, reads as written
+/// beside the references the value holds. A value that still doesn't decode, such as one naming an
+/// entity the document declares, reads as written, as feed-rs reads a feed's attributes; `FeedUrl`
+/// and `FolderName` still decide what it may name.
 fn attribute(attributes: &[Attribute<'_>], name: &str, decoder: Decoder) -> Option<String> {
     let attribute = attributes.iter().find(|attribute| {
         attribute
@@ -120,15 +121,52 @@ fn attribute(attributes: &[Attribute<'_>], name: &str, decoder: Decoder) -> Opti
             .as_ref()
             .eq_ignore_ascii_case(name.as_bytes())
     })?;
-
-    Some(
+    let decoded = |attribute: &Attribute| {
         attribute
             .decoded_and_normalized_value(XmlVersion::Implicit1_0, decoder)
-            .map_or_else(
-                |_| String::from_utf8_lossy(&attribute.value).into_owned(),
-                Cow::into_owned,
-            ),
+            .ok()
+            .map(Cow::into_owned)
+    };
+
+    Some(
+        decoded(attribute)
+            .or_else(|| {
+                decoded(&Attribute {
+                    key: attribute.key,
+                    value: bare_amps_escaped(&attribute.value).into(),
+                })
+            })
+            .unwrap_or_else(|| String::from_utf8_lossy(&attribute.value).into_owned()),
     )
+}
+
+/// A value with each `&` that starts no reference written `&amp;`.
+fn bare_amps_escaped(value: &[u8]) -> Vec<u8> {
+    let mut escaped = Vec::with_capacity(value.len());
+    for (at, &byte) in value.iter().enumerate() {
+        escaped.push(byte);
+        if byte == b'&' && !is_reference(&value[at + 1..]) {
+            escaped.extend_from_slice(b"amp;");
+        }
+    }
+
+    escaped
+}
+
+/// Whether the text after an `&` is the rest of a reference: a name, `#` and digits, or `#x` and hex
+/// digits, ended by `;`. The feed repair reads a bare `&` by the same rule.
+fn is_reference(rest: &[u8]) -> bool {
+    let (body, valid): (&[u8], fn(&u8) -> bool) = match rest.strip_prefix(b"#") {
+        Some(number) => match number.strip_prefix(b"x").or_else(|| number.strip_prefix(b"X")) {
+            Some(hex) => (hex, u8::is_ascii_hexdigit),
+            None => (number, u8::is_ascii_digit),
+        },
+        None if rest.first().is_some_and(u8::is_ascii_alphabetic) => (rest, u8::is_ascii_alphanumeric),
+        None => return false,
+    };
+    let length = body.iter().take_while(|byte| valid(byte)).count();
+
+    length > 0 && body.get(length) == Some(&b';')
 }
 
 /// Subscribe the account to each listed feed, filed in its folder, each in a transaction of its own.

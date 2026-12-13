@@ -141,6 +141,7 @@ async fn import_files_feeds_in_the_folder_of_their_top_outline_and_skips_what_it
     <outline text="&name;"><outline xmlUrl="https://named.example.org/feed"/></outline>
     <outline text="Moved"><outline xmlUrl="https://example.org/feed.xml"/></outline>
     <outline text="News & Politics"><outline xmlUrl="https://example.org/feed?format=rss&lang=en"/></outline>
+    <outline text="Caf&#233; & Co &amp; more"><outline xmlUrl="https://mixed.example.org/feed?a=1&amp;b=2&c=3"/></outline>
   </body>
 </opml>"#;
 
@@ -161,12 +162,17 @@ async fn import_files_feeds_in_the_folder_of_their_top_outline_and_skips_what_it
                 "https://example.org/feed?format=rss&lang=en".to_owned(),
                 folder("News & Politics")
             ),
+            (
+                "https://mixed.example.org/feed?a=1&b=2&c=3".to_owned(),
+                folder("Café & Co & more")
+            ),
             ("https://named.example.org/feed".to_owned(), folder("&name;")),
             ("https://rust.example.org/feed?a=1&b=2".to_owned(), folder("Tech")),
             ("https://top.example.org/feed.xml".to_owned(), None),
         ],
-        "nested outlines file into the top one, refused URLs are skipped, a value that doesn't decode \
-         reads as written, and a refused folder name leaves its feeds unfiled"
+        "nested outlines file into the top one, refused URLs are skipped, a bare & reads as written beside \
+         the references it sits among, a value that doesn't decode otherwise reads as written, and a \
+         refused folder name leaves its feeds unfiled"
     );
     http.assert_nothing_sent();
     let now = laravel::now().timestamp();
@@ -180,7 +186,7 @@ async fn import_files_feeds_in_the_folder_of_their_top_outline_and_skips_what_it
 
     let again = import(&app, &auth, document).await;
     assert_ok_body(&again);
-    assert_eq!(filed(&app, &auth).await.len(), 8, "importing again changes nothing");
+    assert_eq!(filed(&app, &auth).await.len(), 9, "importing again changes nothing");
 
     Ok(())
 }
