@@ -31,7 +31,7 @@ const REQUEST_REFRESH_SECONDS: i64 = 10;
 /// process that stopped.
 const LONGEST_REFRESH_SECONDS: i64 = 120;
 /// How long after a refresh of a feed starts or ends a reader may ask for another.
-const REFRESH_NOW_AFTER_SECONDS: i64 = 60;
+pub const REFRESH_NOW_AFTER_SECONDS: i64 = 60;
 /// The key of the advisory lock that lets one process at a time poll. Its bytes spell `offprint`.
 pub const POLLER_LOCK: i64 = 0x6f66_6670_7269_6e74;
 /// At 11 columns a row, 1,000 rows stay well under PostgreSQL's 65,535 bind parameters per statement.

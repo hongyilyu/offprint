@@ -381,7 +381,7 @@ async fn fetch_now_within_a_minute_of_a_refresh_is_refused_with_when_to_try_agai
             .assert_too_many_requests()
             .assert_header("retry-after", &left.to_string())
             .assert_json(json!({
-                "message": format!("This feed was checked less than a minute ago. Try again in {left} {unit}.")
+                "message": format!("This feed was checked in the last 60 seconds. Try again in {left} {unit}.")
             }));
     }
     assert_eq!(blog_fetches(), 1);

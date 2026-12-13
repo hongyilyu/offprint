@@ -1,7 +1,7 @@
 use laravel::prelude::*;
 
 use super::subscriptions::listed_one;
-use crate::actions::feeds::{self, InRequest, RefreshNow};
+use crate::actions::feeds::{self, InRequest, REFRESH_NOW_AFTER_SECONDS, RefreshNow};
 use crate::models::{Subscription, User};
 
 /// "Fetch now": refresh one of the account's feeds while the reader waits, at most about 10 seconds, and
@@ -13,9 +13,10 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Params(feed_id): Params<i64>,
 ) -> laravel::Result<Response> {
-    let subscribed = Subscription::first_where(Subscription::user_id.eq(user.id) & Subscription::feed_id.eq(feed_id))
-        .await?
-        .is_some();
+    let subscribed = Subscription::query()
+        .filter(Subscription::user_id.eq(user.id) & Subscription::feed_id.eq(feed_id))
+        .exists()
+        .await?;
     laravel::abort_unless(subscribed, 404)?;
 
     let status = match feeds::refresh_now(user.id, feed_id).await? {
@@ -23,7 +24,9 @@ pub async fn store(
         RefreshNow::Refreshed(_) => StatusCode::OK,
         RefreshNow::TooSoon { seconds } => {
             let unit = if seconds == 1 { "second" } else { "seconds" };
-            let message = format!("This feed was checked less than a minute ago. Try again in {seconds} {unit}.");
+            let message = format!(
+                "This feed was checked in the last {REFRESH_NOW_AFTER_SECONDS} seconds. Try again in {seconds} {unit}."
+            );
             return Err(laravel::abort_with(429, message).with_header("retry-after", seconds.to_string()));
         }
     };

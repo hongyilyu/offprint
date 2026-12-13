@@ -2,24 +2,25 @@ use std::collections::HashMap;
 
 use laravel::http::{Created, NoContent};
 use laravel::prelude::*;
+use laravel::time::Timestamp;
 use laravel::validation::Sometimes;
 use serde::Serialize;
 
 use super::{feed_url, folder_name, subscription_title};
 use crate::actions::feeds::Status;
-use crate::actions::subscriptions::{self, Change, Filing};
+use crate::actions::subscriptions::{self, Change, Filing, Listing};
 use crate::actions::unread_counts;
 use crate::models::User;
 
 #[derive(Serialize)]
 pub struct Subscriptions {
-    subscriptions: Vec<Subscription>,
+    subscriptions: Vec<SubscriptionRow>,
 }
 
 /// A subscription with its unread count, and where its feed's polling stands so the reader can say
 /// when a feed failed and when it's tried again.
 #[derive(Serialize)]
-pub struct Subscription {
+pub struct SubscriptionRow {
     feed_id: i64,
     title: String,
     url: String,
@@ -59,36 +60,46 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 }
 
 /// The account's subscription to one feed, as the list shows it.
-pub(super) async fn listed_one(user_id: i64, feed_id: i64) -> laravel::Result<Option<Subscription>> {
-    let listed = listed(user_id).await?;
+pub(super) async fn listed_one(user_id: i64, feed_id: i64) -> laravel::Result<Option<SubscriptionRow>> {
+    let Some(listing) = subscriptions::find(user_id, feed_id).await? else {
+        return Ok(None);
+    };
+    let unread = unread_counts::for_feed(user_id, feed_id).await?.unread;
 
-    Ok(listed.into_iter().find(|subscription| subscription.feed_id == feed_id))
+    Ok(Some(SubscriptionRow::of(listing, unread, laravel::now().timestamp())))
 }
 
-async fn listed(user_id: i64) -> laravel::Result<Vec<Subscription>> {
+async fn listed(user_id: i64) -> laravel::Result<Vec<SubscriptionRow>> {
     let unread: HashMap<i64, i64> = unread_counts::for_user(user_id)
         .await?
         .feeds
         .into_iter()
         .map(|(feed_id, count)| (feed_id, count.unread))
         .collect();
-
     let now = laravel::now().timestamp();
-    let subscriptions = subscriptions::list(user_id)
+
+    Ok(subscriptions::list(user_id)
         .await?
         .into_iter()
-        .map(|listing| Subscription {
-            unread: unread.get(&listing.feed_id).copied().unwrap_or_default(),
+        .map(|listing| {
+            let unread = unread.get(&listing.feed_id).copied().unwrap_or_default();
+            SubscriptionRow::of(listing, unread, now)
+        })
+        .collect())
+}
+
+impl SubscriptionRow {
+    fn of(listing: Listing, unread: i64, now: Timestamp) -> Self {
+        Self {
+            unread,
             status: Status::of(now, &listing.polling()),
             feed_id: listing.feed_id,
             title: listing.title,
             url: listing.url,
             site_url: listing.site_url,
             folder: listing.folder,
-        })
-        .collect();
-
-    Ok(subscriptions)
+        }
+    }
 }
 
 /// Subscribe to a feed URL as quickadd does, sharing the feed with every account that subscribes to it and

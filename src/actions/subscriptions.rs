@@ -40,6 +40,15 @@ impl Listing {
 }
 
 pub async fn list(user_id: i64) -> laravel::Result<Vec<Listing>> {
+    listings(user_id, None).await
+}
+
+/// The account's subscription to one feed, as [`list`] lists it.
+pub async fn find(user_id: i64, feed_id: i64) -> laravel::Result<Option<Listing>> {
+    Ok(listings(user_id, Some(feed_id)).await?.pop())
+}
+
+async fn listings(user_id: i64, feed_id: Option<i64>) -> laravel::Result<Vec<Listing>> {
     db::query!(
         "SELECT s.feed_id, COALESCE(s.title, f.title) AS title, f.url, f.site_url, fo.name AS folder,
                 f.last_fetched_at, f.next_fetch_at, f.refresh_requested_at, f.last_refresh_at, f.failure_kind,
@@ -47,7 +56,7 @@ pub async fn list(user_id: i64) -> laravel::Result<Vec<Listing>> {
          FROM subscriptions s
          JOIN feeds f ON f.id = s.feed_id
          LEFT JOIN folders fo ON fo.id = s.folder_id
-         WHERE s.user_id = {user_id}
+         WHERE s.user_id = {user_id} AND ({feed_id}::bigint IS NULL OR s.feed_id = {feed_id})
          ORDER BY fo.name NULLS FIRST, COALESCE(s.title, f.title), s.feed_id"
     )
     .select_as()
