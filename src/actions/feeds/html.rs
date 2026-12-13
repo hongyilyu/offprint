@@ -36,8 +36,9 @@ fn cleaner(base: &Url) -> ammonia::Builder<'static> {
 /// a frame's after a link to its `src` when that's a web address and the frame is more than a pixel
 /// across, or `None` when it kept neither. The cleaner drops both: an embedded video would vanish
 /// without a trace, a frame written as if it closed itself holds the rest of the article, and a lazily
-/// loaded image's fallback would show as escaped markup. What this returns holds raw text, so it must
-/// be cleaned again.
+/// loaded image's fallback would show as escaped markup. A frame that held something links from a
+/// paragraph of its own, so the link doesn't run into its fallback text. What this returns holds raw
+/// text, so it must be cleaned again.
 ///
 /// The cleaner writes a `<` in text and in attribute values as `&lt;` and a `"` in a value as `&quot;`,
 /// so in what it writes a `<` starts a tag, and the raw text of a frame or a `<noscript>`, which it
@@ -58,13 +59,19 @@ fn unwrapped(cleaned: &str, base: &Url) -> Option<String> {
         let held = at + rest.find('>').map_or(rest.len(), |gt| gt + 1);
         let close = format!("</{name}>");
         let end = cleaned[held..].find(&close).map_or(cleaned.len(), |end| held + end);
+        let text = &cleaned[held..end];
 
         unwrapped.push_str(&cleaned[copied..at]);
         if let Some(url) = frame_link(&cleaned[at..held], base).filter(|_| name == "iframe") {
             let href = ammonia::clean_text(url.as_str());
-            unwrapped.push_str(&format!(r#"<a href="{href}">{href}</a>"#));
+            let link = format!(r#"<a href="{href}">{href}</a>"#);
+            if text.trim().is_empty() {
+                unwrapped.push_str(&link);
+            } else {
+                unwrapped.push_str(&format!("<p>{link}</p>"));
+            }
         }
-        unwrapped.push_str(&cleaned[held..end]);
+        unwrapped.push_str(text);
         copied = (end + close.len()).min(cleaned.len());
         from = copied;
     }

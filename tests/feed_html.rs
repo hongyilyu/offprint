@@ -89,14 +89,24 @@ fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
     assert_eq!(
         cleaned(r#"<div><IFRAME SRC='//player.vimeo.com/video/1'>fallback <b>text</b></IFRAME> after</div>"#),
         format!(
-            "<div>{}fallback <b>text</b> after</div>",
+            "<div><p>{}</p>fallback <b>text</b> after</div>",
             link("https://player.vimeo.com/video/1")
         )
     );
     assert_eq!(
+        cleaned(
+            r#"<iframe src="https://www.youtube.com/embed/x" width="560" height="315">Your browser does not support iframes.</iframe>"#
+        ),
+        format!(
+            "<p>{}</p>Your browser does not support iframes.",
+            link("https://www.youtube.com/embed/x")
+        ),
+        "what a frame holds reads apart from the link that stands for it"
+    );
+    assert_eq!(
         cleaned(r#"<p>Before</p><iframe src="https://www.youtube.com/embed/abc" /><p>After one</p><p>After two</p>"#),
         format!(
-            "<p>Before</p>{}<p>After one</p><p>After two</p>",
+            "<p>Before</p><p>{}</p><p>After one</p><p>After two</p>",
             link("https://www.youtube.com/embed/abc")
         ),
         "a frame that never closes keeps what follows it"
