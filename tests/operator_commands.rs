@@ -94,8 +94,8 @@ async fn an_app_password_label_is_unique_per_account(app: Application) -> larave
 #[laravel::test]
 async fn listing_app_passwords_never_shows_secrets(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() { email: "alice@example.org" }).await?;
-    let (_, phone) = app_passwords::issue(&user, "phone").await?;
-    let (_, laptop) = app_passwords::issue(&user, "laptop").await?;
+    let phone = app_passwords::issue(&user, "phone").await?;
+    let laptop = app_passwords::issue(&user, "laptop").await?;
     app_passwords::sign_in("alice@example.org", &laptop).await?;
 
     let result = app.command("app-password:list alice@example.org").await;
@@ -114,7 +114,7 @@ async fn listing_app_passwords_never_shows_secrets(app: Application) -> laravel:
 #[laravel::test]
 async fn revoking_an_app_password_deletes_it_and_its_tokens(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() { email: "alice@example.org" }).await?;
-    let (_, secret) = app_passwords::issue(&user, "phone").await?;
+    let secret = app_passwords::issue(&user, "phone").await?;
     let token = app_passwords::sign_in("alice@example.org", &secret).await?.unwrap();
 
     app.command("app-password:revoke alice@example.org phone")

@@ -9,7 +9,7 @@ use support::{ReaderRequest, sign_in};
 #[laravel::test]
 async fn client_login_returns_sid_lsid_and_auth_lines(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() { email: "alice@example.org" }).await?;
-    let (_, secret) = app_passwords::issue(&user, "newsboat").await?;
+    let secret = app_passwords::issue(&user, "newsboat").await?;
 
     let response = app
         .post("/accounts/ClientLogin")
@@ -52,7 +52,7 @@ async fn client_login_without_email_or_password_is_a_bad_request(app: Applicatio
 #[laravel::test]
 async fn client_login_never_reads_credentials_from_the_url(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() { email: "alice@example.org" }).await?;
-    let (_, secret) = app_passwords::issue(&user, "phone").await?;
+    let secret = app_passwords::issue(&user, "phone").await?;
 
     app.post(format!(
         "/accounts/ClientLogin?Email=alice%40example.org&Passwd={secret}"
@@ -86,7 +86,7 @@ async fn client_login_rejects_unknown_emails_wrong_secrets_and_the_browser_passw
 #[laravel::test]
 async fn client_login_failures_are_rate_limited(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() { email: "alice@example.org" }).await?;
-    let (_, secret) = app_passwords::issue(&user, "phone").await?;
+    let secret = app_passwords::issue(&user, "phone").await?;
 
     for _ in 0..10 {
         let response = app
@@ -186,7 +186,7 @@ async fn the_action_token_is_57_letters_and_digits_and_stable(app: Application) 
 #[laravel::test]
 async fn a_revoked_app_password_stops_its_tokens_working(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() { email: "alice@example.org" }).await?;
-    let (_, secret) = app_passwords::issue(&user, "phone").await?;
+    let secret = app_passwords::issue(&user, "phone").await?;
     let auth = app_passwords::sign_in("alice@example.org", &secret).await?.unwrap();
     app.get("/reader/api/0/token").reader(&auth).await.assert_ok();
 
@@ -254,7 +254,7 @@ async fn reader_api_responses_forbid_sniffing_and_rendering(app: Application) ->
 #[laravel::test]
 async fn a_base_url_ending_in_a_slash_still_routes_without_a_redirect(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() { email: "alice@example.org" }).await?;
-    let (_, secret) = app_passwords::issue(&user, "newsboat").await?;
+    let secret = app_passwords::issue(&user, "newsboat").await?;
 
     let login = app
         .post("//accounts/ClientLogin")

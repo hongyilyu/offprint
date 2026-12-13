@@ -5,20 +5,20 @@ use laravel::str;
 use laravel::time::Timestamp;
 use sha2::{Digest, Sha256};
 
-use crate::models::{ApiToken, AppPassword, User};
+use crate::models::{ApiToken, AppPassword, User, normalize_email};
 
 /// Create a native client credential for the account, returning the secret, which is never stored.
-pub async fn issue(user: &User, label: &str) -> laravel::Result<(AppPassword, String)> {
+pub async fn issue(user: &User, label: &str) -> laravel::Result<String> {
     let secret = str::random(32);
 
-    let app_password = create!(AppPassword {
+    create!(AppPassword {
         user,
         label,
         secret_hash: digest(&secret),
     })
     .await?;
 
-    Ok((app_password, secret))
+    Ok(secret)
 }
 
 /// Delete the account's app password with the label, which also deletes every token issued under it.
@@ -89,17 +89,11 @@ pub async fn user_for_token(token: &str) -> laravel::Result<Option<User>> {
     User::find(owner.user_id).await
 }
 
-pub fn normalize_email(email: &str) -> String {
-    email.trim().to_lowercase()
-}
-
 async fn record_use(owner: &TokenOwner, now: Timestamp) -> laravel::Result<()> {
-    let (token_id, app_password_id) = (owner.token_id, owner.app_password_id);
-
-    db::query!("UPDATE api_tokens SET last_used_at = {now} WHERE id = {token_id}")
+    db::query!("UPDATE api_tokens SET last_used_at = {now} WHERE id = {owner.token_id}")
         .update()
         .await?;
-    db::query!("UPDATE app_passwords SET last_used_at = {now} WHERE id = {app_password_id}")
+    db::query!("UPDATE app_passwords SET last_used_at = {now} WHERE id = {owner.app_password_id}")
         .update()
         .await?;
 

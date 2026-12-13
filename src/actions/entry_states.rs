@@ -25,23 +25,22 @@ pub async fn change(user_id: i64, entry_ids: &[i64], change: StateChange) -> lar
         return Ok(0);
     }
 
-    let StateChange { read, starred } = change;
     let now = laravel::now().timestamp();
 
     let changed = db::query!(
         "INSERT INTO entry_states (user_id, entry_id, is_read, is_starred, starred_at, updated_at)
-         SELECT s.user_id, e.id, COALESCE({read}::boolean, false), COALESCE({starred}::boolean, false),
-                CASE WHEN {starred}::boolean THEN {now} END, {now}
+         SELECT s.user_id, e.id, COALESCE({change.read}::boolean, false), COALESCE({change.starred}::boolean, false),
+                CASE WHEN {change.starred}::boolean THEN {now} END, {now}
          FROM entries e
          JOIN subscriptions s ON s.feed_id = e.feed_id AND s.user_id = {user_id}
          WHERE e.id IN ({...entry_ids})
          ORDER BY e.id
          ON CONFLICT (user_id, entry_id) DO UPDATE SET
-             is_read = COALESCE({read}::boolean, entry_states.is_read),
-             is_starred = COALESCE({starred}::boolean, entry_states.is_starred),
+             is_read = COALESCE({change.read}::boolean, entry_states.is_read),
+             is_starred = COALESCE({change.starred}::boolean, entry_states.is_starred),
              starred_at = CASE
-                 WHEN {starred}::boolean IS NULL THEN entry_states.starred_at
-                 WHEN {starred}::boolean THEN COALESCE(entry_states.starred_at, EXCLUDED.starred_at)
+                 WHEN {change.starred}::boolean IS NULL THEN entry_states.starred_at
+                 WHEN {change.starred}::boolean THEN COALESCE(entry_states.starred_at, EXCLUDED.starred_at)
              END,
              updated_at = EXCLUDED.updated_at"
     )
@@ -59,7 +58,6 @@ pub async fn mark_read(user_id: i64, selection: &Selection, cutoff: Timestamp) -
         Scope::Feed(feed_id) => (Some(*feed_id), None),
         Scope::Folder(name) => (None, Some(name.as_str())),
     };
-    let (read, starred) = (selection.read, selection.starred);
     let now = laravel::now().timestamp();
 
     let marked = db::query!(
@@ -73,8 +71,8 @@ pub async fn mark_read(user_id: i64, selection: &Selection, cutoff: Timestamp) -
            AND NOT COALESCE(st.is_read, false)
            AND ({feed_id}::bigint IS NULL OR e.feed_id = {feed_id})
            AND ({folder}::text IS NULL OR fo.name = {folder})
-           AND ({read}::boolean IS NULL OR {read}::boolean = false)
-           AND ({starred}::boolean IS NULL OR COALESCE(st.is_starred, false) = {starred})
+           AND ({selection.read}::boolean IS NULL OR {selection.read}::boolean = false)
+           AND ({selection.starred}::boolean IS NULL OR COALESCE(st.is_starred, false) = {selection.starred})
          ORDER BY e.id
          ON CONFLICT (user_id, entry_id) DO UPDATE SET is_read = true, updated_at = EXCLUDED.updated_at"
     )

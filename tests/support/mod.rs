@@ -11,7 +11,7 @@ pub const FORM: &str = "application/x-www-form-urlencoded";
 
 /// Sign a native client in for the user through ClientLogin, returning the `Auth` token.
 pub async fn sign_in(app: &Application, user: &User) -> String {
-    let (_, secret) = app_passwords::issue(user, &format!("client {}", laravel::str::random(8)))
+    let secret = app_passwords::issue(user, &format!("client {}", laravel::str::random(8)))
         .await
         .unwrap();
 

@@ -12,4 +12,4 @@ pub use entry::{Entry, EntryFactory};
 pub use feed::{Feed, FeedFactory};
 pub use folder::{Folder, FolderFactory};
 pub use subscription::{Subscription, SubscriptionFactory};
-pub use user::{User, UserFactory};
+pub use user::{User, UserFactory, normalize_email};

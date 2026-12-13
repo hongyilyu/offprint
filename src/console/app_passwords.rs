@@ -1,7 +1,7 @@
 use laravel::console::{Console, command};
 
-use crate::actions::app_passwords::{self, normalize_email};
-use crate::models::{AppPassword, User};
+use crate::actions::app_passwords;
+use crate::models::{AppPassword, User, normalize_email};
 
 /// Issue an app password for a native client such as NetNewsWire or Newsboat. The secret is printed once.
 #[command("app-password:create")]
@@ -28,7 +28,7 @@ pub async fn create_app_password(
         return Ok(1);
     }
 
-    let (_, secret) = app_passwords::issue(&user, &label).await?;
+    let secret = app_passwords::issue(&user, &label).await?;
 
     console.success(format!(
         "Issued `{label}` for `{}`. It won't be shown again.",

@@ -4,7 +4,7 @@ use laravel::prelude::*;
 
 use crate::http::guards::GoogleLogin;
 use crate::http::handlers::reader_api::{
-    self, client_logins, item_contents, item_ids, item_tags, stream_contents, stream_reads, subscriptions, tags,
+    bad_request, client_logins, item_contents, item_ids, item_tags, stream_contents, stream_reads, subscriptions, tags,
     tokens, unread_counts, user_info,
 };
 use crate::http::middleware::reader_api_responses;
@@ -31,7 +31,7 @@ pub fn routes(route: &mut Router) {
                 route.post("/edit-tag", item_tags::store);
                 route.post("/mark-all-as-read", stream_reads::store);
 
-                route.any("/{*path}", reader_api::unknown);
+                route.any("/{*path}", async || bad_request());
             });
     });
 }

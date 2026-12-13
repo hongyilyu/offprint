@@ -22,7 +22,6 @@ pub async fn show(Authenticated(user): Authenticated<User>, request: Request) ->
     let form = Form::of(&request);
     let stream = request
         .route("stream")
-        .filter(|stream| !stream.is_empty())
         .or_else(|| form.first("s"))
         .unwrap_or(READING_LIST);
     let Some(reading) = wire::reading(Some(stream), &form, user.id) else {

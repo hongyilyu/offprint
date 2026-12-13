@@ -2,8 +2,7 @@ use laravel::console::{Console, command};
 use laravel::model::create;
 use laravel::str;
 
-use crate::actions::app_passwords::normalize_email;
-use crate::models::User;
+use crate::models::{User, normalize_email};
 
 /// Create an account. Leave the browser password blank to generate one, which is printed once.
 #[command("user:create")]

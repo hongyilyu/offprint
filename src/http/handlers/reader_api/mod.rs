@@ -27,11 +27,6 @@ pub const MAX_ITEM_IDS: usize = 1_000;
 /// The form fields a request may send, leaving room for control fields beside the item IDs.
 pub const MAX_FORM_FIELDS: usize = 2 * MAX_ITEM_IDS;
 
-/// Answer a Reader API path that doesn't exist.
-pub async fn unknown() -> Response {
-    bad_request()
-}
-
 /// The request's form fields in the order sent, body first, with repeated keys kept.
 pub struct Form(Vec<(String, String)>);
 

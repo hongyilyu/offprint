@@ -1,7 +1,6 @@
 use laravel::db::{self, col};
 use laravel::time::Timestamp;
 
-/// Which of an account's entries a stream holds: every subscribed feed, one feed, or one folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Scope {
     All,
@@ -28,12 +27,18 @@ impl Selection {
 
     /// Keep only entries in this read state, or `None` when the selection already rules them out.
     pub fn read(self, read: bool) -> Option<Self> {
-        narrow(self.read, read).map(|read| Self { read, ..self })
+        (self.read != Some(!read)).then_some(Self {
+            read: Some(read),
+            ..self
+        })
     }
 
     /// Keep only entries in this starred state, or `None` when the selection already rules them out.
     pub fn starred(self, starred: bool) -> Option<Self> {
-        narrow(self.starred, starred).map(|starred| Self { starred, ..self })
+        (self.starred != Some(!starred)).then_some(Self {
+            starred: Some(starred),
+            ..self
+        })
     }
 }
 
@@ -104,7 +109,7 @@ pub async fn entries_by_id(user_id: i64, ids: &[i64], order: Order) -> laravel::
     }
 
     with_views(visible(user_id))
-        .filter(col("e.id").is_in(ids.to_vec()))
+        .filter(col("e.id").is_in(ids))
         .order_by(ordering(order))
         .get()
         .await
@@ -146,15 +151,13 @@ fn with_views(query: db::Builder) -> db::Builder {
 }
 
 fn paged(query: db::Builder, selection: &Selection, window: &Window) -> db::Builder {
-    let (feed_id, folder) = match &selection.scope {
-        Scope::All => (None, None),
-        Scope::Feed(feed_id) => (Some(*feed_id), None),
-        Scope::Folder(name) => (None, Some(name.clone())),
+    let query = match &selection.scope {
+        Scope::All => query,
+        Scope::Feed(feed_id) => query.filter(col("e.feed_id").eq(*feed_id)),
+        Scope::Folder(name) => query.filter(col("fo.name").eq(name.as_str())),
     };
 
     query
-        .when_some(feed_id, |query, feed_id| query.filter(col("e.feed_id").eq(feed_id)))
-        .when_some(folder, |query, name| query.filter(col("fo.name").eq(name)))
         .when_some(selection.read, |query, read| {
             query.filter(db::raw!("coalesce(st.is_read, false) = {read}"))
         })
@@ -188,7 +191,7 @@ fn page<T>(mut items: Vec<T>, window: &Window, id: impl Fn(&T) -> i64) -> Page<T
     let has_more = items.len() > window.limit;
     items.truncate(window.limit);
 
-    let continuation = has_more.then(|| items.last().map(id)).flatten();
+    let continuation = items.last().filter(|_| has_more).map(id);
 
     Page { items, continuation }
 }
@@ -199,12 +202,5 @@ impl<T> Default for Page<T> {
             items: Vec::new(),
             continuation: None,
         }
-    }
-}
-
-fn narrow(current: Option<bool>, wanted: bool) -> Option<Option<bool>> {
-    match current {
-        Some(current) if current != wanted => None,
-        _ => Some(Some(wanted)),
     }
 }

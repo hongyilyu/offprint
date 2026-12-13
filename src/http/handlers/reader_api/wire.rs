@@ -285,23 +285,16 @@ impl From<EntryView> for Item {
                 title: entry.feed_title,
             },
             summary: Summary {
-                content: truncate(entry.content_html, MAX_SUMMARY_BYTES),
+                content: truncate(entry.content_html),
             },
             author: entry.author.filter(|author| !author.is_empty()),
         }
     }
 }
 
-fn truncate(mut text: String, max_bytes: usize) -> String {
-    if text.len() > max_bytes {
-        let end = (0..=max_bytes)
-            .rev()
-            .find(|&end| text.is_char_boundary(end))
-            .unwrap_or(0);
-        text.truncate(end);
-    }
-
-    text
+fn truncate(mut content: String) -> String {
+    content.truncate(content.floor_char_boundary(MAX_SUMMARY_BYTES));
+    content
 }
 
 fn seconds(raw: &str) -> Option<Timestamp> {
@@ -309,7 +302,7 @@ fn seconds(raw: &str) -> Option<Timestamp> {
 }
 
 fn positive_decimal(raw: &str) -> Option<i64> {
-    if raw.is_empty() || raw.starts_with('0') || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+    if raw.starts_with('0') || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
 
@@ -317,7 +310,7 @@ fn positive_decimal(raw: &str) -> Option<i64> {
 }
 
 fn hexadecimal(raw: &str) -> Option<i64> {
-    if raw.is_empty() || raw.len() > 16 || !raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if raw.len() > 16 || !raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
 

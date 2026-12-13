@@ -59,8 +59,8 @@ async fn netnewswire_and_newsboat_see_the_same_articles_and_each_others_changes(
     app: Application,
 ) -> laravel::Result<()> {
     let lib = library().await;
-    let (_, nnw_secret) = app_passwords::issue(&lib.alice, "netnewswire").await?;
-    let (_, newsboat_secret) = app_passwords::issue(&lib.alice, "newsboat").await?;
+    let nnw_secret = app_passwords::issue(&lib.alice, "netnewswire").await?;
+    let newsboat_secret = app_passwords::issue(&lib.alice, "newsboat").await?;
     let [one, two, three, four, five] = &lib.items[..] else {
         unreachable!()
     };
