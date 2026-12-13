@@ -109,6 +109,11 @@ fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
         "the link's own line leaves the paragraph the frame sat in whole"
     );
     assert_eq!(
+        cleaned(r#"<iframe title="see src=" src="https://v.example/real"></iframe>"#),
+        link("https://v.example/real"),
+        "a title that ends in src= doesn't stand for the frame's address"
+    );
+    assert_eq!(
         cleaned(r#"<p>Before</p><iframe src="https://www.youtube.com/embed/abc" /><p>After one</p><p>After two</p>"#),
         format!(
             "<p>Before</p><br>{}<br><p>After one</p><p>After two</p>",
@@ -236,9 +241,16 @@ fn an_image_a_pixel_or_less_across_is_dropped_wherever_it_is() {
             r#"<img width="1" alt="><script>alert(1)</script>" src="https://x.example/a.gif">"#,
             "",
         ),
+        (r#"<img alt="set width=" src="https://t.example/p.gif" width="1">"#, ""),
     ] {
         assert_eq!(cleaned(html), expected, "{html}");
     }
+
+    let deep = format!(
+        r#"<p>Text</p><img src="https://t.example/p.gif" width="1" height="1">{}x"#,
+        "<noscript>".repeat(5)
+    );
+    assert!(!cleaned(&deep).contains("<img"), "{}", cleaned(&deep));
 }
 
 #[test]
