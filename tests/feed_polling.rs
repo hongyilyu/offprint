@@ -416,7 +416,10 @@ async fn a_feed_that_kills_the_process_mid_refresh_backs_off_instead_of_crashing
     let interrupted = reload(&feed).await;
     assert_eq!(interrupted.failure_count, 1);
     assert_eq!(interrupted.next_fetch_at, laravel::now().timestamp() + backoff(1));
-    assert_eq!(interrupted.last_error.as_deref(), Some("the refresh was interrupted"));
+    assert_eq!(
+        interrupted.last_error.as_deref(),
+        Some("the last refresh didn't finish")
+    );
 
     app.travel_to(interrupted.next_fetch_at);
     assert_eq!(refresh().await, Some(1));

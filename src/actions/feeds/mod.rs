@@ -27,8 +27,9 @@ const MAX_ERROR_CHARS: usize = 500;
 /// How long a refresh waits for its feed to parse. The slowest real feed parses in about 0.1 s; a
 /// parse given up on still runs to its end on its own thread, which parse's tag budget keeps short.
 const PARSE_SECONDS: i64 = 10;
-/// The `last_error` of a feed whose refresh started and never finished.
-const INTERRUPTED: &str = "the refresh was interrupted";
+/// The `last_error` a refresh claims its feed with, which reads true both while the refresh runs and
+/// after a crash cut it off.
+const UNFINISHED: &str = "the last refresh didn't finish";
 
 /// What one refresh did: `Err` holds why it failed, which the feed also keeps as `last_error`.
 #[derive(Debug)]
@@ -83,20 +84,20 @@ pub async fn refresh_feed(_lock: &PollerLock, feed_id: i64) -> laravel::Result<O
 /// crashing the immediate tick of every restart.
 async fn refresh(feed: Feed) -> Refreshed {
     let failures = feed.failure_count.saturating_add(1);
-    let result = match failed(feed.id, failures, INTERRUPTED).await {
-        Ok(()) => fetch_and_store(&feed).await,
-        Err(error) => Err(not_stored(error)),
-    };
-    let result = match result {
-        Ok(()) => Ok(()),
-        Err(reason) => {
-            let reason = last_error(&reason);
-            if let Err(error) = failed(feed.id, failures, &reason).await {
-                laravel::report(error);
-            }
-            Err(reason)
-        }
-    };
+    if let Err(error) = failed(feed.id, failures, UNFINISHED).await {
+        laravel::report(error);
+        return Refreshed {
+            url: feed.url,
+            result: Err("the refresh couldn't start".to_owned()),
+        };
+    }
+
+    let result = fetch_and_store(&feed).await.map_err(|reason| last_error(&reason));
+    if let Err(reason) = &result
+        && let Err(error) = failed(feed.id, failures, reason).await
+    {
+        laravel::report(error);
+    }
 
     Refreshed { url: feed.url, result }
 }
