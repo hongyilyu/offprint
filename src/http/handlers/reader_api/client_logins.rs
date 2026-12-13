@@ -1,8 +1,8 @@
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 
-use crate::actions::app_passwords;
-use crate::http::reader_api::{Form, bad_request, sql_text, text};
+use crate::actions::{app_passwords, sql_text};
+use crate::http::reader_api::{Form, bad_request, text};
 use crate::models::normalize_email;
 
 /// Sign a native client in with the account email and an app password.

@@ -1,10 +1,31 @@
 use laravel::db;
 
+use crate::actions::sql_text;
+use crate::models::Folder;
+
+/// A name a folder can have: not empty, short enough for the unique index on `folders (user_id, name)`,
+/// and without a NUL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderName(String);
+
+impl FolderName {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let name = sql_text(raw).filter(|name| !name.is_empty() && name.chars().count() <= Folder::MAX_NAME_CHARS)?;
+
+        Some(Self(name.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// The id of the account's folder with this name, created when it has none. The upsert returns the
 /// row whichever way it goes and locks it until the caller's transaction ends, so a rename or delete
 /// committing meanwhile can't leave the caller filing into a folder that's gone.
-pub async fn find_or_create(user_id: i64, name: &str) -> laravel::Result<i64> {
+pub async fn find_or_create(user_id: i64, name: &FolderName) -> laravel::Result<i64> {
     let now = laravel::now().timestamp();
+    let name = name.as_str();
 
     let folder_id = db::query!(
         "INSERT INTO folders (user_id, name, created_at, updated_at)
@@ -20,8 +41,9 @@ pub async fn find_or_create(user_id: i64, name: &str) -> laravel::Result<i64> {
 
 /// Rename one of the account's folders. Returns `false`, changing nothing, when the account has no
 /// folder named `from` or already has another one named `to`.
-pub async fn rename(user_id: i64, from: &str, to: &str) -> laravel::Result<bool> {
+pub async fn rename(user_id: i64, from: &FolderName, to: &FolderName) -> laravel::Result<bool> {
     let now = laravel::now().timestamp();
+    let (from, to) = (from.as_str(), to.as_str());
 
     // Its own transaction, a savepoint inside a caller's, so a unique violation rolls back only this
     // UPDATE instead of aborting the enclosing transaction.
@@ -41,10 +63,11 @@ pub async fn rename(user_id: i64, from: &str, to: &str) -> laravel::Result<bool>
 
 /// Delete the account's folders with these names, returning how many it had. Their subscriptions
 /// stay, unfiled.
-pub async fn delete(user_id: i64, names: &[&str]) -> laravel::Result<u64> {
+pub async fn delete(user_id: i64, names: &[FolderName]) -> laravel::Result<u64> {
     if names.is_empty() {
         return Ok(0);
     }
+    let names: Vec<&str> = names.iter().map(FolderName::as_str).collect();
 
     db::query!("DELETE FROM folders WHERE user_id = {user_id} AND name IN ({...names})")
         .delete()

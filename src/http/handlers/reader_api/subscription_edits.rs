@@ -1,8 +1,9 @@
 use laravel::prelude::*;
 
 use super::wire::{StreamId, label};
+use crate::actions::sql_text;
 use crate::actions::subscriptions::{self, Change};
-use crate::http::reader_api::{Form, bad_request, ok, sql_text};
+use crate::http::reader_api::{Form, bad_request, ok};
 use crate::models::User;
 
 /// Unsubscribe, rename or refile subscriptions, as `ac` says, for each feed in `s`.
@@ -38,8 +39,8 @@ async fn edit(user: &User, streams: &[&str], form: &Form) -> laravel::Result<Res
         .map(|(index, feed_id)| (feed_id, titles.get(index).copied()))
         .collect();
     let change = Change {
-        leave: leave.as_deref(),
-        file: file.as_deref(),
+        leave: leave.as_ref(),
+        file: file.as_ref(),
     };
 
     if !subscriptions::change(user.id, &titled, &change).await? {

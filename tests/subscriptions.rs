@@ -1,3 +1,4 @@
+use app::actions::folders::FolderName;
 use app::actions::subscriptions::FeedUrl;
 use app::models::{Feed, Folder, Subscription, User};
 use laravel::db;
@@ -82,5 +83,18 @@ fn only_public_web_urls_that_fit_the_feeds_index_may_be_subscribed_to() {
         "",
     ] {
         assert_eq!(FeedUrl::parse(refused), None, "{refused}");
+    }
+}
+
+#[test]
+fn folder_names_are_never_empty_fit_the_folders_index_and_hold_no_nul() {
+    let longest = "é".repeat(Folder::MAX_NAME_CHARS);
+    for name in ["News & Politics", " padded ", longest.as_str()] {
+        assert_eq!(FolderName::parse(name).unwrap().as_str(), name);
+    }
+
+    let too_long = format!("{longest}a");
+    for refused in ["", "Bad\0Name", too_long.as_str()] {
+        assert_eq!(FolderName::parse(refused), None, "{refused:?}");
     }
 }

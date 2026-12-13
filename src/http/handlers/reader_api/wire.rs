@@ -6,8 +6,9 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::entry_states::StateChange;
+use crate::actions::folders::FolderName;
 use crate::actions::streams::{EntryView, Order, Scope, Selection, Window};
-use crate::http::reader_api::{Form, sql_text};
+use crate::http::reader_api::Form;
 
 pub const READING_LIST: &str = "user/-/state/com.google/reading-list";
 pub const READ: &str = "user/-/state/com.google/read";
@@ -15,8 +16,6 @@ pub const STARRED: &str = "user/-/state/com.google/starred";
 
 const LONG_ITEM_ID_PREFIX: &str = "tag:google.com,2005:reader/item/";
 const MAX_SUMMARY_BYTES: usize = 500_000;
-/// The longest folder name, so a name always fits the unique index on `folders (user_id, name)`.
-const MAX_LABEL_CHARS: usize = 255;
 
 /// A stream id the API recognizes, after resolving the account's own `user/<id>/` to `user/-/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,7 +37,7 @@ impl StreamId {
 
         let rest = own_stream(raw, user_id)?;
         if let Some(name) = rest.strip_prefix("label/") {
-            return folder_name(name).map(|name| Self::Label(name.to_owned()));
+            return FolderName::parse(name).map(|_| Self::Label(name.to_owned()));
         }
 
         match rest {
@@ -73,7 +72,7 @@ pub struct UnstorableLabel;
 
 /// The folder a label stream names: `Ok(None)` for no value or another kind of stream, and `Err` for a
 /// label whose name is empty, longer than 255 characters or holds a NUL.
-pub fn label(raw: Option<&str>, user_id: i64) -> Result<Option<String>, UnstorableLabel> {
+pub fn label(raw: Option<&str>, user_id: i64) -> Result<Option<FolderName>, UnstorableLabel> {
     let Some(raw) = raw else {
         return Ok(None);
     };
@@ -81,9 +80,7 @@ pub fn label(raw: Option<&str>, user_id: i64) -> Result<Option<String>, Unstorab
         return Ok(None);
     };
 
-    folder_name(name)
-        .map(|name| Some(name.to_owned()))
-        .ok_or(UnstorableLabel)
+    FolderName::parse(name).map(Some).ok_or(UnstorableLabel)
 }
 
 /// What follows `user/-/` or the account's own `user/<id>/` in a stream id.
@@ -91,10 +88,6 @@ fn own_stream(raw: &str, user_id: i64) -> Option<&str> {
     let (owner, rest) = raw.strip_prefix("user/")?.split_once('/')?;
 
     (owner == "-" || owner == user_id.to_string()).then_some(rest)
-}
-
-fn folder_name(name: &str) -> Option<&str> {
-    sql_text(name).filter(|name| !name.is_empty() && name.chars().count() <= MAX_LABEL_CHARS)
 }
 
 /// The entries a stream id in `s` or the path selects, or `None` when it isn't a stream the API reads.

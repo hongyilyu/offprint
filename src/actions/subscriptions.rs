@@ -4,7 +4,8 @@ use laravel::db;
 use url::Url;
 
 use crate::actions::feeds::outbound;
-use crate::actions::folders;
+use crate::actions::folders::{self, FolderName};
+use crate::actions::sql_text;
 use crate::models::Feed;
 
 #[derive(Debug, db::FromRow)]
@@ -37,10 +38,7 @@ pub struct FeedUrl(String);
 
 impl FeedUrl {
     pub fn parse(raw: &str) -> Option<Self> {
-        let url = raw.trim();
-        if url.contains('\0') || url.len() > Feed::MAX_URL_BYTES {
-            return None;
-        }
+        let url = sql_text(raw.trim()).filter(|url| url.len() <= Feed::MAX_URL_BYTES)?;
         outbound::check(&Url::parse(url).ok()?).ok()?;
 
         Some(Self(url.to_owned()))
@@ -130,8 +128,8 @@ async fn shared_feed(url: &str) -> laravel::Result<i64> {
 /// then rename each. A subscription is in at most one folder, so filing it replaces its folder.
 #[derive(Debug)]
 pub struct Change<'a> {
-    pub leave: Option<&'a str>,
-    pub file: Option<&'a str>,
+    pub leave: Option<&'a FolderName>,
+    pub file: Option<&'a FolderName>,
 }
 
 /// Apply the change to the account's subscriptions to these feeds, renaming each to the title paired
@@ -152,7 +150,7 @@ pub async fn change(user_id: i64, titled: &[(i64, Option<&str>)], change: &Chang
             return Ok(false);
         }
 
-        if let Some(name) = change.leave {
+        if let Some(name) = change.leave.map(FolderName::as_str) {
             db::query!(
                 "UPDATE subscriptions s SET folder_id = NULL, updated_at = {now}
                  FROM folders fo

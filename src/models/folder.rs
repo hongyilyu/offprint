@@ -14,3 +14,9 @@ pub struct Folder {
     #[belongs_to]
     pub user: BelongsTo<User>,
 }
+
+impl Folder {
+    /// The longest name a folder may have, so a name always fits the unique btree index on
+    /// `folders (user_id, name)`.
+    pub const MAX_NAME_CHARS: usize = 255;
+}

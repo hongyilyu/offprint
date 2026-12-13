@@ -2,7 +2,7 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use super::wire::{READING_LIST, STARRED, label, label_stream};
-use crate::actions::folders;
+use crate::actions::folders::{self, FolderName};
 use crate::http::reader_api::{Form, bad_request, ok};
 use crate::models::{Folder, User};
 
@@ -64,12 +64,12 @@ pub async fn update(Authenticated(user): Authenticated<User>, request: Request) 
 /// after another device deleted the folder, can't delete the folder its decoding names instead.
 pub async fn destroy(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     if let Ok(Some(name)) = label(unencoded_stream(&request), user.id) {
-        folders::delete(user.id, &[&name]).await?;
+        folders::delete(user.id, &[name]).await?;
         return Ok(ok());
     }
 
     let form = Form::of(&request);
-    let names: Option<Vec<String>> = form
+    let names: Option<Vec<FolderName>> = form
         .all("s")
         .map(|stream| {
             label(Some(stream.trim_end_matches(['\r', '\n'])), user.id)
@@ -80,8 +80,6 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, request: Request)
     let Some(names) = names.filter(|names| !names.is_empty()) else {
         return Ok(bad_request());
     };
-
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
     folders::delete(user.id, &names).await?;
 
     Ok(ok())
