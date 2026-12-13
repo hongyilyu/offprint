@@ -17,7 +17,7 @@ use url::Url;
 const MAX_KEY_BYTES: usize = 512;
 
 /// The most cleaned HTML an entry keeps: about twice the longest real entry on record, 562 KB on
-/// danluu.com. A body that cleans to more is dropped, and the entry keeps its title and link.
+/// danluu.com. A body that cleans to more is replaced by a note that links to the entry.
 const MAX_CONTENT_BYTES: usize = 1024 * 1024;
 
 /// The most entries one refresh keeps, the first a document lists: over four times the most a real
@@ -156,7 +156,10 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
                 sanitize(&paragraphs(&body), &content_base)
             }
         })
-        .filter(|html| html.len() <= MAX_CONTENT_BYTES)
+        .map(|html| match html.len() {
+            ..=MAX_CONTENT_BYTES => html,
+            _ => too_long(url.as_ref(), &content_base),
+        })
         .unwrap_or_default();
     // A date more than a day ahead is dropped rather than capped, so it can't move with the clock.
     let published_at = entry
@@ -408,6 +411,18 @@ fn frame_source(tag: &str) -> (Option<&str>, usize) {
             src = Some(value);
         }
     }
+}
+
+/// What an entry too long to keep shows instead: a note, and a link to the entry when it has one.
+fn too_long(url: Option<&Url>, base: &Url) -> String {
+    let link = url.map_or(String::new(), |url| {
+        format!(
+            r#" <a href="{}">Read it on its site.</a>"#,
+            ammonia::clean_text(url.as_str())
+        )
+    });
+
+    sanitize(&format!("<p>This article is too long to show here.{link}</p>"), base)
 }
 
 /// A body for an entry with neither content nor summary, such as a YouTube video's: its first media

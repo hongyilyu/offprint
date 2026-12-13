@@ -588,12 +588,13 @@ fn relative_xml_base_on_the_feed_and_its_entries_is_honored() {
 }
 
 #[test]
-fn an_entry_drops_a_body_that_cleans_to_more_than_a_mebibyte_and_keeps_a_long_one_whole() {
+fn a_body_that_cleans_to_more_than_a_mebibyte_becomes_a_note_and_a_long_one_stays_whole() {
     let huge = format!("<p>{}</p>", "word ".repeat(220_000));
     let tagged = "<p>a <em>b</em></p>".repeat(6_250);
     let body = format!(
-        r#"<rss version="2.0"><channel><title>t</title>
-        <item><guid>huge</guid><title>Huge</title><link>https://long.example.org/huge</link><description><![CDATA[{huge}]]></description></item>
+        r#"<rss version="2.0"><channel><title>t</title><link>https://long.example.org/</link>
+        <item><guid>huge</guid><title>Huge</title><link>https://long.example.org/huge?a=1&amp;b=2</link><description><![CDATA[{huge}]]></description></item>
+        <item><guid>unlinked</guid><title>Unlinked</title><description><![CDATA[{huge}]]></description></item>
         <item><guid>tagged</guid><title>Tagged</title><description><![CDATA[{tagged}]]></description></item>
         </channel></rss>"#
     );
@@ -603,7 +604,15 @@ fn an_entry_drops_a_body_that_cleans_to_more_than_a_mebibyte_and_keeps_a_long_on
     let huge = entry("huge");
     assert_eq!(
         (huge.title.as_str(), huge.url.as_deref(), huge.content_html.as_str()),
-        ("Huge", Some("https://long.example.org/huge"), "")
+        (
+            "Huge",
+            Some("https://long.example.org/huge?a=1&b=2"),
+            r#"<p>This article is too long to show here. <a href="https://long.example.org/huge?a=1&amp;b=2" rel="noopener noreferrer nofollow">Read it on its site.</a></p>"#
+        )
+    );
+    assert_eq!(
+        entry("unlinked").content_html,
+        "<p>This article is too long to show here.</p>"
     );
     assert_eq!(
         entry("tagged").content_html,
