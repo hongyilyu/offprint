@@ -2,7 +2,7 @@ use laravel::http::{Next, header, middleware};
 use laravel::prelude::*;
 
 use crate::http::guards::google_login_token;
-use crate::http::reader_api::{Form, is_action_token, text};
+use crate::http::reader_api::{Form, accepts_action_token, text};
 
 /// Give every Reader API response the Google Reader 401 shape, a UTF-8 charset on JSON, and a policy that keeps
 /// browsers from rendering it. The framework's `SecurityHeaders` already sends `nosniff`.
@@ -34,14 +34,14 @@ pub async fn reader_api_responses(request: Request, next: Next) -> Response {
     )])
 }
 
-/// Let a write through only with the write token `T` that `/token` issued for the request's auth token.
+/// Turn a write away with the Google Reader 401 when it sends a `T` other than the one `/token` issued.
 #[middleware]
 pub async fn require_action_token(mut request: Request, next: Next) -> laravel::Result<Response> {
     request.load_input().await?;
-    let sent = Form::of(&request).first("T").map(str::to_owned);
+    let form = Form::of(&request);
     let auth_token = google_login_token(&request).unwrap_or_default();
 
-    if !is_action_token(sent.as_deref(), auth_token)? {
+    if !accepts_action_token(form.first("T"), auth_token) {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
 

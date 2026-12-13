@@ -137,14 +137,46 @@ async fn edit_tag_applies_additions_before_removals(app: Application) -> laravel
 }
 
 #[laravel::test]
-async fn edits_need_the_exact_write_token(app: Application) -> laravel::Result<()> {
+async fn writes_accept_an_empty_or_x_write_token_as_freshrss_does(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let auth = sign_in(&app, &lib.alice).await;
+    let item = long_id(&lib.items[0]);
+
+    for token in ["T=&", "T=x&", "T=%20x%0A&", ""] {
+        set_state(&lib.alice, &lib.items[0], Some(false), None).await;
+
+        let edit = app
+            .post("/reader/api/0/edit-tag")
+            .reader(&auth)
+            .form_body(format!("{token}i={item}&a={READ}"))
+            .await;
+        assert_ok_body(&edit);
+        assert_eq!(
+            state(&lib.alice, &lib.items[0]).await,
+            stored_state(true, false),
+            "{token}"
+        );
+
+        let mark = app
+            .post("/reader/api/0/mark-all-as-read")
+            .reader(&auth)
+            .form_body(format!("{token}s=feed/{}", lib.blog.id))
+            .await;
+        assert_ok_body(&mark);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn writes_reject_any_other_write_token(app: Application) -> laravel::Result<()> {
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;
     let t = action_token(&app, &auth).await;
     let other = action_token(&app, &sign_in(&app, &lib.alice).await).await;
     let item = long_id(&lib.items[0]);
 
-    for token in [String::new(), "x".to_owned(), "A".repeat(57), other] {
+    for token in ["A".repeat(57), "xx".to_owned(), t.to_uppercase(), other] {
         for (path, body) in [
             ("/reader/api/0/edit-tag", format!("T={token}&i={item}&a={READ}")),
             (
@@ -160,11 +192,6 @@ async fn edits_need_the_exact_write_token(app: Application) -> laravel::Result<(
             assert_eq!(response.text(), "Unauthorized!");
         }
     }
-    app.post("/reader/api/0/edit-tag")
-        .reader(&auth)
-        .form_body(format!("i={item}&a={READ}"))
-        .await
-        .assert_unauthorized();
     assert_eq!(state(&lib.alice, &lib.items[0]).await, None);
 
     app.post(format!("/reader/api/0/edit-tag?T={t}"))
@@ -174,10 +201,12 @@ async fn edits_need_the_exact_write_token(app: Application) -> laravel::Result<(
         .assert_ok();
     assert_eq!(state(&lib.alice, &lib.items[0]).await, stored_state(true, false));
 
-    app.post("/reader/api/0/edit-tag")
-        .form_body(format!("T={t}&i={item}&a={READ}"))
-        .await
-        .assert_unauthorized();
+    for path in ["/reader/api/0/edit-tag", "/reader/api/0/mark-all-as-read"] {
+        app.post(path)
+            .form_body(format!("T={t}&i={item}&a={READ}&s=feed/{}", lib.blog.id))
+            .await
+            .assert_unauthorized();
+    }
 
     Ok(())
 }

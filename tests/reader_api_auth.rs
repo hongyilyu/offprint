@@ -210,7 +210,9 @@ async fn the_action_token_is_57_letters_and_digits_and_stable(app: Application) 
     let token = body.strip_suffix('\n').unwrap();
 
     assert_eq!(token.len(), 57);
-    assert!(token.chars().all(|c| c.is_ascii_alphanumeric()));
+    let (digest, padding) = token.split_at(40);
+    assert!(digest.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    assert_eq!(padding, "Z".repeat(17));
     assert_eq!(app.post("/reader/api/0/token").reader(&auth).await.text(), body);
     assert_ne!(app.get("/reader/api/0/token").reader(&other).await.text(), body);
 

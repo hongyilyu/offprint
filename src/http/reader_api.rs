@@ -1,9 +1,8 @@
 //! The Google Reader protocol pieces that the Reader API's routes, middleware and handlers share.
 
-use hmac::{Hmac, KeyInit, Mac};
 use laravel::http::header;
 use laravel::prelude::*;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 /// The most item IDs one request may name. NetNewsWire sends at most 1,000.
@@ -45,30 +44,22 @@ fn pairs(form: &[u8]) -> impl Iterator<Item = (String, String)> + '_ {
     url::form_urlencoded::parse(form).map(|(key, value)| (key.into_owned(), value.into_owned()))
 }
 
-/// The write token `T` for an auth token: stable for the token's life, and never stored.
-pub fn action_token(auth_token: &str) -> laravel::Result<String> {
-    let config = laravel::config();
-    let key = config
-        .app
-        .key
-        .as_deref()
-        .ok_or_else(|| laravel::Error::msg("APP_KEY isn't set"))?;
-    let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).expect("HMAC takes keys of any length");
-    mac.update(auth_token.as_bytes());
+/// The write token `T` for an auth token, in FreshRSS's 57-character form of 40 hex digits padded with
+/// `Z`. It is derived from the auth token alone, so rotating `APP_KEY` never invalidates a cached `T`.
+pub fn action_token(auth_token: &str) -> String {
+    let digest = hex::encode(Sha256::digest(format!("offprint:action:{auth_token}")));
 
-    let digest = hex::encode(mac.finalize().into_bytes());
-
-    Ok(format!("{}{}", &digest[..40], "Z".repeat(17)))
+    format!("{}{}", &digest[..40], "Z".repeat(17))
 }
 
-/// Whether `sent` is the write token for the auth token.
-pub fn is_action_token(sent: Option<&str>, auth_token: &str) -> laravel::Result<bool> {
-    let Some(sent) = sent else {
-        return Ok(false);
-    };
-    let expected = action_token(auth_token)?;
-
-    Ok(bool::from(sent.trim().as_bytes().ct_eq(expected.as_bytes())))
+/// Whether a write may go ahead with the `T` it sent. Like FreshRSS, an absent, empty or `x` value is
+/// accepted: the auth header already proves the caller, and Newsboat keeps sending `T=` for the rest of
+/// its run once a single `/token` call fails.
+pub fn accepts_action_token(sent: Option<&str>, auth_token: &str) -> bool {
+    match sent.map(str::trim).unwrap_or_default() {
+        "" | "x" => true,
+        sent => bool::from(sent.as_bytes().ct_eq(action_token(auth_token).as_bytes())),
+    }
 }
 
 pub fn text(status: StatusCode, body: impl Into<String>) -> Response {
