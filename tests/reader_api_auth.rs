@@ -360,6 +360,47 @@ async fn a_form_over_the_field_limit_gets_the_reader_api_413_not_html(app: Appli
 }
 
 #[laravel::test]
+async fn a_body_over_the_size_limit_gets_the_reader_api_413_on_every_spelling(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let auth = sign_in(&app, &user).await;
+    let opml = "x".repeat(10 * 1024 * 1024 + 1);
+    let form = format!("i={}", "x".repeat(3 * 1024 * 1024));
+
+    let mut requests = Vec::new();
+    for path in spellings("/reader/api/0/subscription/import")
+        .into_iter()
+        .chain(["/reader/api/0//subscription/import".to_owned()])
+    {
+        requests.push((path, "text/xml", opml.clone()));
+    }
+    for path in spellings("/reader/api/0/edit-tag")
+        .into_iter()
+        .chain(spellings("/reader/api/0/no-such-route"))
+        .chain(spellings("/accounts/ClientLogin"))
+        .chain(["/reader//api/0/edit-tag".to_owned()])
+    {
+        requests.push((path, "application/x-www-form-urlencoded", form.clone()));
+    }
+
+    for (path, content_type, body) in requests {
+        let response = app
+            .post(&path)
+            .reader(&auth)
+            .header("content-type", content_type)
+            .body(body)
+            .await;
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE, "POST {path}");
+        response
+            .assert_header("content-type", "text/plain; charset=UTF-8")
+            .assert_header("content-security-policy", POLICY)
+            .assert_header("x-content-type-options", "nosniff");
+        assert_eq!(response.text(), "Payload Too Large!", "POST {path}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_base_url_ending_in_a_slash_still_routes_without_a_redirect(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() { email: "alice@example.org" }).await?;
     let secret = app_passwords::issue(&user, "newsboat").await?;

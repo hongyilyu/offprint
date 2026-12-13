@@ -48,6 +48,16 @@ pub async fn reader_api_responses(request: Request, next: Next) -> Response {
     )])
 }
 
+/// Render an error inside the Reader API area as `plain_error` does. The framework renders an error raised
+/// before a route's middleware, such as the `413` for a body over its `LimitBody`, after every global
+/// middleware has run, so `reader_api_responses` sees only a placeholder it can't reshape...
+pub fn reader_api_errors(response: Response, _error: &laravel::Error, request: &Request) -> Response {
+    match Area::of(request) {
+        Some(_) => plain_error(response),
+        None => response,
+    }
+}
+
 /// The part of the Reader API a path is in: sign-in, which needs no token, or the authenticated API.
 enum Area {
     SignIn,
@@ -55,12 +65,22 @@ enum Area {
 }
 
 impl Area {
-    /// Matched with `resembles`, which ignores trailing slashes as routing does: `request.path()` is the path
-    /// as the client sent it, so `/accounts/ClientLogin/` reaches ClientLogin with its slash still there.
+    /// Matched as routing matches, ignoring slashes at either end and treating a run of slashes as one:
+    /// `request.path()` is the path as the client sent it, so `/accounts/ClientLogin/` reaches ClientLogin
+    /// with its slash still there, and an error rendered outside the global middleware sees the path from
+    /// before `collapse_slash_runs`...
     fn of(request: &Request) -> Option<Self> {
-        if request.resembles("accounts/ClientLogin") {
+        let collapsed;
+        let mut path = request.path();
+        if path.contains("//") {
+            collapsed = self::collapsed(request.uri());
+            path = collapsed.path();
+        }
+        let path = path.trim_matches('/');
+
+        if path == "accounts/ClientLogin" {
             Some(Self::SignIn)
-        } else if request.resembles("reader/api") || request.resembles("reader/api/*") {
+        } else if path == "reader/api" || path.starts_with("reader/api/") {
             Some(Self::Reader)
         } else {
             None
