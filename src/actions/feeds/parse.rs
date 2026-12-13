@@ -128,7 +128,7 @@ fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
         .unwrap_or_else(|| site.clone());
     let content_html = match body {
         Some((html, true)) => sanitize(&html, &content_base),
-        Some((text, false)) => sanitize(&ammonia::clean_text(&text), &content_base),
+        Some((text, false)) => sanitize(&paragraphs(&text), &content_base),
         None => String::new(),
     };
     // A date more than a day ahead is dropped rather than capped, so it can't move with the clock.
@@ -216,6 +216,20 @@ fn sanitize(html: &str, base: &Url) -> String {
         .to_string();
 
     without_nul(&clean)
+}
+
+/// Plain text as HTML: a blank line ends a paragraph, and a single line break stays one.
+fn paragraphs(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+
+    lines
+        .split(|line| line.is_empty())
+        .filter(|paragraph| !paragraph.is_empty())
+        .map(|paragraph| {
+            let lines: Vec<String> = paragraph.iter().map(|line| ammonia::clean_text(line)).collect();
+            format!("<p>{}</p>", lines.join("<br>"))
+        })
+        .collect()
 }
 
 /// A title as plain text: the tags of an HTML title dropped and its entities decoded once.

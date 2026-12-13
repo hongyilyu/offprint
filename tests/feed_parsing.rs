@@ -185,6 +185,20 @@ fn the_first_web_link_wins_even_after_links_of_other_schemes() {
 }
 
 #[test]
+fn plain_text_bodies_keep_their_paragraphs_and_line_breaks() {
+    let body = r#"{"version":"https://jsonfeed.org/version/1.1","title":"Text","items":[
+        {"id":"1","content_text":"First line\r\nsecond <line>\n\n  \nNext & last\n"}]}"#;
+    let url = Url::parse("https://text.example.org/feed.json").unwrap();
+
+    let feed = parse(body.as_bytes(), &url, &url, now()).unwrap();
+
+    assert_eq!(
+        feed.entries[0].content_html,
+        "<p>First line<br>second &lt;line&gt;</p><p>Next &amp; last</p>"
+    );
+}
+
+#[test]
 fn rss_1_atom_and_json_feeds_parse_into_entries() {
     let rdf = parsed("rss1.rdf", "https://rdf.example.org/index.rdf");
     assert_eq!(rdf.title.as_deref(), Some("RDF Site"));
@@ -237,7 +251,7 @@ fn rss_1_atom_and_json_feeds_parse_into_entries() {
         .map(|entry| entry.source_item_key.as_str())
         .collect();
     assert_eq!(keys, ["1", "https://json.example.org/2"]);
-    assert_eq!(json.entries[0].content_html, "Plain &lt;text&gt; &amp; more");
+    assert_eq!(json.entries[0].content_html, "<p>Plain &lt;text&gt; &amp; more</p>");
     assert_eq!(json.entries[0].author.as_deref(), Some("Dana"));
     assert_eq!(json.entries[1].content_html, "<p>Newer</p>");
 }
