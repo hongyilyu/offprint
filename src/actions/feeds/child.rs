@@ -70,7 +70,12 @@ pub async fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timesta
     while let Some(chunk) = chunks.next().await {
         let bytes = chunk.bytes();
         match chunk.kind() {
-            OutputKind::Stdout if output.len() + bytes.len() > MAX_OUTPUT_BYTES => return Err(too_large()),
+            OutputKind::Stdout if output.len() + bytes.len() > MAX_OUTPUT_BYTES => {
+                return Err(format!(
+                    "the parsed feed is larger than {} MiB",
+                    MAX_OUTPUT_BYTES / 1024 / 1024
+                ));
+            }
             OutputKind::Stdout => output.extend_from_slice(bytes),
             OutputKind::Stderr => {
                 errors.extend_from_slice(bytes);
@@ -113,17 +118,14 @@ pub fn run() -> Result<(), String> {
 }
 
 /// The answer to a request: the parsed feed, or why the body isn't a feed, as JSON. `Err` says why
-/// there's no answer, such as one longer than the poller reads.
+/// there's no answer: the input isn't a request. The poller alone bounds how much of an answer it
+/// reads, so an answer too large to read has one `last_error`.
 pub fn answer(input: &[u8]) -> Result<Vec<u8>, String> {
     let request = read_request(input).ok_or_else(|| "the feed parser's input isn't a request".to_owned())?;
 
     let parsed = parse::parse(request.body, &request.feed_url, &request.fetched_from, request.now);
-    let output = serde_json::to_vec(&parsed).expect("a parsed feed serializes to JSON");
-    if output.len() > MAX_OUTPUT_BYTES {
-        return Err(too_large());
-    }
 
-    Ok(output)
+    Ok(serde_json::to_vec(&parsed).expect("a parsed feed serializes to JSON"))
 }
 
 /// A request as the child reads it: the stored URL, the answering URL and the time in microseconds,
@@ -197,10 +199,6 @@ fn mapped_data() -> Option<u64> {
     let kib = status.lines().find_map(|line| line.strip_prefix("VmData:"))?;
 
     Some(kib.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()? * 1024)
-}
-
-fn too_large() -> String {
-    format!("the parsed feed is larger than {} MiB", MAX_OUTPUT_BYTES / 1024 / 1024)
 }
 
 /// Why a child stopped without answering: the last line it wrote to standard error, such as Rust's
