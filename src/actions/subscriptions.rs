@@ -97,8 +97,8 @@ pub struct Subscribed {
 /// Subscribe the account to the feed at `url`, unfiled, for a person adding one feed, and fetch a feed
 /// no account reads yet during the request when it can be, so the answer names it by its own title and
 /// the account's first sync finds its entries. A feed the request can't fetch, within the account's
-/// in-request fetches, stays due for the next tick. Quickadd and the browser's subscribe add a feed this
-/// way; an OPML import, of up to 1,000 feeds, only subscribes.
+/// in-request fetches, stays due for the next tick. Quickadd adds a feed this way, the browser through
+/// [`add`]; an OPML import, of up to 1,000 feeds, only subscribes.
 pub async fn quickadd(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribed> {
     let mut subscribed = subscribe(user_id, url, None).await?;
     if subscribed.new_feed {
@@ -114,6 +114,24 @@ pub async fn quickadd(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribed
     }
 
     Ok(subscribed)
+}
+
+/// Add the feed at `url` for a reader in the browser, filed in `folder`. Unlike [`quickadd`], it fetches a
+/// feed no account reads yet before it writes anything for the account, and answers `None`, having
+/// written nothing, when that fetch finds the address isn't a feed. Otherwise [`subscribe`] makes the
+/// subscription and its folder in one transaction. A reader who leaves during the fetch drops the request
+/// there, so an add they were never answered for leaves nothing.
+pub async fn add(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> laravel::Result<Option<Subscribed>> {
+    let (feed_id, new_feed) = shared_feed(url.as_str()).await?;
+    if new_feed {
+        match feeds::refresh_in_request(user_id, feed_id).await {
+            Ok(InRequest::Failed(FailureKind::NotAFeed)) => return Ok(None),
+            Ok(_) => {}
+            Err(error) => laravel::report(error),
+        }
+    }
+
+    Ok(Some(subscribe(user_id, url, folder).await?))
 }
 
 /// Subscribe the account to the feed at `url`, sharing the feed's row with every other account that

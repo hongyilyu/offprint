@@ -7,10 +7,10 @@ use laravel::validation::{Sometimes, invalid};
 use serde::Serialize;
 
 use super::{feed_url, folder_name, subscription_title};
-use crate::actions::feeds::{InRequest, Status};
+use crate::actions::feeds::Status;
 use crate::actions::subscriptions::{self, Change, Filing, Listing, Retitle};
 use crate::actions::unread_counts;
-use crate::models::{FailureKind, User};
+use crate::models::User;
 
 #[derive(Serialize)]
 pub struct Subscriptions {
@@ -102,11 +102,10 @@ impl SubscriptionRow {
     }
 }
 
-/// Subscribe to a feed URL as quickadd does, sharing the feed with every account that subscribes to it and
-/// fetching a feed no account reads yet during the request when it can be, so the answer names it by its
-/// own title. Otherwise its title is its URL until the next poll fetches it. A site's page typed in as the
-/// address, which that fetch finds isn't a feed, is refused: the subscription it made goes, and it's
-/// filed in the folder only once it isn't refused, so a refusal makes no folder.
+/// Subscribe to a feed URL, sharing the feed with every account that subscribes to it and fetching a feed
+/// no account reads yet first, during the request when it can be, so the answer names it by its own
+/// title. Otherwise its title is its URL until the next poll fetches it. A site's page typed in as the
+/// address, which that fetch finds isn't a feed, is refused with no subscription and no folder made.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<NewSubscription>,
@@ -118,18 +117,9 @@ pub async fn store(
         .map(|name| folder_name("folder", name))
         .transpose()?;
 
-    let subscribed = subscriptions::quickadd(user.id, &url).await?;
-    if subscribed.first_fetch == Some(InRequest::Failed(FailureKind::NotAFeed)) {
-        subscriptions::unsubscribe(user.id, &[subscribed.feed_id]).await?;
+    let Some(subscribed) = subscriptions::add(user.id, &url, folder.as_ref()).await? else {
         invalid!(url => "That address isn't a feed. Enter the address of the site's RSS or Atom feed.");
-    }
-    if let Some(name) = &folder {
-        let file = Change {
-            leave: None,
-            file: Filing::In(name),
-        };
-        subscriptions::change(user.id, &[(subscribed.feed_id, Retitle::Keep)], &file).await?;
-    }
+    };
 
     Ok(Created(Subscribed {
         feed_id: subscribed.feed_id,

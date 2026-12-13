@@ -4,13 +4,17 @@
 
 mod support;
 
+use std::sync::Arc;
+
 use app::actions::feeds;
 use app::models::{FailureKind, Feed, Folder, Subscription, User};
 use laravel::db;
 use laravel::http::client;
 use laravel::model::create;
+use laravel::task;
 use laravel::testing::prelude::*;
 use support::{Client, assert_bad_request, assert_json_error, assert_ok_body, library, parser, rss};
+use tokio::sync::Notify;
 
 /// Every endpoint here, with a body for the ones that write. `{feed}` stands for a feed's id.
 const ENDPOINTS: [(&str, &str, Option<&str>); 8] = [
@@ -174,6 +178,54 @@ async fn a_refused_browser_subscribe_leaves_the_folders_as_they_were(app: Applic
     Ok(())
 }
 
+/// A reader who reloads or closes the tab while a new feed's first fetch runs drops the request there. It
+/// was never answered, so it leaves nothing for the account, for a feed or a page alike, and the fetch
+/// still finishes on its own.
+#[laravel::test]
+async fn a_browser_subscribe_dropped_during_its_first_fetch_leaves_nothing(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let user = User::factory().create().await?;
+    let _parser = parser();
+    let fetching = Arc::new(Notify::new());
+    let _http = client::fake().with("*.example.org/*", {
+        let fetching = fetching.clone();
+        move |request: &client::Request| {
+            fetching.notify_one();
+            if request.url().starts_with("https://news.") {
+                rss(&[("a", "A")])
+            } else {
+                "<!doctype html><html><body>A blog</body></html>".to_owned()
+            }
+        }
+    });
+
+    for url in ["https://news.example.org/feed.xml", "https://blog.example.org/"] {
+        let subscribe = app
+            .post("/web-api/subscriptions")
+            .acting_as(&user)
+            .json(json!({ "url": url, "folder": "News" }));
+        task::select! {
+            _ = subscribe => panic!("the subscribe answered before its fetch reached the publisher"),
+            () = fetching.notified() => {}
+        }
+        while feeds::refresh_due_feeds().await?.is_none() {}
+        app.travel(1.minutes());
+    }
+
+    app.assert_database_count("subscriptions", 0).await;
+    app.assert_database_count("folders", 0).await;
+    let feed = Feed::first_where(Feed::url.eq("https://news.example.org/feed.xml"))
+        .await?
+        .unwrap();
+    assert!(feed.last_fetched_at.is_some(), "the fetch finished without the request");
+    let page = Feed::first_where(Feed::url.eq("https://blog.example.org/"))
+        .await?
+        .unwrap();
+    assert_eq!(page.failure_kind, Some(FailureKind::NotAFeed));
+
+    Ok(())
+}
+
 /// Adding a failing shared feed again asks for an extra try, which the next tick runs without counting it
 /// as another failure in a row, so deleting and adding a feed can't push the next try later for every
 /// account that reads it.
@@ -214,6 +266,44 @@ async fn adding_a_failing_feed_again_asks_for_a_try_that_keeps_its_backoff(app: 
     let feed = Feed::find(library.blog.id).await?.unwrap();
     assert_eq!((feed.failure_count, feed.refresh_requested_at), (3, None));
     assert!(feed.next_fetch_at <= later, "the next try is never later than it was");
+
+    Ok(())
+}
+
+/// A new feed whose first fetch fails is still subscribed, in the folder asked for. The account subscribes
+/// after that fetch, to a feed that is now failing, so the next tick gives it the extra try a failing feed
+/// gets, without counting it as another failure in a row.
+#[laravel::test]
+async fn a_new_feed_whose_first_fetch_fails_is_filed_and_tried_again_at_the_next_tick(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let user = User::factory().create().await?;
+    let url = "https://news.example.org/feed.xml";
+    let _parser = parser();
+    let failing = client::fake().with("news.example.org/*", client::response().status(503));
+
+    app.post("/web-api/subscriptions")
+        .acting_as(&user)
+        .json(json!({ "url": url, "folder": "News" }))
+        .await
+        .assert_created()
+        .assert_json_path("title", url);
+    app.get("/web-api/subscriptions")
+        .acting_as(&user)
+        .await
+        .assert_json_count_at("subscriptions", 1)
+        .assert_json_path("subscriptions.0.folder", "News");
+    let feed = Feed::first_where(Feed::url.eq(url)).await?.unwrap();
+    assert_eq!(
+        (feed.failure_count, feed.refresh_requested_at),
+        (1, Some(laravel::now().timestamp()))
+    );
+
+    feeds::refresh_due_feeds().await?;
+    failing.assert_sent_count(2);
+    let feed = Feed::find(feed.id).await?.unwrap();
+    assert_eq!((feed.failure_count, feed.refresh_requested_at), (1, None));
 
     Ok(())
 }
@@ -402,6 +492,41 @@ async fn subscribing_shares_one_feed_per_url_and_files_it_in_a_folder(app: Appli
     app.assert_database_has(
         "subscriptions",
         json!({ "user_id": library.bob.id, "feed_id": feed.id, "folder_id": null }),
+    )
+    .await;
+
+    Ok(())
+}
+
+/// Subscribing and filing commit together, so a subscription never exists without the folder it was
+/// asked for.
+#[laravel::test]
+async fn a_subscription_that_cannot_be_filed_is_not_made(app: Application) -> laravel::Result<()> {
+    let library = library().await;
+    let _parser = parser();
+    let _http = client::fake().with("example.org/new.xml", rss(&[("a", "A")]));
+    db::query!(
+        "CREATE FUNCTION refuse_folders() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'no new folders'; END $$"
+    )
+    .statement()
+    .await?;
+    db::query!("CREATE TRIGGER refuse_folders BEFORE INSERT ON folders FOR EACH ROW EXECUTE FUNCTION refuse_folders()")
+        .statement()
+        .await?;
+
+    app.post("/web-api/subscriptions")
+        .acting_as(&library.alice)
+        .json(json!({ "url": "https://example.org/new.xml", "folder": "News" }))
+        .await
+        .assert_server_error();
+
+    let feed = Feed::first_where(Feed::url.eq("https://example.org/new.xml"))
+        .await?
+        .unwrap();
+    app.assert_database_missing(
+        "subscriptions",
+        json!({ "user_id": library.alice.id, "feed_id": feed.id }),
     )
     .await;
 
