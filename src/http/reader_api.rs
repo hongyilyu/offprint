@@ -41,8 +41,12 @@ impl Form {
     }
 }
 
+/// The decoded pairs, without any holding a NUL, which PostgreSQL refuses in text, so such a field
+/// reads as absent rather than failing the request with a 500.
 fn pairs(form: &[u8]) -> impl Iterator<Item = (String, String)> + '_ {
-    url::form_urlencoded::parse(form).map(|(key, value)| (key.into_owned(), value.into_owned()))
+    url::form_urlencoded::parse(form)
+        .filter(|(key, value)| !key.contains('\0') && !value.contains('\0'))
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
 }
 
 /// The write token `T` for an auth token, in FreshRSS's 57-character form of 40 hex digits padded with

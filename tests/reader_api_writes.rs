@@ -453,6 +453,31 @@ async fn marking_folder_starred_and_reading_list_streams_read(app: Application) 
 }
 
 #[laravel::test]
+async fn a_nul_byte_in_a_field_is_a_bad_request_not_a_server_error(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let auth = sign_in(&app, &lib.alice).await;
+
+    app.post("/accounts/ClientLogin")
+        .form_body("Email=alice%00%40example.org&Passwd=x")
+        .await
+        .assert_bad_request();
+    app.post("/reader/api/0/mark-all-as-read")
+        .reader(&auth)
+        .form_body("s=user/-/label/Tech%00")
+        .await
+        .assert_bad_request();
+    assert_ok_body(
+        &app.post("/reader/api/0/edit-tag")
+            .reader(&auth)
+            .form_body(format!("i={}&a=user/-/label/%00&a={READ}", lib.items[0].id))
+            .await,
+    );
+    assert_eq!(state(&lib.alice, &lib.items[0]).await, stored_state(true, false));
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn unread_counts_agree_with_the_unread_stream_after_writes(app: Application) -> laravel::Result<()> {
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;
