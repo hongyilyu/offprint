@@ -1,3 +1,4 @@
+use app::actions::subscriptions::FeedUrl;
 use app::models::{Feed, Folder, Subscription, User};
 use laravel::db;
 use laravel::model::create;
@@ -50,4 +51,36 @@ async fn deleting_a_folder_keeps_its_subscriptions_unfiled(app: Application) -> 
     app.assert_database_count("subscriptions", 1).await;
 
     Ok(())
+}
+
+#[test]
+fn only_public_web_urls_that_fit_the_feeds_index_may_be_subscribed_to() {
+    let longest = format!("https://example.org/{}", "a".repeat(Feed::MAX_URL_BYTES - 20));
+    assert_eq!(longest.len(), Feed::MAX_URL_BYTES);
+
+    for (raw, stored) in [
+        (
+            "  https://example.org/feed.xml?format=rss \n",
+            "https://example.org/feed.xml?format=rss",
+        ),
+        (longest.as_str(), longest.as_str()),
+    ] {
+        assert_eq!(FeedUrl::parse(raw).unwrap().as_str(), stored, "{raw}");
+    }
+
+    let too_long = format!("{longest}a");
+    for refused in [
+        too_long.as_str(),
+        "https://example.org/feed\0.xml",
+        "ftp://example.org/feed.xml",
+        "file:///etc/passwd",
+        "http://127.0.0.1:8000/feed",
+        "http://localhost/feed",
+        "http://10.0.0.7/feed",
+        "https://not-a-feed.invalid/",
+        "not a url",
+        "",
+    ] {
+        assert_eq!(FeedUrl::parse(refused), None, "{refused}");
+    }
 }

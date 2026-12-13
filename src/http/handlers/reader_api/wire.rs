@@ -4,10 +4,8 @@ use std::num::IntErrorKind;
 
 use laravel::time::Timestamp;
 use serde::Serialize;
-use url::Url;
 
 use crate::actions::entry_states::StateChange;
-use crate::actions::feeds::outbound;
 use crate::actions::streams::{EntryView, Order, Scope, Selection, Window};
 use crate::http::reader_api::{Form, sql_text};
 
@@ -17,7 +15,6 @@ pub const STARRED: &str = "user/-/state/com.google/starred";
 
 const LONG_ITEM_ID_PREFIX: &str = "tag:google.com,2005:reader/item/";
 const MAX_SUMMARY_BYTES: usize = 500_000;
-const MAX_FEED_URL_BYTES: usize = 2_048;
 
 /// A stream id the API recognizes, after resolving the account's own `user/<id>/` to `user/-/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -185,15 +182,6 @@ pub fn item_id(raw: &str) -> Option<i64> {
 
 pub fn long_item_id(id: i64) -> String {
     format!("{LONG_ITEM_ID_PREFIX}{id:016x}")
-}
-
-/// A feed URL an account may subscribe to: a public `http` or `https` URL short enough to fit the
-/// unique index on `feeds.url`. Only trimming normalizes it, so the full URL, query string
-/// included, names the shared feed.
-pub fn feed_url(raw: &str) -> Option<&str> {
-    let url = sql_text(raw.trim()).filter(|url| url.len() <= MAX_FEED_URL_BYTES)?;
-
-    outbound::check(&Url::parse(url).ok()?).ok().map(|()| url)
 }
 
 pub fn feed_stream(feed_id: i64) -> String {

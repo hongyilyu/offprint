@@ -1,8 +1,8 @@
 use laravel::prelude::*;
 use serde::Serialize;
 
-use super::wire::{feed_stream, feed_url, label_stream};
-use crate::actions::subscriptions;
+use super::wire::{feed_stream, label_stream};
+use crate::actions::subscriptions::{self, FeedUrl};
 use crate::http::reader_api::{Form, bad_request};
 use crate::models::User;
 
@@ -76,7 +76,7 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
     let Some(query) = form.first("quickadd") else {
         return Ok(bad_request());
     };
-    let Some(url) = feed_url(query.strip_prefix("feed/").unwrap_or(query)) else {
+    let Some(url) = FeedUrl::parse(query.strip_prefix("feed/").unwrap_or(query)) else {
         return Ok(Json(QuickAdd::NotFound {
             num_results: 0,
             query: query.to_owned(),
@@ -85,7 +85,7 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
         .into_response());
     };
 
-    let subscribed = subscriptions::subscribe(user.id, url).await?;
+    let subscribed = subscriptions::subscribe(user.id, &url).await?;
 
     Ok(Json(QuickAdd::Found {
         num_results: 1,

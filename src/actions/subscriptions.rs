@@ -1,4 +1,8 @@
 use laravel::db;
+use url::Url;
+
+use crate::actions::feeds::outbound;
+use crate::models::Feed;
 
 #[derive(Debug, db::FromRow)]
 pub struct Listing {
@@ -22,6 +26,28 @@ pub async fn list(user_id: i64) -> laravel::Result<Vec<Listing>> {
     .await
 }
 
+/// A URL an account may subscribe to: a public `http` or `https` URL with no NUL, short enough for the
+/// unique index on `feeds.url`. Only trimming normalizes it, so the full URL, query string included,
+/// names the shared feed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeedUrl(String);
+
+impl FeedUrl {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let url = raw.trim();
+        if url.contains('\0') || url.len() > Feed::MAX_URL_BYTES {
+            return None;
+        }
+        outbound::check(&Url::parse(url).ok()?).ok()?;
+
+        Some(Self(url.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// The account's subscription to a feed, as quickadd reports it.
 #[derive(Debug, db::FromRow)]
 pub struct Subscribed {
@@ -32,8 +58,8 @@ pub struct Subscribed {
 /// Subscribe the account to the feed at `url`, sharing the feed's row with every other account that
 /// subscribes to the same URL. A feed seen for the first time is due for its first fetch at once.
 /// Subscribing again changes nothing.
-pub async fn subscribe(user_id: i64, url: &str) -> laravel::Result<Subscribed> {
-    let feed_id = shared_feed(url).await?;
+pub async fn subscribe(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribed> {
+    let feed_id = shared_feed(url.as_str()).await?;
     let now = laravel::now().timestamp();
 
     db::query!(

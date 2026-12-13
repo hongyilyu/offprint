@@ -19,6 +19,12 @@ pub struct Feed {
     pub updated_at: Timestamp,
 }
 
+impl Feed {
+    /// The longest URL a feed may have, since the unique btree index on `feeds.url` refuses a value of
+    /// more than about 2.7 KB.
+    pub const MAX_URL_BYTES: usize = 2_048;
+}
+
 #[factory(Feed)]
 pub struct FeedFactory;
 
