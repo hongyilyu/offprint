@@ -188,7 +188,18 @@ fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
     );
     assert_eq!(
         cleaned(r#"<div><IFRAME SRC='//player.vimeo.com/video/1'>fallback <b>text</b></IFRAME> after</div>"#),
-        format!("<div>{} after</div>", link("https://player.vimeo.com/video/1"))
+        format!(
+            "<div>{}fallback <b>text</b> after</div>",
+            link("https://player.vimeo.com/video/1")
+        )
+    );
+    assert_eq!(
+        cleaned(r#"<p>Before</p><iframe src="https://www.youtube.com/embed/abc" /><p>After one</p><p>After two</p>"#),
+        format!(
+            "<p>Before</p>{}<p>After one</p><p>After two</p>",
+            link("https://www.youtube.com/embed/abc")
+        ),
+        "a frame that never closes keeps what follows it"
     );
     assert_eq!(
         cleaned(r#"<iframe src=/embed/2></iframe><iframe/src="https://frames.example.org/embed/3">"#),
@@ -204,6 +215,46 @@ fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
         ),
         "<p>ab</p>"
     );
+}
+
+#[test]
+fn a_frame_written_in_a_comment_a_script_or_an_attribute_takes_no_text_with_it() {
+    let body = |html: &str| {
+        format!(
+            r#"{{"version":"https://jsonfeed.org/version/1.1","title":"Frames","items":[{{"id":"1","url":"https://blog.example.org/post","content_html":{}}}]}}"#,
+            serde_json::to_string(html).unwrap()
+        )
+    };
+    let cleaned = |html: &str| {
+        parsed_body(&body(html), "https://blog.example.org/feed.json").entries[0]
+            .content_html
+            .clone()
+    };
+
+    for (html, expected) in [
+        (
+            r#"<p>A</p><!-- <iframe src="https://x.example/v"> --><p>B</p>"#,
+            "<p>A</p><p>B</p>",
+        ),
+        (
+            r#"<p>A</p><script>document.write('<iframe src="https://ads.example/">')</script><p>B</p>"#,
+            "<p>A</p><p>B</p>",
+        ),
+        (
+            r#"<p>A</p><img alt="use <iframe src='https://x.example/v'> to embed"><p>B</p>"#,
+            r#"<p>A</p><img alt="use &lt;iframe src='https://x.example/v'&gt; to embed"><p>B</p>"#,
+        ),
+        (
+            r#"<!-- <iframe src="https://x.example/a"> --><p>Middle text</p><iframe src="https://x.example/b"></iframe><p>C</p>"#,
+            r#"<p>Middle text</p><a href="https://x.example/b" rel="noopener noreferrer nofollow">https://x.example/b</a><p>C</p>"#,
+        ),
+        (
+            r#"<div data-embed="<iframe src='https://www.youtube.com/embed/x'></iframe>">Caption</div>"#,
+            "<div>Caption</div>",
+        ),
+    ] {
+        assert_eq!(cleaned(html), expected, "{html}");
+    }
 }
 
 #[test]

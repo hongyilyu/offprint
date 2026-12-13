@@ -1,8 +1,6 @@
 //! Feed HTML as it's stored and served: cleaned of what a browser could run or load unasked, and
 //! read as text where a title needs it.
 
-use std::borrow::Cow;
-
 use ammonia::UrlRelative;
 use url::Url;
 
@@ -12,102 +10,67 @@ use super::parse::web_url;
 /// handlers, frames and `javascript:` URLs. Relative links and images become absolute. The cleaned
 /// markup holds no NUL, which PostgreSQL refuses, since html5ever drops or replaces every one.
 pub(super) fn sanitize(html: &str, base: &Url) -> String {
-    ammonia::Builder::default()
-        .link_rel(Some("noopener noreferrer nofollow"))
-        .url_relative(UrlRelative::RewriteWithBase(base.clone()))
-        .clean(&framed_links(html, base))
-        .to_string()
+    let cleaned = cleaner(base)
+        .add_tags(["iframe"])
+        .add_tag_attributes("iframe", ["src"])
+        .clean(html)
+        .to_string();
+
+    match framed_links(&cleaned, base) {
+        Some(linked) => cleaner(base).clean(&linked).to_string(),
+        None => cleaned,
+    }
 }
 
-/// Markup with each `<iframe>` whose `src` is a web address replaced by a link to that address. The
-/// cleaner drops frames, so an embedded video would otherwise vanish without a trace. What a frame
-/// holds goes with it, as a browser showing the frame would never show it. The cleaner still reads
-/// the result, so this only has to find frames, not judge what's around them.
-fn framed_links<'a>(html: &'a str, base: &Url) -> Cow<'a, str> {
+fn cleaner(base: &Url) -> ammonia::Builder<'static> {
+    let mut cleaner = ammonia::Builder::default();
+    cleaner
+        .link_rel(Some("noopener noreferrer nofollow"))
+        .url_relative(UrlRelative::RewriteWithBase(base.clone()));
+
+    cleaner
+}
+
+/// Cleaned markup with each frame the cleaner kept replaced by a link to its `src`, when that's a web
+/// address, followed by what the frame held, or `None` when it kept no frame. The cleaner drops
+/// frames, so an embedded video would otherwise vanish without a trace, and a frame written as if it
+/// closed itself holds the rest of the article. What this returns still holds a frame's raw text, so
+/// it must be cleaned again.
+///
+/// The cleaner writes a `<` in text and in attribute values as `&lt;` and a `"` in a value as `&quot;`,
+/// so in what it writes `<iframe` starts a frame and nothing else, and a frame's raw text, which it
+/// doesn't escape, ends at the first `</iframe>`.
+fn framed_links(cleaned: &str, base: &Url) -> Option<String> {
     const OPEN: &str = "<iframe";
-    const CLOSE: &str = "</iframe";
+    const CLOSE: &str = "</iframe>";
+    const SRC: &str = r#" src=""#;
 
-    let (mut linked, mut copied, mut from) = (String::new(), 0, 0);
-    while let Some(at) = find_ignoring_case(html, OPEN, from) {
-        let after_name = at + OPEN.len();
-        from = after_name;
-        if !html[after_name..].starts_with(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>') {
-            continue;
-        }
-        let (src, tag_length) = frame_source(&html[after_name..]);
-        let end = find_ignoring_case(html, CLOSE, after_name + tag_length).map_or(html.len(), |close| {
-            html[close..].find('>').map_or(html.len(), |gt| close + gt + 1)
-        });
+    let mut rest = cleaned;
+    let mut linked = String::new();
+    while let Some(at) = rest.find(OPEN) {
+        let held = at + rest[at..].find('>').map_or(rest.len() - at, |gt| gt + 1);
+        let close = held + rest[held..].find(CLOSE).unwrap_or(rest.len() - held);
+        let tag = &rest[at..held];
+        let src = tag
+            .find(SRC)
+            .map(|start| &tag[start + SRC.len()..])
+            .and_then(|value| value.split_once('"'))
+            .and_then(|(src, _)| web_url(&decoded(src), base));
 
-        linked.push_str(&html[copied..at]);
-        if let Some(url) = src.and_then(|src| web_url(&decoded(src), base)) {
+        linked.push_str(&rest[..at]);
+        if let Some(url) = src {
             let href = ammonia::clean_text(url.as_str());
             linked.push_str(&format!(r#"<a href="{href}">{href}</a>"#));
         }
-        (copied, from) = (end, end);
+        linked.push_str(&rest[held..close]);
+        rest = &rest[(close + CLOSE.len()).min(rest.len())..];
     }
-    if copied == 0 {
-        return Cow::Borrowed(html);
+    if rest.len() == cleaned.len() {
+        return None;
     }
-    linked.push_str(&html[copied..]);
+    linked.push_str(rest);
 
-    Cow::Owned(linked)
-}
-
-/// Where ASCII `needle` next starts in `haystack`, at `from` or later, in any case.
-fn find_ignoring_case(haystack: &str, needle: &str, from: usize) -> Option<usize> {
-    haystack.as_bytes()[from..]
-        .windows(needle.len())
-        .position(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
-        .map(|at| from + at)
-}
-
-/// The raw `src` of a start tag whose name was just read, and the length of the rest of the tag.
-fn frame_source(tag: &str) -> (Option<&str>, usize) {
-    let bytes = tag.as_bytes();
-    let skip = |at: &mut usize, skipped: fn(u8) -> bool| {
-        while bytes.get(*at).is_some_and(|byte| skipped(*byte)) {
-            *at += 1;
-        }
-    };
-    let (mut at, mut src) = (0, None);
-    loop {
-        skip(&mut at, |byte| byte.is_ascii_whitespace() || byte == b'/');
-        match bytes.get(at) {
-            None => return (src, at),
-            Some(b'>') => return (src, at + 1),
-            Some(_) => {}
-        }
-        let name_start = at;
-        skip(&mut at, |byte| {
-            !byte.is_ascii_whitespace() && !matches!(byte, b'=' | b'>' | b'/')
-        });
-        let name = &tag[name_start..at];
-        skip(&mut at, |byte| byte.is_ascii_whitespace());
-        if bytes.get(at) != Some(&b'=') {
-            continue;
-        }
-        at += 1;
-        skip(&mut at, |byte| byte.is_ascii_whitespace());
-        let value = match bytes.get(at) {
-            Some(&quote @ (b'"' | b'\'')) => {
-                let start = at + 1;
-                let end = tag[start..]
-                    .find(char::from(quote))
-                    .map_or(tag.len(), |end| start + end);
-                at = (end + 1).min(tag.len());
-                &tag[start..end]
-            }
-            _ => {
-                let start = at;
-                skip(&mut at, |byte| !byte.is_ascii_whitespace() && byte != b'>');
-                &tag[start..at]
-            }
-        };
-        if src.is_none() && name.eq_ignore_ascii_case("src") {
-            src = Some(value);
-        }
-    }
+    Some(linked)
 }
 
 /// What an entry too long to keep shows instead: a note, and a link to the entry when it has one.
