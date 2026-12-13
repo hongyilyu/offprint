@@ -126,7 +126,7 @@ struct Source<'a> {
     now: Timestamp,
     feed_type: FeedType,
     rss: bool,
-    /// The feed's own authors, which an Atom entry without any inherits (RFC 4287 §4.2.1).
+    /// The feed's own authors, which an entry without any inherits.
     authors: Vec<Person>,
 }
 
@@ -170,12 +170,7 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
 
     ParsedEntry {
         source_item_key,
-        author: match (&entry.authors[..], feed_type) {
-            ([], FeedType::Atom) => authors,
-            _ => &entry.authors,
-        }
-        .iter()
-        .find_map(|person| byline(person, feed_type)),
+        author: author(&entry, feed_type, authors),
         url: url.map(String::from),
         title: entry.title.map(|title| plain_text(&title, *rss)).unwrap_or_default(),
         content_html,
@@ -258,6 +253,22 @@ fn capped(key: String) -> String {
     }
 
     format!("sha256:{}", hex::encode(Sha256::digest(&key)))
+}
+
+/// An entry's byline: its own author's, else its own media credit's, such as an item's
+/// `<itunes:author>`, else the feed's. Atom says an entry without an author has the feed's (RFC 4287
+/// §4.2.1), and podcast apps read an RSS channel's `<itunes:author>` the same way.
+fn author(entry: &model::Entry, feed_type: &FeedType, feed_authors: &[Person]) -> Option<String> {
+    let named = |people: &[Person]| people.iter().find_map(|person| byline(person, feed_type));
+    let credited = || {
+        entry
+            .media
+            .iter()
+            .flat_map(|media| &media.credits)
+            .find_map(|credit| Some(without_nul(credit.entity.trim())).filter(|name| !name.is_empty()))
+    };
+
+    named(&entry.authors).or_else(credited).or_else(|| named(feed_authors))
 }
 
 /// The name to show for a person. feed-rs files an RSS `<author>` as a person named "author" whose

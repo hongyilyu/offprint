@@ -50,6 +50,44 @@ fn rss_2_entries_keep_their_guids_and_come_oldest_first() {
 }
 
 #[test]
+fn an_rss_item_without_an_author_takes_its_itunes_author_and_then_the_channels() {
+    let podcast = r#"<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:dc="http://purl.org/dc/elements/1.1/">
+        <channel><title>Cast</title><itunes:author>Channel Cast</itunes:author><managingEditor>editor@cast.example.org (Ed)</managingEditor>
+        <item><guid>1</guid><itunes:author>Item Host</itunes:author><enclosure url="https://cast.example.org/1.mp3" type="audio/mpeg" length="1"/></item>
+        <item><guid>2</guid><dc:creator>Writer</dc:creator><itunes:author>Host</itunes:author></item>
+        <item><guid>3</guid></item>
+        </channel></rss>"#;
+    let edited = r#"<rss version="2.0"><channel><title>News</title><managingEditor>editor@news.example.org (Ed)</managingEditor>
+        <webMaster>web@news.example.org</webMaster><item><guid>1</guid></item></channel></rss>"#;
+    let rdf = r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+        <channel rdf:about="https://rdf.example.org/"><title>RDF</title><link>https://rdf.example.org/</link><dc:creator>朝日新聞社</dc:creator></channel>
+        <item rdf:about="https://rdf.example.org/1"><title>One</title><link>https://rdf.example.org/1</link></item></rdf:RDF>"#;
+    let bylines = |body: &str, url: &str| -> Vec<(String, Option<String>)> {
+        let mut entries = parsed_body(body, url).entries;
+        entries.sort_by(|a, b| a.source_item_key.cmp(&b.source_item_key));
+        entries
+            .into_iter()
+            .map(|entry| (entry.source_item_key, entry.author))
+            .collect()
+    };
+    let byline = |key: &str, author: Option<&str>| (key.to_owned(), author.map(str::to_owned));
+
+    assert_eq!(
+        bylines(podcast, "https://cast.example.org/rss"),
+        [
+            byline("1", Some("Item Host")),
+            byline("2", Some("Writer")),
+            byline("3", Some("Channel Cast"))
+        ]
+    );
+    assert_eq!(bylines(edited, "https://news.example.org/rss"), [byline("1", None)]);
+    assert_eq!(
+        bylines(rdf, "https://rdf.example.org/index.rdf"),
+        [byline("https://rdf.example.org/1", Some("朝日新聞社"))]
+    );
+}
+
+#[test]
 fn bylines_come_from_the_name_a_feed_gives_not_from_its_format() {
     let rss = r#"<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>R</title>
         <item><guid>1</guid><author>bob@example.org</author></item>
