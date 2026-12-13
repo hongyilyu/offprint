@@ -233,7 +233,7 @@ async fn a_revoked_app_password_stops_its_token_working(app: Application) -> lar
 }
 
 #[laravel::test]
-async fn the_bare_api_prefix_and_wrong_methods_get_api_errors_not_html(app: Application) -> laravel::Result<()> {
+async fn unknown_reader_api_requests_get_api_errors_not_html(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let auth = sign_in(&app, &user).await;
 
