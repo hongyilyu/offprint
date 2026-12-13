@@ -256,8 +256,10 @@ async fn edit_tag_ignores_unknown_tags_and_ids_and_never_touches_another_account
     Ok(())
 }
 
+// The test database is one pinned connection inside one transaction, so these requests reach Postgres one
+// after another: this proves the upsert path never conflicts, and the live-server check proves concurrency.
 #[laravel::test]
-async fn concurrent_edits_of_the_same_entries_all_succeed(app: Application) -> laravel::Result<()> {
+async fn repeated_edits_of_the_same_entries_never_conflict(app: Application) -> laravel::Result<()> {
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;
     let t = app.get("/reader/api/0/token").reader(&auth).await.text();

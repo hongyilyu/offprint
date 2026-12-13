@@ -69,7 +69,26 @@ async fn read_count(user: &User, ids: &[i64]) -> i64 {
 }
 
 #[laravel::test]
-async fn one_edit_tag_marks_a_thousand_items_and_skips_unsubscribed_ones(app: Application) -> laravel::Result<()> {
+async fn one_edit_tag_marks_all_thousand_subscribed_items(app: Application) -> laravel::Result<()> {
+    let batch = batch(&app).await;
+    let t = action_token(&app, &batch.auth).await;
+    assert_eq!(batch.own.len(), 1_000);
+
+    let response = app
+        .post("/reader/api/0/edit-tag")
+        .reader(&batch.auth)
+        .form_body(format!("T={t}&{}&a={READ}", long_ids(&batch.own)))
+        .await;
+
+    response.assert_ok();
+    assert_eq!(response.text(), "OK");
+    assert_eq!(read_count(&batch.user, &batch.own).await, 1_000);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn one_edit_tag_skips_unsubscribed_items_among_a_thousand(app: Application) -> laravel::Result<()> {
     let batch = batch(&app).await;
     let t = action_token(&app, &batch.auth).await;
     let ids: Vec<i64> = batch.own[..990].iter().chain(&batch.foreign).copied().collect();
