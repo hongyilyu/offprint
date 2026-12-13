@@ -28,8 +28,9 @@ impl Form {
         Self(pairs(request.content().map_or(&[][..], |body| body.as_ref())).collect())
     }
 
+    /// The first value of a single-valued field, trimmed, since Newsboat ends its last field with `\n`.
     pub fn first<'a>(&'a self, key: &'a str) -> Option<&'a str> {
-        self.all(key).next()
+        self.all(key).next().map(str::trim)
     }
 
     pub fn all<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> {
@@ -56,7 +57,7 @@ pub fn action_token(auth_token: &str) -> String {
 /// accepted: the auth header already proves the caller, and Newsboat keeps sending `T=` for the rest of
 /// its run once a single `/token` call fails.
 pub fn accepts_action_token(sent: Option<&str>, auth_token: &str) -> bool {
-    match sent.map(str::trim).unwrap_or_default() {
+    match sent.unwrap_or_default() {
         "" | "x" => true,
         sent => bool::from(sent.as_bytes().ct_eq(action_token(auth_token).as_bytes())),
     }

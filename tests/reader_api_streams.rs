@@ -199,6 +199,26 @@ async fn n_defaults_to_twenty_and_zero_means_the_cap(app: Application) -> larave
 }
 
 #[laravel::test]
+async fn single_valued_fields_ignore_surrounding_blanks(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let auth = sign_in(&app, &lib.alice).await;
+    let [_, _, three, four, five] = ids(&lib.items).try_into().unwrap();
+
+    let page = app
+        .get(format!(
+            "/reader/api/0/stream/items/ids?s=%20feed/{}%0A&n=%202%0A&c=%20{five}%20",
+            lib.blog.id
+        ))
+        .reader(&auth)
+        .await;
+
+    assert_eq!(item_refs(&page), [four, three.clone()]);
+    page.assert_json(json!({ "continuation": three }));
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn unreadable_streams_are_bad_requests_and_foreign_feeds_are_empty(app: Application) -> laravel::Result<()> {
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;

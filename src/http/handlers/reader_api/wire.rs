@@ -83,7 +83,7 @@ impl From<Option<Selection>> for Reading {
 /// What a stream request reads: the stream in `s` (or the path) narrowed by every `it` and `xt`,
 /// or `None` when the stream isn't one the API reads.
 pub fn reading(stream: Option<&str>, form: &Form, user_id: i64) -> Option<Reading> {
-    let reading = stream.and_then(|raw| StreamId::parse(raw.trim(), user_id))?.reading()?;
+    let reading = stream.and_then(|raw| StreamId::parse(raw, user_id))?.reading()?;
     let Reading::Entries(selection) = reading else {
         return Some(Reading::Nothing);
     };
@@ -140,7 +140,7 @@ pub fn state_change<'a>(
 /// otherwise `ts` in seconds, milliseconds, microseconds or nanoseconds by its magnitude, through the
 /// end of that unit. `None` when `ts` isn't a number.
 pub fn cutoff(ts: Option<&str>) -> Option<Timestamp> {
-    let ts = ts.map(str::trim).unwrap_or_default();
+    let ts = ts.unwrap_or_default();
     if ts.is_empty() {
         return Some(laravel::now().timestamp());
     }
@@ -162,7 +162,7 @@ pub fn cutoff(ts: Option<&str>) -> Option<Timestamp> {
 
 /// The page a stream request asks for with `n`, `r`, `ot`, `nt` and `c`.
 pub fn window(form: &Form, max_items: usize) -> Window {
-    let limit = match form.first("n").map(|n| n.trim().parse::<i64>()) {
+    let limit = match form.first("n").map(str::parse::<i64>) {
         Some(Ok(n)) if n <= 0 => max_items,
         Some(Ok(n)) => usize::try_from(n).map_or(max_items, |n| n.min(max_items)),
         _ => 20,
@@ -175,7 +175,7 @@ pub fn window(form: &Form, max_items: usize) -> Window {
             .first("nt")
             .and_then(seconds)
             .and_then(|at| at.checked_add(1.second()).ok()),
-        after: form.first("c").and_then(|c| positive_decimal(c.trim())),
+        after: form.first("c").and_then(positive_decimal),
         limit,
     }
 }
@@ -293,7 +293,7 @@ fn truncate(mut content: String) -> String {
 }
 
 fn seconds(raw: &str) -> Option<Timestamp> {
-    Timestamp::from_second(raw.trim().parse().ok()?).ok()
+    Timestamp::from_second(raw.parse().ok()?).ok()
 }
 
 fn positive_decimal(raw: &str) -> Option<i64> {
