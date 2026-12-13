@@ -158,11 +158,19 @@ fn the_first_web_link_wins_even_after_links_of_other_schemes() {
 fn rss_1_atom_and_json_feeds_parse_into_entries() {
     let rdf = parsed("rss1.rdf", "https://rdf.example.org/index.rdf");
     assert_eq!(rdf.title.as_deref(), Some("RDF Site"));
-    let [item] = &rdf.entries[..] else { panic!("{rdf:?}") };
+    let [item, markup] = &rdf.entries[..] else {
+        panic!("{rdf:?}")
+    };
     assert_eq!(item.source_item_key, "https://rdf.example.org/items/1");
     assert_eq!(item.title, "RDF item");
     assert_eq!(item.author.as_deref(), Some("Bob"));
     assert_eq!(item.published_at, at("2026-11-08T09:30:00Z"));
+    assert_eq!(item.content_html, "An item from an RDF feed.");
+    assert_eq!(
+        markup.content_html,
+        r#"<p>Debian 13 (codename <q>trixie</q>) — <a href="https://rdf.example.org/x" rel="noopener noreferrer nofollow">read more</a></p>"#,
+        "an RSS 1.0 description is HTML, as in RSS 2.0"
+    );
 
     let atom = parsed("atom.xml", "https://atom.example.org/feed.atom");
     assert_eq!(atom.title.as_deref(), Some("Atom Journal"));

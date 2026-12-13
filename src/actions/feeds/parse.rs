@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fmt;
 
 use ammonia::UrlRelative;
-use feed_rs::model::{self, Link, Text};
+use feed_rs::model::{self, FeedType, Link, Text};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use sha2::{Digest, Sha256};
@@ -50,11 +50,19 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
         .and_then(|site| Url::parse(site).ok())
         .unwrap_or_else(|| fetched_from.clone());
 
+    let source = Source {
+        feed_url,
+        fetched_from,
+        site,
+        now,
+        rss: matches!(feed.feed_type, FeedType::RSS0 | FeedType::RSS1 | FeedType::RSS2),
+    };
+
     let mut seen = HashSet::new();
     let mut entries: Vec<ParsedEntry> = feed
         .entries
         .into_iter()
-        .map(|entry| self::entry(entry, feed_url, fetched_from, &site, now))
+        .map(|entry| self::entry(entry, &source))
         .filter(|entry| seen.insert(entry.source_item_key.clone()))
         .collect();
     // Feeds list newest first, so undated entries keep that order reversed...
@@ -71,14 +79,32 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
     })
 }
 
-fn entry(entry: model::Entry, feed_url: &Url, fetched_from: &Url, site: &Url, now: Timestamp) -> ParsedEntry {
+/// What every entry of one parsed document is read against.
+struct Source<'a> {
+    feed_url: &'a Url,
+    fetched_from: &'a Url,
+    site: Url,
+    now: Timestamp,
+    /// RSS 0.9x, 1.0 and 2.0, whose `description` is HTML even where feed-rs types it as plain text,
+    /// as it does for every RSS 1.0 one.
+    rss: bool,
+}
+
+fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
+    let Source {
+        feed_url,
+        fetched_from,
+        site,
+        now,
+        rss,
+    } = source;
     let body = entry
         .content
         .and_then(|content| Some((content.body?, is_html(&content.content_type))))
         .or_else(|| {
             entry
                 .summary
-                .map(|summary| (summary.content, is_html(&summary.content_type)))
+                .map(|summary| (summary.content, *rss || is_html(&summary.content_type)))
         });
     let dated = entry.published.or(entry.updated);
     let source_item_key = key(
@@ -102,7 +128,7 @@ fn entry(entry: model::Entry, feed_url: &Url, fetched_from: &Url, site: &Url, no
     // A date more than a day ahead is dropped rather than capped, so it can't move with the clock.
     let published_at = dated
         .and_then(|at| Timestamp::from_microsecond(at.timestamp_micros()).ok())
-        .filter(|at| (Timestamp::UNIX_EPOCH..=now + 24.hours()).contains(at));
+        .filter(|at| (Timestamp::UNIX_EPOCH..=*now + 24.hours()).contains(at));
 
     ParsedEntry {
         source_item_key,
