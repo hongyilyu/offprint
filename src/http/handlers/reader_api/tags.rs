@@ -59,12 +59,12 @@ pub async fn update(Authenticated(user): Authenticated<User>, request: Request) 
 /// already gone.
 ///
 /// NetNewsWire sends `s` last and without percent-encoding it, so the decoded form misreads a name
-/// with `&`, `+` or `%`: `News & Politics` decodes as `News `. The raw rest of the body is tried first,
-/// and decoded names are only trimmed of a line break, so a misread never matches another folder.
+/// with `&`, `+` or `%`: `News & Politics` decodes as `News `. When the raw rest of the body names one
+/// of the account's label streams, that name alone is deleted, so repeating the request, or sending it
+/// after another device deleted the folder, can't delete the folder its decoding names instead.
 pub async fn destroy(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
-    if let Ok(Some(name)) = label(unencoded_stream(&request), user.id)
-        && folders::delete(user.id, &[&name]).await? > 0
-    {
+    if let Ok(Some(name)) = label(unencoded_stream(&request), user.id) {
+        folders::delete(user.id, &[&name]).await?;
         return Ok(ok());
     }
 
@@ -87,8 +87,8 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, request: Request)
     Ok(ok())
 }
 
-/// The raw rest of the body from the value of its first `s` field, which is exactly `s` as NetNewsWire
-/// sends it, last and undecoded.
+/// The raw rest of the body from the value of its first `s` field, when that's the body's last field,
+/// as NetNewsWire sends it. A later `s` or `T` field marks a client that encodes its values.
 fn unencoded_stream(request: &Request) -> Option<&str> {
     let body = std::str::from_utf8(request.content()?).ok()?;
     let start = if body.starts_with("s=") {
@@ -96,6 +96,7 @@ fn unencoded_stream(request: &Request) -> Option<&str> {
     } else {
         body.find("&s=")? + 1
     };
+    let rest = body[start + 2..].trim_end_matches(['\r', '\n']);
 
-    Some(body[start + 2..].trim_end_matches(['\r', '\n']))
+    (!rest.contains("&s=") && !rest.contains("&T=")).then_some(rest)
 }

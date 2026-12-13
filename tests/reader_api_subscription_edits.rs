@@ -522,10 +522,12 @@ async fn disable_tag_deletes_folders_and_leaves_their_feeds_unfiled(app: Applica
         "s=feed/1",
         "s=user/-/state/com.google/starred",
         "s=user/-/label/Empty&s=feed/1",
-        "s=user/-/label/Bad%00Name",
+        "s=user%2F-%2Flabel%2FBad%00Name",
+        "s=user/-/label/Bad\0Name",
     ] {
         assert_bad_request(&alice.post("disable-tag", body).await, body);
     }
+    assert_ok_body(&alice.post("disable-tag", "s=user/-/label/Bad%00Name").await);
 
     Ok(())
 }
@@ -535,7 +537,17 @@ async fn disable_tag_deletes_the_folder_netnewswire_names_unencoded_and_never_it
     app: Application,
 ) -> laravel::Result<()> {
     let alice = User::factory().create().await?;
-    for name in ["News", "News & Politics", "C", "C++", "Café", "Caf%C3%A9", "100%"] {
+    for name in [
+        "News",
+        "News & Politics",
+        "C",
+        "C++",
+        "Café",
+        "Caf%C3%A9",
+        "100%",
+        "A B",
+        "A+B",
+    ] {
         create!(Folder {
             user: &alice,
             name: name
@@ -555,19 +567,25 @@ async fn disable_tag_deletes_the_folder_netnewswire_names_unencoded_and_never_it
     };
 
     for (raw, left) in [
-        ("News & Politics", vec!["100%", "C", "C++", "Caf%C3%A9", "Café", "News"]),
-        ("C++", vec!["100%", "C", "Caf%C3%A9", "Café", "News"]),
-        ("Caf%C3%A9", vec!["100%", "C", "Café", "News"]),
-        ("100%", vec!["C", "Café", "News"]),
-        ("News & Politics", vec!["C", "Café", "News"]),
-        ("C++", vec!["C", "Café", "News"]),
+        (
+            "News & Politics",
+            vec!["100%", "A B", "A+B", "C", "C++", "Caf%C3%A9", "Café", "News"],
+        ),
+        ("C++", vec!["100%", "A B", "A+B", "C", "Caf%C3%A9", "Café", "News"]),
+        ("Caf%C3%A9", vec!["100%", "A B", "A+B", "C", "Café", "News"]),
+        ("Caf%C3%A9", vec!["100%", "A B", "A+B", "C", "Café", "News"]),
+        ("A+B", vec!["100%", "A B", "C", "Café", "News"]),
+        ("A+B", vec!["100%", "A B", "C", "Café", "News"]),
+        ("100%", vec!["A B", "C", "Café", "News"]),
+        ("News & Politics", vec!["A B", "C", "Café", "News"]),
+        ("C++", vec!["A B", "C", "Café", "News"]),
     ] {
-        assert_ok_body(&client.post("disable-tag", format!("s=user/-/label/{raw}")).await);
+        assert_ok_body(&client.post("disable-tag", format!("T=x&s=user/-/label/{raw}")).await);
         assert_eq!(folders().await, left, "after deleting {raw:?} as NetNewsWire sends it");
     }
 
     assert_ok_body(&client.post("disable-tag", "s=user%2F-%2Flabel%2FCaf%C3%A9").await);
-    assert_eq!(folders().await, ["C", "News"]);
+    assert_eq!(folders().await, ["A B", "C", "News"]);
 
     Ok(())
 }
