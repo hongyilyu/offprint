@@ -41,7 +41,7 @@ pub struct ParsedEntry {
 /// redirects, keying each entry by its publisher's id, its link, or a hash of what it says, and
 /// sanitizing its HTML.
 pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) -> Result<ParsedFeed, String> {
-    if nests_deeper_than(body, MAX_XML_DEPTH) {
+    if is_xml(body) && nests_deeper_than(body, MAX_XML_DEPTH) {
         return Err(format!(
             "the response isn't a feed: its XML nests more than {MAX_XML_DEPTH} elements deep"
         ));
@@ -193,12 +193,22 @@ fn key(id: &str, link: Option<&str>, title: &str, published_micros: Option<i64>,
     format!("sha256:{}", hex::encode(digest))
 }
 
+/// Whether feed-rs reads the body as XML, which it decides by whether a `<` comes before any `{`. JSON
+/// needs no depth check: serde_json stops at 128 levels itself.
+fn is_xml(body: &[u8]) -> bool {
+    body.iter().find(|byte| matches!(byte, b'<' | b'{')) == Some(&b'<')
+}
+
 /// Whether an XML document opens more than `max` elements inside one another, read without recursion.
-/// Anything the reader can't read is left for feed-rs to refuse.
+/// It reads with feed-rs's settings and steps over every error it can, as feed-rs does when an error
+/// falls inside text it reads, so it counts every element feed-rs could descend into. An error it
+/// can't step over counts as too deep.
 fn nests_deeper_than(body: &[u8], max: usize) -> bool {
     let mut reader = quick_xml::Reader::from_reader(body);
+    reader.config_mut().expand_empty_elements = true;
     let mut depth = 0_usize;
     loop {
+        let position = reader.buffer_position();
         match reader.read_event() {
             Ok(Event::Start(_)) => {
                 depth += 1;
@@ -206,9 +216,11 @@ fn nests_deeper_than(body: &[u8], max: usize) -> bool {
                     return true;
                 }
             }
-            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
-            Ok(Event::Eof) | Err(_) => return false,
+            Ok(Event::End(_)) => depth -= 1,
+            Ok(Event::Eof) => return false,
             Ok(_) => {}
+            Err(_) if reader.buffer_position() > position => {}
+            Err(_) => return true,
         }
     }
 }
