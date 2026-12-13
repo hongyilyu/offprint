@@ -165,3 +165,13 @@ fn a_json_feed_item_with_a_numeric_id_is_keyed_by_it_as_text() {
     assert_eq!(keys, ["1.5", "12345", "https://numbers.example.org/none", "text"]);
     assert!(parse(mismatched.as_bytes(), &url, &url, now()).is_err());
 }
+
+#[test]
+fn a_json_feed_that_starts_with_a_byte_order_mark_parses() {
+    let body = "\u{feff} {\"version\":\"https://jsonfeed.org/version/1.1\",\"title\":\"Marked\",\"items\":[{\"id\":\"1\",\"content_text\":\"hi\"}]}";
+
+    let feed = parsed_body(body, "https://bom.example.org/feed.json");
+
+    assert_eq!(feed.title.as_deref(), Some("Marked"));
+    assert_eq!(feed.entries.len(), 1);
+}

@@ -8,21 +8,18 @@ use quick_xml::events::Event;
 use quick_xml::reader::Reader;
 use serde_json::Value;
 
-/// The body as feed-rs should read it: a JSON Feed with its numeric item ids as text, and an XML
-/// document as well-formed as `well_formed` makes it.
+const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
+
+/// The body as feed-rs should read it: a JSON Feed without a byte order mark, which serde_json
+/// refuses, and with its numeric item ids as text, and an XML document as well-formed as
+/// `well_formed` makes it.
 pub fn body(body: &[u8]) -> Cow<'_, [u8]> {
-    match first_byte(body) {
-        Some(b'{') => json_ids_as_text(body).map_or(Cow::Borrowed(body), Cow::Owned),
+    let unmarked = body.strip_prefix(BYTE_ORDER_MARK).unwrap_or(body);
+    match trim_start(unmarked).first() {
+        Some(b'{') => json_ids_as_text(unmarked).map_or(Cow::Borrowed(unmarked), Cow::Owned),
         Some(b'<') => well_formed(body),
         _ => Cow::Borrowed(body),
     }
-}
-
-/// The first byte after a UTF-8 byte order mark and any whitespace.
-fn first_byte(body: &[u8]) -> Option<u8> {
-    trim_start(body.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(body))
-        .first()
-        .copied()
 }
 
 /// An XML document that declares UTF-8 or no encoding as valid UTF-8, with U+FFFD for each byte
