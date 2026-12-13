@@ -18,12 +18,13 @@
 
 Everything runs on a private network. Only the app port is published, on 127.0.0.1, and neither the
 database nor the private feed's server is published. The containers, the network and the volume this run
-created are removed at the end, also on failure, and nothing else is.
+created are removed at the end, also on failure, and nothing else is. The database's volume is unnamed,
+so a run never mounts or removes an existing one.
 
   OFFPRINT_IMAGE     image to test (default offprint:latest, from `docker build -t offprint .`)
-  OFFPRINT_PREFIX    prefix of every container, network and volume name (default offprint-acceptance-
-                     and six random hex digits, so concurrent runs never share a name)
-  OFFPRINT_PORT      host port on 127.0.0.1 (default 18400)
+  OFFPRINT_PREFIX    prefix of every container and network name (default offprint-acceptance- and six
+                     random hex digits, so concurrent runs never share a name)
+  OFFPRINT_PORT      host port on 127.0.0.1 (default 18400); concurrent runs each need their own
   OFFPRINT_FEED      public feed to subscribe to (default https://xkcd.com/atom.xml)
   OFFPRINT_SLOW_URL  public URL that takes seconds to answer, so a poll holds the lock (default
                      https://httpbin.org/delay/10)
@@ -52,7 +53,7 @@ SLOW_URL = os.environ.get("OFFPRINT_SLOW_URL", "https://httpbin.org/delay/10")
 
 BASE = f"http://127.0.0.1:{PORT}"
 CONTAINER_PORT = 8080
-NETWORK, VOLUME, DB, FIXTURE = f"{PREFIX}net", f"{PREFIX}pgdata", f"{PREFIX}db", f"{PREFIX}fixture"
+NETWORK, DB, FIXTURE = f"{PREFIX}net", f"{PREFIX}db", f"{PREFIX}fixture"
 READ = "user/-/state/com.google/read"
 STARRED = "user/-/state/com.google/starred"
 SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "actions", "feeds", "mod.rs")
@@ -83,10 +84,11 @@ def run():
     }
 
     step("start PostgreSQL 18 on a private network, unpublished")
-    create("network", "create", NETWORK)
-    create("volume", "create", VOLUME)
-    create(
-        "run", "-d", "--name", DB, "--network", NETWORK, "-v", f"{VOLUME}:/var/lib/postgresql",
+    create("network", NETWORK)
+    # `docker volume create NAME` succeeds when NAME already exists, so a named volume could be someone else's...
+    volume = create("volume")
+    run_container(
+        "--name", DB, "--network", NETWORK, "-v", f"{volume}:/var/lib/postgresql",
         "-e", f"POSTGRES_PASSWORD={db_password}", "-e", "POSTGRES_DB=offprint",
         "postgres:18-alpine", "postgres", "-c", "log_line_prefix=%m [%p] %h ",
     )
@@ -212,8 +214,8 @@ def private_feed(native):
         body.write('<rss version="2.0"><channel><title>Private</title><item><guid>private</guid>'
                    "<title>Private</title></item></channel></rss>")
     os.chmod(os.path.join(directory, "feed.xml"), 0o644)
-    create("run", "-d", "--name", FIXTURE, "--network", NETWORK, "-v", f"{directory}:/usr/share/nginx/html:ro",
-           "nginx:alpine")
+    run_container("--name", FIXTURE, "--network", NETWORK, "-v", f"{directory}:/usr/share/nginx/html:ro",
+                  "nginx:alpine")
     address = container_ip(FIXTURE)
     print(f"  ports of {FIXTURE}: {docker('port', FIXTURE).strip() or 'none published'}")
     reachable = wait_for(lambda: subprocess.run(
@@ -250,7 +252,7 @@ def serve(env, suffix):
 
 def serve_detached(env, suffix, publish=False):
     ports = ["-p", f"127.0.0.1:{PORT}:{CONTAINER_PORT}"] if publish else []
-    create("run", "-d", "--name", name(suffix), "--network", NETWORK, *env_args(env), *ports, IMAGE)
+    run_container("--name", name(suffix), "--network", NETWORK, *env_args(env), *ports, IMAGE)
 
 
 def app_command(env, *args):
@@ -455,11 +457,20 @@ def docker(*args, stderr=False):
     return result.stdout + (result.stderr if stderr else "")
 
 
-def create(*args):
-    """Run a `docker` command that creates a container, network or volume, and remember it for teardown."""
-    made = docker(*args).strip()
-    CREATED.append(("container" if args[0] == "run" else args[0], made))
+def create(kind, *args):
+    """`docker <kind> create`, remembering what Docker returns for teardown. A container or network name
+    that is taken fails the command, so the run never claims what another made."""
+    made = docker(kind, "create", *args).strip()
+    CREATED.append((kind, made))
     return made
+
+
+def run_container(*args):
+    """`docker run -d` in two steps, so a container that is created but can't start, as when its port is
+    taken, is still removed."""
+    container = create("container", *args)
+    docker("start", container)
+    return container
 
 
 def teardown():
