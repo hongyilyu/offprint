@@ -84,17 +84,22 @@ async fn every_scope_counts_lists_and_marks_the_same_unread_entries(app: Applica
             .filter(|tag| tag["type"] == "folder")
             .map(|tag| tag["id"].as_str().unwrap().to_owned())
             .collect::<Vec<_>>();
-        let counted_scopes = feeds.into_iter().chain(folders).chain([READING_LIST.to_owned()]);
-
-        let mut scopes = 0;
-        for (scope, counted) in counted_scopes
+        let mut scopes: Vec<(String, Option<i64>)> = feeds
+            .into_iter()
+            .chain(folders)
+            .chain([READING_LIST.to_owned()])
             .map(|scope| {
                 let count = counts.get(&scope).copied();
-                assert!(count.is_some(), "{scope} has no unread count for {}", user.email);
                 (scope, count)
             })
-            .chain([(STARRED.to_owned(), None)])
-        {
+            .collect();
+        for (scope, count) in &scopes {
+            assert!(count.is_some(), "{scope} has no unread count for {}", user.email);
+        }
+        scopes.push((STARRED.to_owned(), None));
+        assert_eq!(scopes.len(), if user.id == alice.id { 6 } else { 4 });
+
+        for (scope, counted) in scopes {
             let unread: BTreeSet<i64> = item_refs(
                 &app.get(format!("/reader/api/0/stream/items/ids?n=10000&s={scope}&xt={READ}"))
                     .reader(&auth)
@@ -120,9 +125,7 @@ async fn every_scope_counts_lists_and_marks_the_same_unread_entries(app: Applica
             assert_eq!(marked, unread, "{scope} for {}", user.email);
 
             restore(user, &before).await;
-            scopes += 1;
         }
-        assert_eq!(scopes, if user.id == alice.id { 6 } else { 4 });
     }
 
     Ok(())
