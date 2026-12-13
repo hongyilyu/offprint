@@ -3,6 +3,8 @@
 
 use std::borrow::Cow;
 
+use quick_xml::events::Event;
+use quick_xml::reader::Reader;
 use serde_json::Value;
 
 /// The body as feed-rs should read it: a JSON Feed with its numeric item ids as text, and an XML
@@ -44,23 +46,14 @@ fn well_formed(body: &[u8]) -> Cow<'_, [u8]> {
 
 /// Whether an XML document declares UTF-8 or no encoding at all, which XML reads as UTF-8.
 fn declares_utf8(body: &[u8]) -> bool {
-    let body = trim_start(body.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(body));
-    let Some(declaration) = body.strip_prefix(b"<?xml") else {
+    let Ok(Event::Decl(declaration)) = Reader::from_reader(body).read_event() else {
         return true;
     };
-    let declaration = &declaration[..find(declaration, b"?>").unwrap_or(declaration.len())];
-    let Some(at) = find(declaration, b"encoding") else {
-        return true;
-    };
-    let Some(value) = trim_start(&declaration[at + b"encoding".len()..]).strip_prefix(b"=") else {
-        return true;
-    };
-    let Some((&quote, value)) = trim_start(value).split_first() else {
-        return true;
-    };
-    let name = &value[..value.iter().position(|byte| *byte == quote).unwrap_or(value.len())];
 
-    name.eq_ignore_ascii_case(b"utf-8") || name.eq_ignore_ascii_case(b"utf8")
+    declaration
+        .encoding()
+        .and_then(Result::ok)
+        .is_none_or(|name| name.eq_ignore_ascii_case(b"utf-8") || name.eq_ignore_ascii_case(b"utf8"))
 }
 
 /// The document with each `&` that starts no reference written `&amp;`, and each `&` inside an Atom
@@ -69,27 +62,39 @@ fn declares_utf8(body: &[u8]) -> bool {
 /// feed-rs rebuilds such a construct's markup from what it decoded, so its `&lt;code&gt;` would
 /// become a live `<code>` and an escaped `&quot;` would end an attribute early. Escaped once more,
 /// the rebuilt markup holds the references as written.
+///
+/// It reads the document with quick-xml as feed-rs does, but with lone `&`s allowed, so it escapes
+/// exactly the `&`s of the text and tags feed-rs reads, and none in a comment, CDATA, a processing
+/// instruction or the document type. Like feed-rs, it reads on past an error quick-xml recovers
+/// from, such as an end tag that closes the wrong element, and copies the rest as it is once one
+/// stops the reading.
 fn escaped(xml: &[u8]) -> Option<Vec<u8>> {
+    let mut reader = Reader::from_reader(xml);
+    let config = reader.config_mut();
+    config.expand_empty_elements = true;
+    config.trim_markup_names_in_closing_tags = true;
+    config.allow_dangling_amp = true;
+
     let mut edits = Edits::of(xml);
     let mut xhtml: Option<Xhtml> = None;
-    let mut at = 0;
-    while let Some(found) = xml[at..].iter().position(|byte| matches!(byte, b'<' | b'&')) {
-        let start = at + found;
-        at = if xml[start] == b'&' {
-            escape(&mut edits, xml, start, xhtml.is_some());
-            start + 1
-        } else if let Some(length) = unparsed(&xml[start..]) {
-            start + length
-        } else if let Some(tag) = Tag::read(&xml[start..]) {
-            let end = start + tag.length;
-            for ampersand in (start..end).filter(|at| xml[*at] == b'&') {
-                escape(&mut edits, xml, ampersand, xhtml.is_some());
+    let mut start = 0;
+    loop {
+        let event = reader.read_event();
+        let end = usize::try_from(reader.buffer_position()).expect("a position within the document");
+        match event {
+            Ok(Event::Text(_) | Event::GeneralRef(_) | Event::Start(_) | Event::End(_)) => {
+                for ampersand in (start..end).filter(|at| xml[*at] == b'&') {
+                    escape(&mut edits, xml, ampersand, xhtml.is_some());
+                }
             }
-            xhtml = Xhtml::after(xhtml, &tag);
-            end
-        } else {
-            start + 1
-        };
+            Ok(Event::Eof) => break,
+            Err(_) if end == start => break,
+            Ok(_) | Err(_) => {}
+        }
+        if let Ok(event) = &event {
+            xhtml = Xhtml::after(xhtml, event);
+        }
+        start = end;
     }
 
     edits.finish()
@@ -105,134 +110,41 @@ fn escape(edits: &mut Edits, xml: &[u8], at: usize, in_xhtml: bool) {
     edits.replace(at, with);
 }
 
-/// The Atom text construct of `type="xhtml"` a scan is inside: its element's name, and how many
+/// The Atom text construct of `type="xhtml"` a reading is inside: its element's name, and how many
 /// elements of that name are open, its own included.
-#[derive(Clone, Copy)]
-struct Xhtml<'a> {
-    name: &'a [u8],
+struct Xhtml {
+    name: Vec<u8>,
     depth: usize,
 }
 
-impl<'a> Xhtml<'a> {
+impl Xhtml {
     const CONSTRUCTS: [&'static [u8]; 5] = [b"title", b"subtitle", b"summary", b"content", b"rights"];
 
-    /// Where a scan is once it has read `tag`.
-    fn after(xhtml: Option<Self>, tag: &Tag<'a>) -> Option<Self> {
-        match xhtml {
-            Some(Self { name, depth }) if tag.name == name => match (tag.closing, tag.self_closing) {
-                (true, _) => (depth > 1).then_some(Self { name, depth: depth - 1 }),
-                (false, true) => xhtml,
-                (false, false) => Some(Self { name, depth: depth + 1 }),
-            },
-            Some(_) => xhtml,
-            None => {
-                let local = tag.name.rsplit(|byte| *byte == b':').next().unwrap_or(tag.name);
-                let opens = !tag.closing
-                    && !tag.self_closing
-                    && Self::CONSTRUCTS.contains(&local)
-                    && tag.attribute(b"type") == Some(b"xhtml");
-                opens.then_some(Self {
-                    name: tag.name,
+    /// Where a reading is once it has read `event`.
+    fn after(xhtml: Option<Self>, event: &Event<'_>) -> Option<Self> {
+        match (xhtml, event) {
+            (Some(Self { name, depth }), Event::Start(tag)) if tag.name().as_ref() == name => {
+                Some(Self { name, depth: depth + 1 })
+            }
+            (Some(Self { name, depth }), Event::End(tag)) if tag.name().as_ref() == name => {
+                (depth > 1).then_some(Self { name, depth: depth - 1 })
+            }
+            (Some(xhtml), _) => Some(xhtml),
+            (None, Event::Start(tag)) => {
+                let opens = Self::CONSTRUCTS.contains(&tag.local_name().as_ref())
+                    && tag
+                        .attributes()
+                        .with_checks(false)
+                        .flatten()
+                        .any(|attribute| attribute.key.as_ref() == b"type" && attribute.value.as_ref() == b"xhtml");
+                opens.then(|| Self {
+                    name: tag.name().as_ref().to_vec(),
                     depth: 1,
                 })
             }
+            (None, _) => None,
         }
     }
-}
-
-/// A start or end tag: its name, and what follows the name up to its `>`.
-struct Tag<'a> {
-    length: usize,
-    name: &'a [u8],
-    closing: bool,
-    self_closing: bool,
-    attributes: &'a [u8],
-}
-
-impl<'a> Tag<'a> {
-    /// The tag `xml` starts with, at its `<`, or `None` when no name follows the `<`.
-    fn read(xml: &'a [u8]) -> Option<Self> {
-        let closing = xml.get(1) == Some(&b'/');
-        let name_start = 1 + usize::from(closing);
-        let first = *xml.get(name_start)?;
-        if !(first.is_ascii_alphabetic() || matches!(first, b'_' | b':') || !first.is_ascii()) {
-            return None;
-        }
-        let name_length = xml[name_start..]
-            .iter()
-            .position(|byte| byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>'))
-            .unwrap_or(xml.len() - name_start);
-        let rest = name_start + name_length;
-        // A quoted value may hold a `>`...
-        let mut quote = None;
-        let end = xml[rest..].iter().position(|&byte| match quote {
-            Some(open) => {
-                if byte == open {
-                    quote = None;
-                }
-                false
-            }
-            None if matches!(byte, b'"' | b'\'') => {
-                quote = Some(byte);
-                false
-            }
-            None => byte == b'>',
-        });
-        let (attributes, length) = match end {
-            Some(end) => (&xml[rest..rest + end], rest + end + 1),
-            None => (&xml[rest..], xml.len()),
-        };
-
-        Some(Self {
-            length,
-            name: &xml[name_start..rest],
-            closing,
-            self_closing: attributes.last() == Some(&b'/'),
-            attributes,
-        })
-    }
-
-    /// The raw value of the attribute named `wanted`.
-    fn attribute(&self, wanted: &[u8]) -> Option<&'a [u8]> {
-        let mut rest = self.attributes;
-        loop {
-            rest = trim_start(rest);
-            let name_length = rest
-                .iter()
-                .position(|byte| byte.is_ascii_whitespace() || matches!(byte, b'=' | b'/'))
-                .unwrap_or(rest.len());
-            let name = &rest[..name_length];
-            let value = trim_start(trim_start(&rest[name_length..]).strip_prefix(b"=")?);
-            let (&quote, value) = value.split_first().filter(|(quote, _)| matches!(quote, b'"' | b'\''))?;
-            let end = value.iter().position(|byte| *byte == quote)?;
-            if name == wanted {
-                return Some(&value[..end]);
-            }
-            rest = &value[end + 1..];
-        }
-    }
-}
-
-/// The length of a section starting at `<` whose text an `&` can't break: a comment, CDATA, a
-/// processing instruction or a document type, whose internal subset declares entities. `None` for
-/// anything else.
-fn unparsed(xml: &[u8]) -> Option<usize> {
-    let sections: [(&[u8], &[u8]); 3] = [(b"<!--", b"-->"), (b"<![CDATA[", b"]]>"), (b"<?", b"?>")];
-    if let Some((open, close)) = sections.into_iter().find(|(open, _)| xml.starts_with(open)) {
-        return Some(find(&xml[open.len()..], close).map_or(xml.len(), |end| open.len() + end + close.len()));
-    }
-    if !xml.starts_with(b"<!") {
-        return None;
-    }
-    // A section that never closes runs to the end, so the next `<!` isn't read through again...
-    let Some(end) = xml.iter().position(|byte| *byte == b'>') else {
-        return Some(xml.len());
-    };
-    if !xml[..end].contains(&b'[') {
-        return Some(end + 1);
-    }
-
-    Some(find(xml, b"]>").map_or(xml.len(), |end| end + 2))
 }
 
 /// Whether the text after an `&` is the rest of a reference: a name, `#` and digits, or `#x` and hex
@@ -316,10 +228,6 @@ impl<'a> Edits<'a> {
 
         Some(self.output)
     }
-}
-
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|window| window == needle)
 }
 
 fn trim_start(bytes: &[u8]) -> &[u8] {
