@@ -117,6 +117,8 @@ Keep exactly one replica running, and leave Serverless (App Sleeping) off. The s
 
 If you set PostgreSQL's `idle_in_transaction_session_timeout`, keep it above 5 minutes. The poller holds its advisory lock in a transaction that stays open while it refreshes a batch, which can take nearly 5 minutes in the worst case, and a shorter timeout would end the lock mid-batch and let another deployment poll the same feeds.
 
+Each minute that refreshes at least one feed logs one `info` line, such as `Polled due feeds feeds=3 failed=1 duration_ms=812`. It names no feed, because a feed's URL can carry its subscriber's credentials. The web reader shows why a feed failed beside it.
+
 `/up` answers 200 once the server has booted, for any `Host`, including Railway's `healthcheck.railway.app`. It doesn't query the database, so a database outage shows up as errors on other pages, not as a failed health check.
 
 ## Security

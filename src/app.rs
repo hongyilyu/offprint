@@ -48,7 +48,7 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_ticks(|ticks, _| {
             ticks
-                .every(60.seconds(), async || feeds::refresh_due_feeds().await.map(drop))
+                .every(60.seconds(), feeds::poll)
                 .name("refresh-due-feeds")
                 .when(|host| host.is_server())
                 .immediately();

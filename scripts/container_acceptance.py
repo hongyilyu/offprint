@@ -11,7 +11,7 @@
      natively and star another in the browser.
   4. Replace the app container: the browser session, the native token, the articles and their state survive.
   5. Start two app containers at once with every feed overdue and one feed slow to answer: the PostgreSQL
-     statement log and pg_locks show one container polling while the other skips.
+     statement log, pg_locks and the app logs show one container polling while the other skips.
   6. Stop the database: `/up` still answers 200, because it checks only that the application booted, while
      the browser session, which lives in PostgreSQL, answers a bare 500.
 
@@ -141,6 +141,9 @@ def run():
     ).strip().split("|")
     check(fetched == "t" and last_error == "" and int(entries) >= 2,
           f"{FEED} was fetched and parsed in the child: {entries} entries, no last_error")
+    psql(f"UPDATE feeds SET next_fetch_at = now() - interval '1 minute' WHERE id = {feed}")
+    lines = wait_for(lambda: polled(name("app-1")), "app-1 to poll the feed, now due, and log it", timeout=90)
+    check("://" not in "".join(lines), f"app-1 logs its poll without a URL: {lines[-1]}")
 
     step("serve a feed on the private network: the outbound guard never fetches it")
     private_feed(native)
@@ -299,7 +302,12 @@ def report_pollers(since, holders):
     check({who for _, who, _ in attempts} == set(addresses.values()), "both containers tried the lock")
     first_round = [who for _, who, _ in due_queries[:1]]
     skipped = set(addresses.values()) - set(first_round)
-    check(len(first_round) == 1 and len(skipped) == 1, f"{first_round[0]} polled; {skipped.pop()} skipped")
+    check(len(first_round) == 1 and len(skipped) == 1, f"{first_round} polled; {skipped} skipped")
+    logged = wait_for(lambda: {who: lines for who in addresses.values() if (lines := polled(who, since))} or None,
+                      "the polling container to log its poll", timeout=90)
+    for who, lines in logged.items():
+        print(f"  {who} logs: {lines[-1]}")
+    check(list(logged) == first_round, f"only {first_round[0]} logs a poll")
 
 
 def database_counts():
@@ -403,6 +411,11 @@ def psql(sql):
 
 def container_ip(container):
     return docker("inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", container).strip()
+
+
+def polled(container, since=None):
+    """The poller's log lines, one for each tick that refreshed a feed."""
+    return [line.strip() for line in docker_logs(container, since).splitlines() if "Polled due feeds" in line]
 
 
 def exists(made, kind="container"):

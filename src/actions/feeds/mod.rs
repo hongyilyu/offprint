@@ -8,6 +8,7 @@ pub mod parse;
 mod repair;
 
 use std::convert::Infallible;
+use std::time::Instant;
 
 use laravel::db::{self, Transaction, col};
 use laravel::prelude::*;
@@ -168,6 +169,27 @@ impl From<FetchError> for Failure {
 pub struct Refreshed {
     pub url: String,
     pub result: Result<(), Failure>,
+}
+
+/// The server's poller tick. Its log line names no feed, because a feed's URL can carry its
+/// subscriber's credentials.
+pub async fn poll() -> laravel::Result<()> {
+    let started = Instant::now();
+    let Some(refreshed) = refresh_due_feeds().await? else {
+        return Ok(());
+    };
+
+    if !refreshed.is_empty() {
+        let failed = refreshed.iter().filter(|feed| feed.result.is_err()).count();
+        tracing::info!(
+            feeds = refreshed.len(),
+            failed,
+            duration_ms = started.elapsed().as_millis() as u64,
+            "Polled due feeds"
+        );
+    }
+
+    Ok(())
 }
 
 /// Refresh a batch of feeds that at least one account subscribes to and that are due or someone asked
