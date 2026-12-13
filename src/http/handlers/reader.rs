@@ -18,7 +18,8 @@ pub fn assets() -> Embedded {
 }
 
 /// The reader's HTML shell, for `/app` and every page under it, so a direct link to any reader page or a
-/// reload loads the app, which then routes on the client.
+/// reload loads the app, which then routes on the client. `no-store` keeps the page out of the browser's
+/// back-forward cache too, so Back after another tab signed the account out can't repaint its page.
 pub async fn show() -> Response {
     let Some(shell) = laravel::embed!("dist/shell").get("index.html") else {
         return (
@@ -31,7 +32,7 @@ pub async fn show() -> Response {
     (
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-cache"),
+            (header::CACHE_CONTROL, "no-store"),
             (header::CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY),
             (header::REFERRER_POLICY, "no-referrer"),
         ],
