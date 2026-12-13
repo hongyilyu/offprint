@@ -8,6 +8,10 @@ can't show what concurrent requests do. This script sends them for real:
   B. 10 pairs of parallel 1,000-id edit-tags, one ascending and one descending.
   C. With a second account, 10 rounds of both accounts quickadding one new URL at once, which must
      leave one feed row with two subscriptions each round.
+  D. With OFFPRINT_REFRESH and OFFPRINT_PSQL, every subscribed feed made due and two `feeds:refresh`
+     processes started at once, of which exactly one must skip because the other holds the poller lock.
+  E. 10 rounds of one account quickadding a feed while unsubscribing from it, and filing a feed in a
+     folder while deleting that folder, none of which may answer 500.
 
 It talks only to a loopback server and reads credentials from the environment:
 
@@ -18,9 +22,12 @@ It talks only to a loopback server and reads credentials from the environment:
   OFFPRINT_PSQL          optional psql command for the server's database, for the deadlock and
                          rollback counts in pg_stat_database before and after, e.g.
                          "docker exec -i offprint-pg psql -U postgres -d offprint_scratch -At"
+  OFFPRINT_REFRESH       optional command that runs `feeds:refresh` against the same database, for
+                         run D, e.g. "target/debug/offprint feeds:refresh"
 """
 
 import ipaddress
+import json
 import os
 import shlex
 import subprocess
@@ -69,12 +76,47 @@ def main():
             rounds.append(race([alice.quickadd(url), bob.quickadd(url)]))
         results = [result for round in rounds for result in round]
         report("C 10 rounds of two accounts quickadding one URL at once", results)
-        shared = sum(len({stream_id(body) for _, body, _ in round}) == 1 for round in rounds)
-        print(f"  rounds where both got the same feed: {shared}/10")
+        shared = sum(same_feed(round) for round in rounds)
+        print(f"  rounds where both quickadds succeeded with the same feed: {shared}/10")
+
+    races = []
+    for round in range(10):
+        url = f"https://feeds.example.org/churn-{int(time.time() * 1000)}-{round}.xml"
+        stream = json.loads(alice.quickadd(url)()[1])["streamId"]
+        races += race([alice.quickadd(url), alice.unsubscribe(stream)])
+        races += race([alice.file(stream, f"Race {round}"), alice.disable(f"Race {round}")])
+    report("E 10 rounds of quickadd against unsubscribe and filing against deleting the folder", races)
 
     after = database_stats()
     if before and after:
         print(f"pg_stat_database deadlocks {before[0]} -> {after[0]}, rollbacks {before[1]} -> {after[1]}")
+
+    if os.environ.get("OFFPRINT_REFRESH"):
+        two_pollers(shlex.split(os.environ["OFFPRINT_REFRESH"]))
+
+
+def two_pollers(command):
+    """Run D: make every subscribed feed due, start two refreshes at once, and expect one to skip."""
+    if not os.environ.get("OFFPRINT_PSQL"):
+        sys.exit("run D needs OFFPRINT_PSQL to make the subscribed feeds due")
+    psql("UPDATE feeds SET next_fetch_at = now() - interval '1 minute' "
+         "WHERE EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = feeds.id)")
+    before = database_stats()
+
+    started = time.monotonic()
+    processes = [subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                 for _ in range(2)]
+    outputs = [process.communicate()[0] for process in processes]
+    elapsed = time.monotonic() - started
+
+    after = database_stats()
+    skipped = sum("Another process is polling" in output for output in outputs)
+    for process, output in zip(processes, outputs):
+        lines = output.strip().splitlines()
+        print(f"D refresh pid {process.pid}: exit {process.returncode}: {lines[-1] if lines else ''}")
+    verdict = "PASS" if skipped == 1 else "FAIL"
+    print(f"D two feeds:refresh at once: {skipped} of 2 skipped ({verdict}), {elapsed:.1f} s, "
+          f"rollbacks {before[1]} -> {after[1]}")
 
 
 class Client:
@@ -91,7 +133,7 @@ class Client:
     def item_ids(self, n):
         query = urllib.parse.urlencode({"n": n, "output": "json", "s": READING_LIST})
         _, text = send(f"{self.base}/reader/api/0/stream/items/ids?{query}", headers=self.headers)
-        return [int(ref.split('"')[0]) for ref in text.split('"id":"')[1:]]
+        return [int(ref["id"]) for ref in json.loads(text)["itemRefs"]]
 
     def single_edit(self, id, read):
         added, removed = (READ, KEPT_UNREAD) if read else (KEPT_UNREAD, READ)
@@ -103,13 +145,30 @@ class Client:
     def quickadd(self, url):
         return self.post("subscription/quickadd", f"T={self.token}&quickadd={urllib.parse.quote(url, safe='')}")
 
+    def unsubscribe(self, stream):
+        return self.post("subscription/edit", f"T={self.token}&s={stream}&ac=unsubscribe")
+
+    def file(self, stream, folder):
+        label = urllib.parse.quote(f"user/-/label/{folder}", safe="")
+        return self.post("subscription/edit", f"T={self.token}&s={stream}&ac=edit&a={label}")
+
+    def disable(self, folder):
+        return self.post("disable-tag", f"T={self.token}&s={urllib.parse.quote(f'user/-/label/{folder}', safe='')}")
+
     def post(self, path, body):
         url = f"{self.base}/reader/api/0/{path}"
         return lambda: send(url, body.encode(), self.headers)
 
 
-def stream_id(body):
-    return body.split('"streamId":"')[1].split('"')[0] if '"streamId":"' in body else None
+def same_feed(round):
+    """Whether every quickadd of the round succeeded with one result and they all name the same feed."""
+    streams = set()
+    for status, body, _ in round:
+        answer = json.loads(body) if status == 200 else {}
+        if answer.get("numResults") != 1 or not answer.get("streamId"):
+            return False
+        streams.add(answer["streamId"])
+    return len(streams) == 1
 
 
 def send(url, body=None, headers=None):
@@ -145,13 +204,16 @@ def report(name, results):
 
 
 def database_stats():
-    command = os.environ.get("OFFPRINT_PSQL")
-    if not command:
+    if not os.environ.get("OFFPRINT_PSQL"):
         return None
-    sql = "SELECT deadlocks, xact_rollback FROM pg_stat_database WHERE datname = current_database()"
-    output = subprocess.run(shlex.split(command), input=sql, capture_output=True, text=True, check=True)
+    output = psql("SELECT deadlocks, xact_rollback FROM pg_stat_database WHERE datname = current_database()")
 
-    return tuple(int(value) for value in output.stdout.strip().split("|"))
+    return tuple(int(value) for value in output.strip().split("|"))
+
+
+def psql(sql):
+    command = shlex.split(os.environ["OFFPRINT_PSQL"])
+    return subprocess.run(command, input=sql, capture_output=True, text=True, check=True).stdout
 
 
 def require_loopback(base):
