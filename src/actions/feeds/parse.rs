@@ -309,10 +309,11 @@ fn paragraphs(text: &str) -> String {
 }
 
 /// A title as plain text: the tags of an HTML title dropped and its entities decoded once. RSS doesn't
-/// say whether a title is HTML, and feed-rs types every one as text, so an RSS title with `&` or `<`
-/// in it is read as HTML, at the cost of a literal `<div>` in a title.
+/// say whether a title is HTML, and feed-rs types every one as text, so an RSS title is read as HTML
+/// only when it holds a character reference or an end tag, as SimplePie decides. `Vec<T>` and `AT&T`
+/// stay as written, at the cost of an RSS title whose only markup is a start tag.
 fn plain_text(text: &Text, rss: bool) -> String {
-    let html = is_html(&text.content_type) || (rss && text.content.contains(['&', '<']));
+    let html = is_html(&text.content_type) || (rss && reads_as_html(&text.content));
     let text = if html {
         // With no tags allowed, the cleaner's output is text whose only escapes are these four...
         ammonia::Builder::empty()
@@ -327,6 +328,31 @@ fn plain_text(text: &Text, rss: bool) -> String {
     };
 
     without_nul(text.split_whitespace().collect::<Vec<_>>().join(" ").as_str())
+}
+
+/// Whether text holds a character reference (`&amp;`, `&#8217;`, `&#x2019;`) or an end tag (`</b>`).
+fn reads_as_html(text: &str) -> bool {
+    let end_tag = text
+        .match_indices("</")
+        .any(|(at, _)| text[at + 2..].starts_with(|c: char| c.is_ascii_alphabetic()));
+
+    end_tag || text.match_indices('&').any(|(at, _)| is_reference(&text[at + 1..]))
+}
+
+/// Whether text after an `&` is the rest of a reference: a name, `#` and digits, or `#x` and hex
+/// digits, ended by `;`.
+fn is_reference(rest: &str) -> bool {
+    let (body, valid): (&str, fn(&char) -> bool) = match rest.strip_prefix('#') {
+        Some(number) => match number.strip_prefix(['x', 'X']) {
+            Some(hex) => (hex, char::is_ascii_hexdigit),
+            None => (number, char::is_ascii_digit),
+        },
+        None if rest.starts_with(|c: char| c.is_ascii_alphabetic()) => (rest, char::is_ascii_alphanumeric),
+        None => return false,
+    };
+    let length = body.chars().take_while(valid).count();
+
+    length > 0 && body[length..].starts_with(';')
 }
 
 /// Whether a media type, such as `text/html` or `application/xhtml+xml`, is markup rather than text.

@@ -226,6 +226,46 @@ fn rss_titles_with_markup_or_entities_become_plain_text() {
 }
 
 #[test]
+fn rss_titles_that_only_mention_a_tag_keep_it() {
+    let url = Url::parse("https://titles.example.org/rss").unwrap();
+
+    for (sent, shown) in [
+        ("Vec&lt;T&gt; in Rust", "Vec<T> in Rust"),
+        (
+            "Using &lt;template&gt; for lazy markup",
+            "Using <template> for lazy markup",
+        ),
+        (
+            "<![CDATA[How <script> tags block parsing]]>",
+            "How <script> tags block parsing",
+        ),
+        ("&lt;antirez&gt;", "<antirez>"),
+        (
+            "Rust pattern: Iterating an over a Rc&lt;Vec&lt;T&gt;&gt;",
+            "Rust pattern: Iterating an over a Rc<Vec<T>>",
+        ),
+        (
+            "Styling &#060;audio&gt; and &#060;video&gt; with CSS",
+            "Styling <audio> and <video> with CSS",
+        ),
+        (
+            "Classy CSS&amp;colon; a Programmatic Approach",
+            "Classy CSS: a Programmatic Approach",
+        ),
+        ("Let&amp;#8217;s talk about money", "Let\u{2019}s talk about money"),
+    ] {
+        let body = format!(
+            r#"<rss version="2.0"><channel><title>{sent}</title><item><guid>1</guid><title>{sent}</title></item></channel></rss>"#
+        );
+
+        let feed = parse(body.as_bytes(), &url, &url, now()).unwrap();
+
+        assert_eq!(feed.title.as_deref(), Some(shown), "channel title {sent}");
+        assert_eq!(feed.entries[0].title, shown, "item title {sent}");
+    }
+}
+
+#[test]
 fn media_only_entries_get_their_description_and_thumbnail_and_atom_entries_inherit_the_feed_author() {
     let body = r#"<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
         <title>Channel</title><author><name>Channel Owner</name></author>
