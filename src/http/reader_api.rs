@@ -3,7 +3,6 @@
 use laravel::http::header;
 use laravel::prelude::*;
 use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
 
 /// The most item IDs one request may name. NetNewsWire sends at most 1,000.
 pub const MAX_ITEM_IDS: usize = 1_000;
@@ -59,7 +58,7 @@ pub fn action_token(auth_token: &str) -> String {
 pub fn accepts_action_token(sent: Option<&str>, auth_token: &str) -> bool {
     match sent.unwrap_or_default() {
         "" | "x" => true,
-        sent => bool::from(sent.as_bytes().ct_eq(action_token(auth_token).as_bytes())),
+        sent => sent == action_token(auth_token),
     }
 }
 
