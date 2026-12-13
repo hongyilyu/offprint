@@ -9,6 +9,7 @@ const article: Article = {
     feed_id: 2,
     feed_title: 'Example',
     title: 'A post',
+    excerpt: '',
     url: null,
     author: null,
     published_at: null,

@@ -108,7 +108,7 @@ pub(super) fn too_long(url: Option<&Url>, base: &Url) -> String {
 }
 
 /// The text of HTML: its tags dropped and its character references decoded once.
-pub(super) fn decoded(html: &str) -> String {
+pub fn decoded(html: &str) -> String {
     // With no tags allowed, the cleaner's output is text whose only escapes are these four...
     ammonia::Builder::empty()
         .clean(html)

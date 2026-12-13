@@ -19,6 +19,7 @@ export function entry(id: number, fields: Partial<Entry> = {}): Entry {
         feed_id: 1,
         feed_title: 'Feed',
         title: `Entry ${id}`,
+        excerpt: `The body of entry ${id}.`,
         url: null,
         author: null,
         published_at: null,

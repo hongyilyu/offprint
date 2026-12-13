@@ -10,6 +10,7 @@ function entries(...ids: number[]): Entry[] {
         feed_id: 1,
         feed_title: 'Feed',
         title: `Entry ${id}`,
+        excerpt: '',
         url: null,
         author: null,
         published_at: null,

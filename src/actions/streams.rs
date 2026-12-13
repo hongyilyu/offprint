@@ -101,6 +101,23 @@ pub struct EntryView {
     pub enclosures: Vec<Enclosure>,
 }
 
+/// An entry in a list: an [`EntryView`] without its body, which can be a MiB, and with the body's first 2,000
+/// characters as `lead`, enough markup for a short excerpt.
+#[derive(Debug, Clone, db::FromRow)]
+pub struct EntrySummary {
+    pub id: i64,
+    pub feed_id: i64,
+    pub url: Option<String>,
+    pub title: String,
+    pub author: Option<String>,
+    pub published_at: Option<Timestamp>,
+    pub first_seen_at: Timestamp,
+    pub feed_title: String,
+    pub is_read: bool,
+    pub is_starred: bool,
+    pub lead: String,
+}
+
 pub async fn ids(user_id: i64, selection: &Selection, window: &Window) -> laravel::Result<Page<i64>> {
     let ids = paged(visible(user_id), selection, window)
         .select(["e.id"])
@@ -114,6 +131,27 @@ pub async fn entries(user_id: i64, selection: &Selection, window: &Window) -> la
     let entries = paged(visible(user_id), selection, window).get().await?;
 
     Ok(page(entries, window, |entry: &EntryView| entry.id))
+}
+
+pub async fn summaries(user_id: i64, selection: &Selection, window: &Window) -> laravel::Result<Page<EntrySummary>> {
+    let summaries = paged(visible(user_id), selection, window)
+        .select([
+            "e.id",
+            "e.feed_id",
+            "e.url",
+            "e.title",
+            "e.author",
+            "e.published_at",
+            "e.first_seen_at",
+            "e.feed_title",
+            "e.is_read",
+            "e.is_starred",
+        ])
+        .add_select([db::raw!("left(e.content_html, 2000)").alias("lead")])
+        .get()
+        .await?;
+
+    Ok(page(summaries, window, |summary: &EntrySummary| summary.id))
 }
 
 /// The entries with these ids that the account subscribes to, in stream order.

@@ -14,6 +14,7 @@ function article(title: string): Article {
         feed_id: 2,
         feed_title: 'Shared',
         title,
+        excerpt: '',
         url: null,
         author: null,
         published_at: null,

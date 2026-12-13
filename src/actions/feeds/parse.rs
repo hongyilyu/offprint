@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::Url;
 
-use super::html::{decoded, sanitize, too_long};
+pub use super::html::decoded;
+use super::html::{sanitize, too_long};
 use super::repair;
 use crate::models::{Enclosure, Feed};
 

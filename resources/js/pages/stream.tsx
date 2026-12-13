@@ -233,9 +233,15 @@ function EntryRow({ entry, selected, onOpen }: { entry: Entry; selected: boolean
                         className={`mt-2 size-2 shrink-0 rounded-full ${entry.is_read ? 'bg-transparent' : 'bg-accent'}`}
                     />
                     <span className="min-w-0 flex-1">
-                        <span className={`block ${entry.is_read ? 'text-muted' : 'font-semibold text-ink'}`}>
-                            {entryTitle(entry)}
-                        </span>
+                        {entry.title || !entry.excerpt ? (
+                            <span className={`block ${entry.is_read ? 'text-muted' : 'font-semibold text-ink'}`}>
+                                {entryTitle(entry)}
+                            </span>
+                        ) : (
+                            <span className={`line-clamp-2 ${entry.is_read ? 'text-muted' : 'text-ink'}`}>
+                                {entry.excerpt}
+                            </span>
+                        )}
                         <span className="mt-1 flex gap-3 text-xs text-muted">
                             <span className="truncate">{entry.feed_title}</span>
                             <time dateTime={entryDate(entry)} className="shrink-0">

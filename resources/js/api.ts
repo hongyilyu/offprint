@@ -28,6 +28,8 @@ export type Entry = {
     feed_id: number;
     feed_title: string;
     title: string;
+    /** The body's opening words as plain text. */
+    excerpt: string;
     url: string | null;
     author: string | null;
     published_at: string | null;

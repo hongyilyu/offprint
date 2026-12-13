@@ -5,6 +5,7 @@ mod support;
 
 use app::models::{Entry, User};
 use laravel::db;
+use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 use support::{READ, ReaderRequest, STARRED, assert_json_error, entries, item_refs, library, long_id, sign_in};
@@ -95,6 +96,31 @@ async fn the_reading_list_shows_the_accounts_entries_newest_first_without_bodies
             }]
         }));
     assert_eq!(ids(&page.json()), newest_first(&library.items));
+}
+
+#[laravel::test]
+async fn a_list_row_carries_the_start_of_its_body_as_plain_text(app: Application) {
+    let library = library().await;
+    let body = format!(
+        "<p>Short &amp; <em>sweet</em>.</p><blockquote><p>Quoted</p></blockquote><p>{}</p>",
+        "word ".repeat(400)
+    );
+    let untitled = create!(Entry::factory() {
+        feed: &library.blog,
+        title: "",
+        content_html: body,
+    })
+    .await
+    .unwrap();
+
+    let page = app.get("/web-api/entries").acting_as(&library.alice).await;
+
+    page.assert_ok().assert_json_missing_path("entries.0.content_html");
+    let row = &page.json()["entries"][0];
+    assert_eq!(row["id"], untitled.id);
+    let excerpt = row["excerpt"].as_str().unwrap();
+    assert!(excerpt.starts_with("Short & sweet. Quoted word word"), "{excerpt}");
+    assert_eq!(excerpt.chars().count(), 200, "{excerpt}");
 }
 
 #[laravel::test]
