@@ -2,7 +2,7 @@ use laravel::auth::Authenticate;
 use laravel::prelude::*;
 
 use crate::http::handlers::reader;
-use crate::http::handlers::web_api::{folders, sessions, subscriptions};
+use crate::http::handlers::web_api::{entries, entry_states, folders, sessions, stream_reads, subscriptions};
 
 pub fn routes(route: &mut Router) {
     route.redirect("/", "/app");
@@ -24,6 +24,11 @@ pub fn routes(route: &mut Router) {
             route.get("/folders", folders::index);
             route.patch("/folders/{folder}", folders::update);
             route.delete("/folders/{folder}", folders::destroy);
+
+            route.get("/entries", entries::index);
+            route.get("/entries/{entry}", entries::show);
+            route.patch("/entries/{entry}/state", entry_states::update);
+            route.post("/stream-reads", stream_reads::store);
         });
     });
 
