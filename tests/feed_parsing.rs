@@ -140,6 +140,21 @@ fn fallback_keys_ignore_the_clock_the_channel_link_and_redirects() {
 }
 
 #[test]
+fn the_first_web_link_wins_even_after_links_of_other_schemes() {
+    let body = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>Links</title>
+        <link rel="alternate" href="gopher://links.example.org/"/><link rel="alternate" href="https://links.example.org/"/>
+        <entry><id>1</id><title>One</title><updated>2026-11-10T18:00:00Z</updated>
+        <link rel="alternate" href="mailto:editor@links.example.org"/><link rel="alternate" href="https://links.example.org/one"/>
+        </entry></feed>"#;
+    let url = Url::parse("https://links.example.org/feed.atom").unwrap();
+
+    let feed = parse(body.as_bytes(), &url, &url, now()).unwrap();
+
+    assert_eq!(feed.site_url.as_deref(), Some("https://links.example.org/"));
+    assert_eq!(feed.entries[0].url.as_deref(), Some("https://links.example.org/one"));
+}
+
+#[test]
 fn rss_1_atom_and_json_feeds_parse_into_entries() {
     let rdf = parsed("rss1.rdf", "https://rdf.example.org/index.rdf");
     assert_eq!(rdf.title.as_deref(), Some("RDF Site"));

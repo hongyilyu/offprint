@@ -155,8 +155,8 @@ fn page_link(links: &[Link], base: &Url) -> Option<String> {
     links
         .iter()
         .filter(|link| link.rel.as_deref().is_none_or(|rel| rel == "alternate"))
-        .find_map(|link| base.join(link.href.trim()).ok())
-        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .filter_map(|link| base.join(link.href.trim()).ok())
+        .find(|url| matches!(url.scheme(), "http" | "https"))
         .map(String::from)
 }
 
