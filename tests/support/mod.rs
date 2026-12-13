@@ -372,3 +372,10 @@ pub async fn refresh() -> Option<usize> {
         .unwrap()
         .map(|refreshed| refreshed.len())
 }
+
+/// Assert a browser API error: JSON with a `message`, never the HTML error page or a redirect.
+pub fn assert_json_error(response: &TestResponse, status: u16, context: &str) {
+    assert_eq!(response.status().as_u16(), status, "{context}: {}", response.text());
+    assert_eq!(response.header("content-type"), Some("application/json"), "{context}");
+    assert!(response.json()["message"].is_string(), "{context}: {}", response.text());
+}

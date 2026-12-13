@@ -11,10 +11,8 @@
 /.vite
 /.vscode
 /.zed
-/bootstrap/ssr
+/dist
 /node_modules
-/public/build
-/public/hot
 /storage/framework/sessions/
 /target
 Thumbs.db

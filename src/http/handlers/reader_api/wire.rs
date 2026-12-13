@@ -280,7 +280,7 @@ impl From<EntryView> for Item {
             summary: Summary {
                 content: truncate(entry.content_html),
             },
-            author: entry.author.filter(|author| !author.is_empty()),
+            author: entry.author,
             enclosure: entry.enclosures,
         }
     }

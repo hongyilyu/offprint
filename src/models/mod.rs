@@ -7,7 +7,7 @@ mod user;
 
 pub use app_password::AppPassword;
 pub use entry::{Enclosure, Entry, EntryFactory};
-pub use feed::{Feed, FeedFactory};
+pub use feed::{FailureKind, Feed, FeedFactory};
 pub use folder::Folder;
 pub use subscription::Subscription;
 pub use user::{User, UserFactory, normalize_email};

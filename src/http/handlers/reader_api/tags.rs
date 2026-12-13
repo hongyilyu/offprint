@@ -2,7 +2,7 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use super::wire::{READING_LIST, STARRED, label, label_stream};
-use crate::actions::folders::{self, FolderName};
+use crate::actions::folders::{self, FolderName, Rename};
 use crate::http::reader_api::{Form, bad_request, ok};
 use crate::models::{Folder, User};
 
@@ -48,7 +48,7 @@ pub async fn update(Authenticated(user): Authenticated<User>, request: Request) 
         return Ok(bad_request());
     };
 
-    if !folders::rename(user.id, &from, &to).await? {
+    if folders::rename(user.id, &from, &to).await? != Rename::Renamed {
         return Ok(bad_request());
     }
 

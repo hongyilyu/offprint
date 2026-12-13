@@ -4,7 +4,6 @@
 //! and every address its host name resolves to when the transport connects, so a name that resolves
 //! to a private address, at first or after rebinding, is never connected to.
 
-use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::LazyLock;
 
@@ -16,7 +15,9 @@ use laravel::task;
 use laravel::time::SignedDuration;
 use url::{Host, Url};
 
-const MAX_REDIRECTS: usize = 5;
+use crate::models::FailureKind;
+
+pub const MAX_REDIRECTS: usize = 5;
 pub const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
 const FETCH_TIMEOUT: SignedDuration = SignedDuration::from_secs(30);
 const ACCEPT: &str = "application/rss+xml, application/atom+xml, application/feed+json, application/json;q=0.9, \
@@ -296,17 +297,18 @@ fn network(error: client::Error) -> FetchError {
     }
 }
 
-impl fmt::Display for FetchError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl FetchError {
+    /// The kind of failure a reader is told about, which a new variant has to choose here.
+    pub fn kind(&self) -> FailureKind {
         match self {
-            Self::InvalidUrl => f.write_str("the feed URL isn't a valid URL"),
-            Self::Blocked(Blocked::Scheme) => f.write_str("only http and https URLs are fetched"),
-            Self::Blocked(Blocked::PrivateHost) => f.write_str("the host isn't a public address"),
-            Self::TooManyRedirects => write!(f, "more than {MAX_REDIRECTS} redirects"),
-            Self::Status(status) => write!(f, "the server answered {status}"),
-            Self::TooLarge => write!(f, "the response is larger than {} MiB", MAX_BODY_BYTES / 1024 / 1024),
-            Self::TimedOut => f.write_str("the server took too long to answer"),
-            Self::Network(error) => f.write_str(error),
+            Self::InvalidUrl => FailureKind::InvalidUrl,
+            Self::Blocked(Blocked::Scheme) => FailureKind::NotHttp,
+            Self::Blocked(Blocked::PrivateHost) => FailureKind::PrivateHost,
+            Self::TooManyRedirects => FailureKind::TooManyRedirects,
+            Self::Status(status) => FailureKind::Status(*status),
+            Self::TooLarge => FailureKind::TooLarge,
+            Self::TimedOut => FailureKind::TimedOut,
+            Self::Network(_) => FailureKind::Unreachable,
         }
     }
 }

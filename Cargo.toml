@@ -14,7 +14,7 @@ ammonia = "4"
 encoding_rs = "0.8"
 feed-rs = "2"
 hex = "0.4"
-laravel-rust = { version = "0.3", features = ["database-postgres"] }
+laravel-rust = { version = "0.3", default-features = false, features = ["database-postgres"] }
 mimalloc = "0.1"
 quick-xml = "0.41"
 # Only enables gzip and brotli decoding in laravel-rust's HTTP client, through feature unification.
@@ -29,6 +29,7 @@ url = "2"
 
 [dev-dependencies]
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
+percent-encoding = "2"
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]

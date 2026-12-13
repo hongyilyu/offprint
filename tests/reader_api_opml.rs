@@ -3,6 +3,7 @@ mod support;
 use std::time::{Duration, Instant};
 
 use app::models::{Feed, Subscription, User};
+use laravel::db;
 use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::TestResponse;
@@ -180,6 +181,41 @@ async fn import_files_feeds_in_the_folder_of_their_top_outline_and_skips_what_it
     let again = import(&app, &auth, document).await;
     assert_ok_body(&again);
     assert_eq!(filed(&app, &auth).await.len(), 8, "importing again changes nothing");
+
+    Ok(())
+}
+
+/// An imported feed is subscribed and filed in one transaction, so a subscription never exists without
+/// the folder it was listed in.
+#[laravel::test]
+async fn an_imported_feed_that_cannot_be_filed_is_not_subscribed(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let auth = sign_in(&app, &lib.alice).await;
+    db::query!(
+        "CREATE FUNCTION refuse_folders() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'no new folders'; END $$"
+    )
+    .statement()
+    .await?;
+    db::query!("CREATE TRIGGER refuse_folders BEFORE INSERT ON folders FOR EACH ROW EXECUTE FUNCTION refuse_folders()")
+        .statement()
+        .await?;
+
+    let imported = import(
+        &app,
+        &auth,
+        opml(r#"<outline text="News"><outline xmlUrl="https://example.org/new.xml"/></outline>"#),
+    )
+    .await;
+
+    imported.assert_server_error();
+    assert!(
+        !filed(&app, &auth)
+            .await
+            .iter()
+            .any(|(url, _)| url == "https://example.org/new.xml"),
+        "the subscription went with its folder"
+    );
 
     Ok(())
 }

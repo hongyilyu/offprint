@@ -4,6 +4,7 @@ use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpListener};
 
 use app::actions::feeds::outbound::{Blocked, PublicResolver, check, feed_client, is_public};
+use app::models::FailureKind;
 use laravel::http::client::reqwest::dns::Resolve;
 use laravel::http::client::{self, Request};
 use laravel::testing::prelude::*;
@@ -266,9 +267,11 @@ async fn redirects_are_followed_only_to_public_addresses(_app: Application) -> l
     let sneaky = reload(&sneaky).await;
     assert_eq!(sneaky.failure_count, 1);
     assert_eq!(sneaky.last_error.as_deref(), Some("the host isn't a public address"));
+    assert_eq!(sneaky.failure_kind, Some(FailureKind::PrivateHost));
 
     let looping = reload(&looping).await;
     assert_eq!(looping.last_error.as_deref(), Some("more than 5 redirects"));
+    assert_eq!(looping.failure_kind, Some(FailureKind::TooManyRedirects));
     assert_eq!(
         http.sent()
             .iter()
@@ -307,6 +310,7 @@ async fn fetches_identify_offprint_ask_for_feeds_and_stop_at_ten_mebibytes(_app:
     let huge = reload(&huge).await;
     assert_eq!(huge.failure_count, 1);
     assert_eq!(huge.last_error.as_deref(), Some("the response is larger than 10 MiB"));
+    assert_eq!(huge.failure_kind, Some(FailureKind::TooLarge));
     assert!(entries_of(&huge).await.is_empty());
 
     Ok(())

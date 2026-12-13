@@ -156,22 +156,29 @@ async fn a_new_subscriber_brings_a_failing_shared_feed_forward_but_not_a_healthy
     }
     let alice = Client::new(&app, &User::factory().create().await?).await;
     let bob = Client::new(&app, &bob).await;
-    let next_fetch = async |feed: &Feed| Feed::find(feed.id).await.unwrap().unwrap().next_fetch_at;
+    let next_try = async |feed: &Feed| {
+        let feed = Feed::find(feed.id).await.unwrap().unwrap();
+        (feed.next_fetch_at, feed.refresh_requested_at)
+    };
 
     alice.quickadd("https:%2F%2Ffailing.example.org%2Ffeed.xml").await;
     alice.quickadd("https:%2F%2Fhealthy.example.org%2Ffeed.xml").await;
     assert_eq!(
-        next_fetch(&failing).await,
-        now,
-        "the new subscriber's feed is due at once"
+        next_try(&failing).await,
+        (later, Some(now)),
+        "the new subscriber asks for an extra try at once, which keeps the feed's schedule"
     );
-    assert_eq!(next_fetch(&healthy).await, later);
+    assert_eq!(next_try(&healthy).await, (later, None));
 
-    db::query!("UPDATE feeds SET next_fetch_at = {later} WHERE id = {failing.id}")
+    db::query!("UPDATE feeds SET refresh_requested_at = NULL WHERE id = {failing.id}")
         .update()
         .await?;
     bob.quickadd("https:%2F%2Ffailing.example.org%2Ffeed.xml").await;
-    assert_eq!(next_fetch(&failing).await, later, "subscribing again changes nothing");
+    assert_eq!(
+        next_try(&failing).await,
+        (later, None),
+        "subscribing again changes nothing"
+    );
 
     Ok(())
 }

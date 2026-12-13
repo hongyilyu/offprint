@@ -6,7 +6,7 @@ use laravel::time::Timestamp;
 use crate::models::Folder;
 
 /// How many entries are unread, and when the newest of them arrived.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, db::FromRow)]
 pub struct Count {
     pub unread: i64,
     pub newest: Option<Timestamp>,
@@ -64,6 +64,18 @@ pub async fn for_user(user_id: i64) -> laravel::Result<UnreadCounts> {
     }
 
     Ok(UnreadCounts { feeds, folders, total })
+}
+
+/// The account's unread count for one feed it subscribes to.
+pub async fn for_feed(user_id: i64, feed_id: i64) -> laravel::Result<Count> {
+    let count = db::query!(
+        "SELECT COUNT(id) AS unread, MAX(first_seen_at) AS newest FROM account_entries
+         WHERE user_id = {user_id} AND feed_id = {feed_id} AND NOT is_read"
+    )
+    .select_one_as::<Count>()
+    .await?;
+
+    Ok(count.unwrap_or_default())
 }
 
 impl Count {

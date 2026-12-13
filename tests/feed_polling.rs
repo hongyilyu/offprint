@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use app::actions::feeds::{self, POLLER_LOCK, backoff};
 use app::actions::subscriptions;
-use app::models::{Enclosure, Feed, Subscription, User};
+use app::models::{Enclosure, FailureKind, Feed, Subscription, User};
 use laravel::db;
 use laravel::http::client::{self, Request};
 use laravel::model::create;
@@ -441,10 +441,11 @@ async fn failures_back_off_and_a_success_resets_them(app: Application) -> larave
             .push(rss(&[("a", "A")])),
     );
 
-    for (failures, error) in [
-        (1, "the server answered 503"),
-        (2, "the connection failed"),
-        (3, "the response isn't a feed"),
+    let first_failed_at = laravel::now().timestamp();
+    for (failures, error, kind) in [
+        (1, "the server answered 503", FailureKind::Status(503)),
+        (2, "the connection failed", FailureKind::Unreachable),
+        (3, "the response isn't a feed", FailureKind::NotAFeed),
     ] {
         refresh().await;
         let feed = reload(&feed).await;
@@ -455,6 +456,12 @@ async fn failures_back_off_and_a_success_resets_them(app: Application) -> larave
             feed.last_error.as_deref().unwrap().contains(error),
             "{:?}",
             feed.last_error
+        );
+        assert_eq!(feed.failure_kind, Some(kind));
+        assert_eq!(
+            feed.failing_since,
+            Some(first_failed_at),
+            "the first failure says since when, and later ones keep it"
         );
         assert_eq!(feed.last_fetched_at, None);
 
@@ -467,6 +474,7 @@ async fn failures_back_off_and_a_success_resets_them(app: Application) -> larave
     http.assert_sent_count(4);
     let feed = reload(&feed).await;
     assert_eq!((feed.failure_count, feed.last_error.as_deref()), (0, None));
+    assert_eq!((feed.failure_kind, feed.failing_since), (None, None));
     assert_eq!(entries_of(&feed).await.len(), 1);
 
     Ok(())
@@ -519,6 +527,7 @@ async fn a_feed_that_kills_the_process_mid_refresh_backs_off_instead_of_crashing
         interrupted.last_error.as_deref(),
         Some("the last refresh didn't finish")
     );
+    assert_eq!(interrupted.failure_kind, Some(FailureKind::Unfinished));
 
     app.travel_to(interrupted.next_fetch_at);
     assert_eq!(refresh().await, Some(1));

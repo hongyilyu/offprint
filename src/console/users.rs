@@ -1,8 +1,17 @@
 use laravel::console::{Console, command};
 use laravel::model::create;
 use laravel::str;
+use laravel::validation::{Validate, ValidationError};
 
 use crate::models::{User, normalize_email};
+
+/// An account's email, checked by the rule the browser's sign-in checks it with, so no account is made
+/// that could only ever sign in through an app password.
+#[derive(Validate)]
+struct Address {
+    #[validate(required, email)]
+    email: String,
+}
 
 /// Create an account. Leave the browser password blank to generate one, which is printed once.
 #[command("user:create")]
@@ -15,9 +24,13 @@ pub async fn create_user(
 ) -> laravel::Result<u8> {
     let email = normalize_email(&email);
 
-    if !email.contains('@') {
-        console.error(format!("`{email}` isn't an email address."));
-        return Ok(1);
+    match (Address { email: email.clone() }).validate().await {
+        Ok(_) => {}
+        Err(ValidationError::Failed(error)) => return Err(error),
+        Err(_) => {
+            console.error(format!("`{email}` isn't an email address."));
+            return Ok(1);
+        }
     }
     if User::query().filter(User::email.eq(&email)).exists().await? {
         console.error(format!("An account with the email `{email}` already exists."));

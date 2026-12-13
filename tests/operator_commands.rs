@@ -59,6 +59,20 @@ async fn an_email_may_have_only_one_account(app: Application) -> laravel::Result
     Ok(())
 }
 
+/// An account must be able to sign in to the browser too, so `user:create` refuses what the browser's
+/// sign-in refuses as an email address.
+#[laravel::test]
+async fn an_account_needs_an_address_the_browser_sign_in_accepts(app: Application) {
+    for email in ["bob@my_nas", "no-at-sign", "two words@example.org"] {
+        app.command_args(["user:create", "Bob", email])
+            .await
+            .assert_failed()
+            .assert_error_output_contains("isn't an email address");
+    }
+
+    app.assert_database_count("users", 0).await;
+}
+
 #[laravel::test]
 async fn issuing_an_app_password_prints_a_secret_that_is_stored_only_as_a_hash(
     app: Application,

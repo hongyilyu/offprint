@@ -1,10 +1,11 @@
 use laravel::foundation::ApplicationBuilder;
-use laravel::http::middleware::{HandleCors, SpoofMethods};
+use laravel::http::middleware::{ConvertEmptyStringsToNull, HandleCors, SpoofMethods};
 use laravel::prelude::*;
 use laravel::{Application, model};
 
 use crate::actions::feeds;
-use crate::http::middleware::{collapse_slash_runs, reader_api_errors, reader_api_responses};
+use crate::http::handlers::reader;
+use crate::http::middleware::{collapse_slash_runs, reader_api_errors, reader_api_responses, web_api_json};
 use crate::http::reader_api::MAX_FORM_FIELDS;
 use crate::models::User;
 use crate::routes;
@@ -29,6 +30,7 @@ pub fn configure() -> ApplicationBuilder {
                 .web(routes::web::routes)
                 .api(routes::reader_api::routes)
                 .api_prefix("")
+                .assets("reader", reader::assets())
                 .health("/up");
         })
         .with_ticks(|ticks, _| {
@@ -40,11 +42,15 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_middleware(|middleware, _| {
             // Nothing sends `_method`, and SpoofMethods reads a form before the Reader API shapes its errors...
+            // A browser's empty folder name or title reaches its handler as text, which it refuses: only
+            // `null` unfiles or goes back to the publisher's title, as the Reader API refuses an empty label...
             middleware
                 .remove::<HandleCors>()
                 .remove::<SpoofMethods>()
+                .replace(ConvertEmptyStringsToNull::except(["folder", "title"]))
                 .append(collapse_slash_runs)
-                .append(reader_api_responses);
+                .append(reader_api_responses)
+                .append(web_api_json);
         })
 }
 

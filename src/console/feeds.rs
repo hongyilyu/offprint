@@ -33,9 +33,9 @@ pub async fn refresh_feeds(
         }
         Some(Refreshed {
             url,
-            result: Err(reason),
+            result: Err(failure),
         }) => {
-            console.error(format!("`{url}` failed: {reason}."));
+            console.error(format!("`{url}` failed: {}.", failure.reason));
             Ok(1)
         }
     }
@@ -65,7 +65,7 @@ async fn refresh_due_feeds(console: &mut Console) -> laravel::Result<u8> {
 
     let failed: Vec<(&str, &str)> = refreshed
         .iter()
-        .filter_map(|feed| Some((feed.url.as_str(), feed.result.as_ref().err()?.as_str())))
+        .filter_map(|feed| Some((feed.url.as_str(), feed.result.as_ref().err()?.reason.as_str())))
         .collect();
     let count = match refreshed.len() {
         1 => "1 due feed".to_owned(),
