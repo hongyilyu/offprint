@@ -49,7 +49,7 @@ fn folder_name(field: &str, raw: &str) -> laravel::Result<FolderName> {
 fn subscription_title(field: &str, raw: &str) -> laravel::Result<SubscriptionTitle> {
     SubscriptionTitle::parse(raw).ok_or_else(|| {
         let refused = format!(
-            "A title can have at most {} characters and no NUL character.",
+            "A title can't be empty, and can have at most {} characters and no NUL character.",
             Subscription::MAX_TITLE_CHARS
         );
         InvalidInput::new().with(field, refused).into()

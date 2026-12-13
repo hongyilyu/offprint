@@ -473,6 +473,13 @@ async fn a_subscription_is_renamed_refiled_and_unfiled(app: Application) -> lara
         let response = app.patch(&path).acting_as(&library.alice).json(&body).await;
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     }
+    for blank in ["", "   "] {
+        app.patch(&path)
+            .acting_as(&library.alice)
+            .json(json!({ "title": blank }))
+            .await
+            .assert_invalid_messages(&[("title", "A title can't be empty")]);
+    }
     assert_eq!(subscription().await.title.as_deref(), Some("My Blog"));
 
     app.patch(&path)
