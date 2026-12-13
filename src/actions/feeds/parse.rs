@@ -61,10 +61,7 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
         .map_err(|error| format!("the response isn't a feed: {error}"))?;
 
     let site_url = page_link(&feed.links, fetched_from);
-    let site = site_url
-        .as_deref()
-        .and_then(|site| Url::parse(site).ok())
-        .unwrap_or_else(|| fetched_from.clone());
+    let site = site_url.clone().unwrap_or_else(|| fetched_from.clone());
 
     let source = Source {
         feed_url,
@@ -93,7 +90,7 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
             .title
             .map(|title| plain_text(&title, source.is_rss()))
             .filter(|title| !title.is_empty()),
-        site_url,
+        site_url: site_url.map(String::from),
         entries,
     })
 }
@@ -139,17 +136,14 @@ fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
     let dated = entry.published.or(entry.updated);
     let source_item_key = key(
         &entry.id,
-        page_link(&entry.links, feed_url).as_deref(),
+        page_link(&entry.links, feed_url).as_ref().map(Url::as_str),
         entry.title.as_ref().map_or("", |title| title.content.as_str()),
         dated.map(|at| at.timestamp_micros()),
         body.as_ref().map_or("", |(body, _)| body.as_str()),
     );
 
     let url = page_link(&entry.links, fetched_from);
-    let content_base = url
-        .as_deref()
-        .and_then(|url| Url::parse(url).ok())
-        .unwrap_or_else(|| site.clone());
+    let content_base = url.clone().unwrap_or_else(|| site.clone());
     let content_html = match body {
         Some((html, true)) if !too_many_tags(&html) => sanitize(&html, &content_base),
         Some((text, _)) => sanitize(&paragraphs(&text), &content_base),
@@ -168,7 +162,7 @@ fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
         }
         .iter()
         .find_map(|person| byline(person, feed_type)),
-        url,
+        url: url.map(String::from),
         title: entry.title.map(|title| plain_text(&title, rss)).unwrap_or_default(),
         content_html,
         published_at,
@@ -258,13 +252,12 @@ fn byline(person: &Person, feed_type: &FeedType) -> Option<String> {
 }
 
 /// The first link to a web page rather than to the feed itself, made absolute, if it's http or https.
-fn page_link(links: &[Link], base: &Url) -> Option<String> {
+fn page_link(links: &[Link], base: &Url) -> Option<Url> {
     links
         .iter()
         .filter(|link| link.rel.as_deref().is_none_or(|rel| rel == "alternate"))
         .filter_map(|link| base.join(link.href.trim()).ok())
         .find(|url| matches!(url.scheme(), "http" | "https"))
-        .map(String::from)
 }
 
 /// Article markup with what a browser could run or load unasked removed: scripts, styles, event
