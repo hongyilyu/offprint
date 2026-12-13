@@ -186,7 +186,7 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
 
     ParsedEntry {
         source_item_key,
-        author: author(&entry, feed_type, authors),
+        author: author(&entry, &enclosures, feed_type, authors),
         url: url.map(String::from),
         title: entry.title.map(|title| plain_text(&title, *rss)).unwrap_or_default(),
         content_html,
@@ -292,20 +292,35 @@ fn capped(key: String) -> String {
     format!("sha256:{}", hex::encode(Sha256::digest(&key)))
 }
 
-/// An entry's byline: its own author's, else its own media credit's, such as an item's
-/// `<itunes:author>`, else the feed's. Atom says an entry without an author has the feed's (RFC 4287
-/// §4.2.1), and podcast apps read an RSS channel's `<itunes:author>` the same way.
-fn author(entry: &model::Entry, feed_type: &FeedType, feed_authors: &[Person]) -> Option<String> {
+/// An entry's byline: its own author's, else the feed's. Atom says an entry without an author has
+/// the feed's (RFC 4287 §4.2.1), and podcast apps read an RSS channel's `<itunes:author>` the same way.
+/// Before an RSS channel's, an episode's own `<itunes:author>`: feed-rs files it as a media credit,
+/// as it does a news photo's `<media:credit>`, so a credit counts only for an entry that carries audio
+/// or video, and in Atom only after the feed's author.
+fn author(
+    entry: &model::Entry,
+    enclosures: &[Enclosure],
+    feed_type: &FeedType,
+    feed_authors: &[Person],
+) -> Option<String> {
     let named = |people: &[Person]| people.iter().find_map(|person| byline(person, feed_type));
+    let episode = enclosures
+        .iter()
+        .any(|enclosure| enclosure.media_type.starts_with("audio/") || enclosure.media_type.starts_with("video/"));
     let credited = || {
         entry
             .media
             .iter()
             .flat_map(|media| &media.credits)
             .find_map(|credit| Some(without_nul(credit.entity.trim())).filter(|name| !name.is_empty()))
+            .filter(|_| episode)
     };
+    let inherited = || named(feed_authors);
 
-    named(&entry.authors).or_else(credited).or_else(|| named(feed_authors))
+    match feed_type {
+        FeedType::Atom => named(&entry.authors).or_else(inherited).or_else(credited),
+        _ => named(&entry.authors).or_else(credited).or_else(inherited),
+    }
 }
 
 /// The name to show for a person. feed-rs files an RSS `<author>` as a person named "author" whose

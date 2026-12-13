@@ -89,6 +89,24 @@ fn an_rss_item_without_an_author_takes_its_itunes_author_and_then_the_channels()
 }
 
 #[test]
+fn a_photo_credit_never_becomes_an_articles_byline() {
+    let news = r#"<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Le Monde.fr</title>
+        <item><title><![CDATA[EN DIRECT, présidentielle 2027]]></title><guid isPermaLink="true">https://www.lemonde.fr/politique/live/1.html</guid>
+        <link>https://www.lemonde.fr/politique/live/1.html</link><media:content width="644" height="322" url="https://img.lemde.fr/1.JPG">
+        <media:credit scheme="urn:ebu">BRUNO AMSELLEM/DIVERGENCE POUR « LE MONDE »</media:credit></media:content></item></channel></rss>"#;
+    let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/"><title>Blog</title>
+        <author><name>Jane Blogger</name></author><entry><id>1</id><title>Photo</title><updated>2026-11-10T18:00:00Z</updated>
+        <media:group><media:content url="https://blog.example.org/1.jpg" type="image/jpeg"/><media:credit>Getty Images</media:credit></media:group>
+        </entry></feed>"#;
+
+    let news = parsed_body(news, "https://www.lemonde.fr/rss/une.xml");
+    let atom = parsed_body(atom, "https://blog.example.org/feed.atom");
+
+    assert_eq!(news.entries[0].author, None);
+    assert_eq!(atom.entries[0].author.as_deref(), Some("Jane Blogger"));
+}
+
+#[test]
 fn bylines_come_from_the_name_a_feed_gives_not_from_its_format() {
     let rss = r#"<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>R</title>
         <item><guid>1</guid><author>bob@example.org</author></item>
