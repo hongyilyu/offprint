@@ -16,11 +16,13 @@ export type Subscription = {
     status: FeedStatus;
 };
 
-/** Where a feed's polling stands. `refreshing` is a refresh running now or one whose process stopped. A
- * failing feed says when its failures began and when it last succeeded, if it ever did. */
+/** Where a feed's polling stands. `waiting` has never been fetched, and `queued` has and is due again or was
+ * asked for. `refreshing` began at `since`; one that never finished reads as failing. A failing feed says
+ * when its failures began and when it last succeeded, if it ever did. */
 export type FeedStatus =
     | { state: 'waiting' }
-    | { state: 'refreshing' }
+    | { state: 'queued' }
+    | { state: 'refreshing'; since: string }
     | { state: 'failing'; error: string; retry_at: string; since: string; fetched_at: string | null }
     | { state: 'fetched'; at: string };
 
@@ -45,8 +47,9 @@ export type EntryPage = { entries: Entry[]; next: number | null; as_of: string }
 
 export type StateChange = { read?: boolean; starred?: boolean };
 
-/** A rename, a move to a folder, or a move out of any folder with `folder: null`. A field left out stays. */
-export type SubscriptionChange = { title?: string; folder?: string | null };
+/** A rename, back to the publisher's title with `title: null`, a move to a folder, or a move out of any folder
+ * with `folder: null`. A field left out stays. */
+export type SubscriptionChange = { title?: string | null; folder?: string | null };
 
 export class ApiError extends Error {
     constructor(
@@ -97,7 +100,8 @@ export const api = {
     changeSubscription: (feedId: number, change: SubscriptionChange) =>
         send('PATCH', `/subscriptions/${feedId}`, change),
     unsubscribe: (feedId: number) => send('DELETE', `/subscriptions/${feedId}`),
-    /** Fetch one feed now. The answer is the subscription as it stands, fetched or still waiting on a poll. */
+    /** Fetch one feed now. The answer is the subscription as it stands: fetched, failing, or queued for the
+     * next poll. */
     refresh: (feedId: number) => request<Subscription>('POST', `/subscriptions/${feedId}/refresh`),
 
     folders: async () => (await request<{ folders: Folder[] }>('GET', '/folders')).folders,

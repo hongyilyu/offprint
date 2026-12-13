@@ -1,7 +1,7 @@
 import { type FormEvent, useRef, useState } from 'react';
 
 import { errorMessage, refusedField, type Subscription, type SubscriptionChange } from './api';
-import { describeStatus } from './format';
+import { describeStatus, FETCHING } from './format';
 import { folderNamed, isFailing } from './library';
 import {
     useChangeSubscription,
@@ -103,11 +103,12 @@ export function FeedSettingsDialog({
     const title = editedTitle ?? feed.title;
     const folder = editedFolder ?? feed.folder ?? '';
     const changes: SubscriptionChange = {};
-    if (editedTitle !== null && title.trim() !== feed.title) changes.title = title.trim();
+    // An emptied name gives the feed its publisher's title back.
+    if (editedTitle !== null && title.trim() !== feed.title) changes.title = title.trim() || null;
     if (editedFolder !== null && folderNamed(folders, folder) !== feed.folder) {
         changes.folder = folderNamed(folders, folder);
     }
-    const savable = Object.keys(changes).length > 0 && changes.title !== '' && !change.isPending;
+    const savable = Object.keys(changes).length > 0 && !change.isPending;
     const failure = latestFailure(change, refresh, unsubscribe);
 
     function save(event: FormEvent) {
@@ -129,6 +130,7 @@ export function FeedSettingsDialog({
                         <input
                             ref={name}
                             value={title}
+                            placeholder="The feed's own title"
                             aria-invalid={refusedField(change.error, 'title')}
                             onChange={(event) => setEditedTitle(event.currentTarget.value)}
                             className={FIELD}
@@ -149,7 +151,7 @@ export function FeedSettingsDialog({
                     <span className="text-[14px] font-normal break-all text-ink select-all">{feed.url}</span>
                 </div>
                 <p role="status" className={isFailing(feed) ? 'text-alert' : 'text-muted'}>
-                    {describeStatus(refresh.isPending ? { state: 'refreshing' } : feed.status)}
+                    {refresh.isPending ? FETCHING : describeStatus(feed.status)}
                 </p>
                 <FormError>{failure && errorMessage(failure, 'title', 'folder')}</FormError>
 

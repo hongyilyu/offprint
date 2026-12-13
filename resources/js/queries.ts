@@ -452,15 +452,18 @@ export function useRefreshFeed(feedId: number) {
 // page or dialog that leaves in its own `onSuccess`, and the reads would otherwise unmount it first, which
 // drops that callback.
 
-/** Rename a feed or move it. Its row changes as soon as the server accepts. */
+/** Rename a feed or move it. Its row changes as soon as the server accepts, except for a name given back to
+ * the publisher, which the read that follows brings. */
 export function useChangeSubscription(feedId: number) {
     const client = useQueryClient();
 
     return useMutation({
         mutationFn: (change: SubscriptionChange) => api.changeSubscription(feedId, change),
-        onSuccess: (_, change) => {
+        onSuccess: (_, { title, ...moved }) => {
             editSubscriptions(client, (subscription) =>
-                subscription.feed_id === feedId ? { ...subscription, ...change } : subscription,
+                subscription.feed_id === feedId
+                    ? { ...subscription, ...moved, title: title ?? subscription.title }
+                    : subscription,
             );
             void refreshEverything(client);
         },

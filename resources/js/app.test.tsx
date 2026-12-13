@@ -740,6 +740,21 @@ test('a feed can be renamed and moved out of its folder from its settings', asyn
     ]);
 });
 
+test("emptying a feed's name gives it its publisher's title back", async () => {
+    const server = fakeServer();
+    server.state.feeds[0].title = 'My planner notes';
+    const { user } = openApp('/feeds/1');
+    expect(await heading('My planner notes')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Feed settings' }));
+    const form = await dialog('Feed settings');
+    await user.clear(form.getByLabelText('Name'));
+    await user.click(form.getByRole('button', { name: 'Save changes' }));
+
+    expect(await heading('Planner Hints')).toBeTruthy();
+    expect(server.writes()).toEqual([expect.objectContaining({ path: '/subscriptions/1', body: { title: null } })]);
+});
+
 test('a feed moved into a new folder shows there at once', async () => {
     const server = fakeServer();
     const { user } = openApp('/feeds/2');
@@ -792,6 +807,18 @@ test('a button pressed again while its request is on its way sends nothing more'
 
     expect(await form.findByText(/^Fetched /)).toBeTruthy();
     expect(server.writes()).toHaveLength(1);
+});
+
+test('a fetch put off to the next poll says the feed is waiting for it', async () => {
+    const server = fakeServer();
+    server.state.pollerBusy = true;
+    const { user } = openApp('/feeds/1');
+    await user.click(await screen.findByRole('button', { name: 'Feed settings' }));
+    const form = await dialog('Feed settings');
+
+    await user.click(form.getByRole('button', { name: 'Fetch now' }));
+
+    expect(await form.findByText('Waiting for the next fetch, within a few minutes.')).toBeTruthy();
 });
 
 test('a fetch the server puts off is said in its words, and the button can be pressed again', async () => {
@@ -862,7 +889,10 @@ test('renaming a folder opens it at its new name, and a name already taken is re
     await user.clear(form.getByLabelText('Name'));
     await user.type(form.getByLabelText('Name'), '..');
     await user.click(form.getByRole('button', { name: 'Rename folder' }));
-    expect(await form.findByRole('alert')).toHaveProperty('textContent', expect.stringContaining("can't be . or .."));
+    expect(await form.findByRole('alert')).toHaveProperty(
+        'textContent',
+        expect.stringContaining("can't be empty, . or .."),
+    );
     expect(form.getByLabelText('Name').getAttribute('aria-invalid')).toBe('true');
 
     await user.clear(form.getByLabelText('Name'));

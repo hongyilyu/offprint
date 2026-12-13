@@ -41,12 +41,14 @@ function entry(id: number, feedId: number, title: string, state: Partial<Entry> 
 }
 
 const refusal = (field: string, message: string): Answer => [422, { message, errors: { [field]: [message] } }];
-const FOLDER_NAME = "A folder name can't be . or .., and can have at most 255 characters and no NUL character.";
+const FOLDER_NAME = "A folder name can't be empty, . or .., and can have at most 255 characters and no NUL character.";
 const notFound: Answer = [404, { message: 'Not found.' }];
 
 export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: boolean; pageSize?: number } = {}) {
     const state = {
         signedIn,
+        /** While true, "Fetch now" is put off to the next poll, as when another refresh holds the lock. */
+        pollerBusy: false,
         user: { id: 1, name: 'Alice', email: 'alice@example.org' },
         folders: ['Systems', 'Empty'],
         feeds: [
@@ -66,6 +68,8 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
             entry(70, 1, 'Reading EXPLAIN output without guessing', { is_read: true }),
         ],
     };
+    /** Each feed's title as its publisher gives it, which a rename covers and `title: null` brings back. */
+    const published = new Map(state.feeds.map((item) => [item.feed_id, item.title]));
     const requests: Sent[] = [];
     const refused = new Map<string, { status: number; times: number }>();
     /** A request waits at a gate before the server sees it, or once `seen`, on its way back. */
@@ -135,18 +139,20 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
                 if (folder) file(folder);
                 const added = { ...feed(state.feeds.length + 1, address, folder, { state: 'waiting' }), url: address };
                 state.feeds.push(added);
+                published.set(added.feed_id, added.title);
                 return [201, { feed_id: added.feed_id, title: added.title }];
             }
             case 'PATCH /subscriptions/:id': {
                 const changed = state.feeds.find((item) => item.feed_id === Number(id));
                 if (!changed) return notFound;
-                if ('title' in body && (typeof body.title !== 'string' || body.title.trim() === '')) {
+                if ('title' in body && body.title !== null && (typeof body.title !== 'string' || !body.title.trim())) {
                     return refusal('title', 'The title field is required.');
                 }
                 if ('folder' in body && body.folder !== null && !folderName(body.folder)) {
                     return refusal('folder', FOLDER_NAME);
                 }
                 if (typeof body.title === 'string') changed.title = body.title.trim();
+                if (body.title === null) changed.title = published.get(changed.feed_id) ?? changed.url;
                 if ('folder' in body) {
                     changed.folder = folderName(body.folder);
                     if (changed.folder) file(changed.folder);
@@ -161,8 +167,8 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
             case 'POST /subscriptions/:id/refresh': {
                 const refreshed = state.feeds.find((item) => item.feed_id === Number(id));
                 if (!refreshed) return notFound;
-                refreshed.status = { state: 'fetched', at: AS_OF };
-                return [200, subscription(refreshed)];
+                refreshed.status = state.pollerBusy ? { state: 'queued' } : { state: 'fetched', at: AS_OF };
+                return [state.pollerBusy ? 202 : 200, subscription(refreshed)];
             }
             case 'GET /folders':
                 return [
@@ -211,6 +217,9 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
                 return [200, listed(changed)];
             }
             case 'POST /stream-reads':
+                if (body.feed === undefined && body.folder === undefined && !body.starred && !body.all) {
+                    return refusal('all', 'Name the stream to mark read: a feed, a folder, the starred page, or all.');
+                }
                 for (const item of state.entries.filter(selected(body))) {
                     if (item.first_seen_at <= String(body.cutoff)) item.is_read = true;
                 }
