@@ -1,0 +1,15 @@
+# Send the build only what the Dockerfile copies, so .env, target/, node_modules/, dist/ and storage/ never reach it.
+*
+!Cargo.toml
+!Cargo.lock
+!build.rs
+!database/
+!src/
+!package.json
+!package-lock.json
+!index.html
+!tsconfig.json
+!vite.config.ts
+!public/
+!resources/
+**/.env*
