@@ -24,6 +24,7 @@ export default defineConfig({
     },
     plugins: lazyPlugins(() => [react(), tailwindcss(), readerPages()]),
     build: { outDir: 'dist' },
+    test: { include: ['resources/js/**/*.test.ts'] },
     server: {
         host: '127.0.0.1',
         strictPort: true,

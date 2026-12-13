@@ -7,6 +7,7 @@
         "dev:vite": "vp dev",
         "build": "vp build",
         "types:check": "tsc --noEmit",
+        "test": "vp test",
         "check": "vp check",
         "check:fix": "vp check --fix"
     },

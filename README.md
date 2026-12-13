@@ -22,5 +22,5 @@ The binary embeds the reader's production build from `dist/`, which `npm run bui
 ```shell
 npm run build && cargo test
 cargo fmt --check && cargo clippy --all-targets -- -D warnings
-npm run types:check && npm run check
+npm run types:check && npm run check && npm test
 ```
