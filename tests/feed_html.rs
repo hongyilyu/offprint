@@ -113,6 +113,24 @@ fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
     );
     assert_eq!(
         cleaned(
+            r#"<iframe src="https://frames.example.org/one" /><p>Middle</p><iframe src="https://frames.example.org/two"></iframe><p>End <i>text</i></p>"#
+        ),
+        format!(
+            "<p>{}</p><p>Middle</p><p>{}</p><p>End <i>text</i></p>",
+            link("https://frames.example.org/one"),
+            link("https://frames.example.org/two")
+        ),
+        "a frame that a frame before it held is linked too"
+    );
+    assert_eq!(
+        cleaned(
+            r#"<iframe class="lazyload" data-src="https://frames.example.org/x"></iframe><noscript><iframe src="https://frames.example.org/x"></iframe></noscript>"#
+        ),
+        link("https://frames.example.org/x"),
+        "a frame that a noscript held is linked like any other"
+    );
+    assert_eq!(
+        cleaned(
             r#"<p>a</p><iframe src="https://track.example.org/p" width="1" height="1"></iframe><iframe src="https://track.example.org/q" height="0" style="display:none"></iframe><p>b</p>"#
         ),
         "<p>a</p><p>b</p>",
@@ -186,6 +204,11 @@ fn what_a_noscript_holds_is_read_as_markup() {
         html.trim(),
         r#"<p><img><img src="https://lazy.example.org/a.jpg" alt="A"></p>
         <p>No script</p>"#
+    );
+    let deep = cleaned(&format!("{}<p>deep</p>", "<noscript>".repeat(100)));
+    assert!(
+        !deep.contains('<') && deep.ends_with("&lt;p&gt;deep&lt;/p&gt;"),
+        "a noscript nested deeper than the cleaner unwraps shows the rest as text: {deep}"
     );
 }
 

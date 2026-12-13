@@ -6,21 +6,30 @@ use url::Url;
 
 use super::parse::web_url;
 
+/// The most times a body is unwrapped and cleaned again. Each round reads as markup what a frame or a
+/// `<noscript>` held as raw text in the round before, such as a frame a `<noscript>` held; what one
+/// still holds after the last round shows as text.
+const UNWRAPS: usize = 4;
+
 /// Article markup with what a browser could run or load unasked removed: scripts, styles, event
 /// handlers, frames, `javascript:` URLs and images a pixel or less across. Relative links and images
 /// become absolute. The cleaned markup holds no NUL, which PostgreSQL refuses, since html5ever drops or
 /// replaces every one.
 pub(super) fn sanitize(html: &str, base: &Url) -> String {
-    let cleaned = cleaner(base)
+    let mut framed = cleaner(base);
+    framed
         .add_tags(["iframe", "noscript"])
-        .add_tag_attributes("iframe", ["src", "width", "height"])
-        .clean(html)
-        .to_string();
+        .add_tag_attributes("iframe", ["src", "width", "height"]);
 
-    without_pixels(&match unwrapped(&cleaned, base) {
-        Some(unwrapped) => cleaner(base).clean(&unwrapped).to_string(),
-        None => cleaned,
-    })
+    let mut cleaned = framed.clean(html).to_string();
+    for _ in 0..UNWRAPS {
+        match unwrapped(&cleaned, base) {
+            Some(unwrapped) => cleaned = framed.clean(&unwrapped).to_string(),
+            None => return without_pixels(&cleaned),
+        }
+    }
+
+    without_pixels(&cleaner(base).clean(&cleaned).to_string())
 }
 
 fn cleaner(base: &Url) -> ammonia::Builder<'static> {
