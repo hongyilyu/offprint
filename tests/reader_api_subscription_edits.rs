@@ -303,6 +303,7 @@ async fn subscription_edit_rejects_bad_requests_and_other_accounts_feeds(app: Ap
         "ac=edit&t=x".to_owned(),
         "s=user/-/label/Tech&ac=edit&t=x".to_owned(),
         format!("s={blog}&ac=edit&t=Bad%00Title"),
+        "ac=subscribe&s=feed/".to_owned(),
     ] {
         assert_bad_request(&alice.post("subscription/edit", &body).await, &body);
     }

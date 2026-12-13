@@ -65,7 +65,7 @@ async fn subscribe(user: &User, streams: &[&str], form: &Form) -> laravel::Resul
 
     for (index, stream) in streams.iter().enumerate() {
         let target = stream.strip_prefix("feed/").unwrap_or(stream);
-        if target.bytes().all(|byte| byte.is_ascii_digit()) {
+        if !target.is_empty() && target.bytes().all(|byte| byte.is_ascii_digit()) {
             continue;
         }
         let Some(url) = feed_url(target) else {
