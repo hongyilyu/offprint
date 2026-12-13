@@ -381,6 +381,20 @@ fn ids_too_long_to_index_are_hashed_and_dates_out_of_range_are_dropped() {
 }
 
 #[test]
+fn a_refresh_keeps_the_first_5000_entries_a_document_lists() {
+    let items: String = (0..5_001)
+        .map(|n| format!("<item><guid>{n}</guid><title>{n}</title></item>"))
+        .collect();
+    let body = format!(r#"<rss version="2.0"><channel><title>Flood</title>{items}</channel></rss>"#);
+
+    let feed = parsed_body(&body, "https://flood.example.org/rss");
+
+    assert_eq!(feed.entries.len(), 5_000);
+    assert!(feed.entries.iter().any(|entry| entry.source_item_key == "4999"));
+    assert!(!feed.entries.iter().any(|entry| entry.source_item_key == "5000"));
+}
+
+#[test]
 fn a_response_that_is_not_a_feed_is_an_error() {
     let url = Url::parse("https://example.org/").unwrap();
 

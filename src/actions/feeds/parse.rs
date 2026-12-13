@@ -20,6 +20,11 @@ const MAX_KEY_BYTES: usize = 512;
 /// danluu.com. A body that cleans to more is dropped, and the entry keeps its title and link.
 const MAX_CONTENT_BYTES: usize = 1024 * 1024;
 
+/// The most entries one refresh keeps, the first a document lists: over four times the most a real
+/// feed on record lists, BBC In Our Time's 1,129. A feed that mints new ids on every fetch then adds
+/// at most this many rows a refresh.
+const MAX_ENTRIES: usize = 5_000;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParsedFeed {
     pub title: Option<String>,
@@ -99,15 +104,19 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
     })
 }
 
-/// Read a document with feed-rs, resolving its links against `base`.
+/// Read a document with feed-rs, resolving its links against `base`, and keep its first
+/// `MAX_ENTRIES` entries.
 fn read(body: &[u8], base: &Url) -> Result<model::Feed, String> {
     // feed-rs fills a missing id with a random UUID by default, which would store a replayed entry twice...
-    feed_rs::parser::Builder::new()
+    let mut feed = feed_rs::parser::Builder::new()
         .id_generator(|_, _, _| String::new())
         .base_uri(Some(base.as_str()))
         .build()
         .parse(body)
-        .map_err(|error| format!("the response isn't a feed: {error}"))
+        .map_err(|error| format!("the response isn't a feed: {error}"))?;
+    feed.entries.truncate(MAX_ENTRIES);
+
+    Ok(feed)
 }
 
 /// What every entry of one parsed document is read against.
