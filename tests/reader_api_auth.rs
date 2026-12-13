@@ -286,10 +286,12 @@ fn assert_bad_request(response: &laravel::testing::TestResponse, request: &str) 
 
 #[laravel::test]
 async fn other_unknown_paths_keep_the_web_not_found_page(app: Application) {
-    app.get("/no-such-page")
-        .await
-        .assert_not_found()
-        .assert_header_contains("content-type", "text/html");
+    for path in ["/no-such-page", "/accounts", "/accounts/nope"] {
+        app.get(path)
+            .await
+            .assert_not_found()
+            .assert_header_contains("content-type", "text/html");
+    }
 }
 
 #[laravel::test]

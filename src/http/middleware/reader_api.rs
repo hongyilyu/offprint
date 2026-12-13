@@ -7,9 +7,9 @@ use crate::actions::app_passwords;
 use crate::http::guards::google_login_token;
 use crate::http::reader_api::{Form, accepts_action_token, bad_request, text};
 
-/// Give every response under `/accounts/` and `/reader/api/` the Reader API's shapes: the Google Reader 401,
-/// a UTF-8 charset on JSON, and a policy that keeps browsers from rendering it. The framework's
-/// `SecurityHeaders` already sends `nosniff`.
+/// Give every response to `/accounts/ClientLogin` and under `/reader/api/` the Reader API's shapes: the
+/// Google Reader 401, a UTF-8 charset on JSON, and a policy that keeps browsers from rendering it. The
+/// framework's `SecurityHeaders` already sends `nosniff`.
 ///
 /// It runs globally because the router answers a wrong method (405) itself, before any route's
 /// middleware or guard, so this is the only place that sees that response.
@@ -24,7 +24,7 @@ pub async fn reader_api_responses(request: Request, next: Next) -> laravel::Resu
     let mut response = match response.status() {
         StatusCode::UNAUTHORIZED => unauthorized(),
         StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => match area {
-            Area::Accounts => bad_request(),
+            Area::SignIn => bad_request(),
             Area::Reader => match auth_token {
                 Some(token) if app_passwords::user_for_token(&token).await?.is_some() => bad_request(),
                 _ => unauthorized(),
@@ -50,26 +50,21 @@ pub async fn reader_api_responses(request: Request, next: Next) -> laravel::Resu
     )]))
 }
 
-/// The part of the Reader API a path is under: sign-in, which needs no token, or the authenticated API.
+/// The part of the Reader API a path is in: sign-in, which needs no token, or the authenticated API.
 enum Area {
-    Accounts,
+    SignIn,
     Reader,
 }
 
 impl Area {
     fn of(path: &str) -> Option<Self> {
-        let under = |prefix: &str| {
-            path.strip_prefix(prefix)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-        };
-
-        if under("/accounts") {
-            Some(Self::Accounts)
-        } else if under("/reader/api") {
-            Some(Self::Reader)
-        } else {
-            None
+        if path == "/accounts/ClientLogin" {
+            return Some(Self::SignIn);
         }
+
+        path.strip_prefix("/reader/api")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            .then_some(Self::Reader)
     }
 }
 
