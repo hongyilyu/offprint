@@ -20,10 +20,10 @@ jobs:
             postgres:
                 image: postgres:18-alpine
                 env:
-                    POSTGRES_PASSWORD: password
+                    POSTGRES_HOST_AUTH_METHOD: trust
                     POSTGRES_DB: laravel
                 ports:
-                    - 5432:5432
+                    - 127.0.0.1:5432:5432
                 options: >-
                     --health-cmd "pg_isready -U postgres"
                     --health-interval 5s
@@ -34,7 +34,7 @@ jobs:
             CARGO_INCREMENTAL: 0
             # Override .cargo/config.toml's shared local build-dir for rust-cache...
             CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
-            DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/laravel
+            DATABASE_URL: postgres://postgres@127.0.0.1:5432/laravel
         steps:
             - uses: actions/checkout@v7
 
