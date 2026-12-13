@@ -126,6 +126,7 @@ fn sentence(kind: FailureKind) -> String {
         FailureKind::ParsedTooLarge => format!("the parsed feed is larger than {} MiB", child::MAX_OUTPUT_BYTES / MIB),
         FailureKind::ParseFailed => "the feed couldn't be parsed".to_owned(),
         FailureKind::NotStored => "the feed couldn't be stored".to_owned(),
+        FailureKind::Unknown => "the last refresh failed".to_owned(),
     }
 }
 

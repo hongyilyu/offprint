@@ -233,6 +233,38 @@ async fn each_kind_of_failure_reaches_the_reader_as_its_fixed_sentence(app: Appl
     Ok(())
 }
 
+/// A deployment overlapping this one may record a kind this build doesn't know. The feed then reads as
+/// failing in general words, and the poller still refreshes it with the rest of its batch.
+#[laravel::test]
+async fn a_failure_kind_from_a_newer_build_reads_as_failing_in_general_words(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    let since = laravel::now().timestamp() - 1.hour();
+    for kind in [r#""dns_rebound""#, r#"{"quota": 7}"#] {
+        let kind = serde_json::from_str::<serde_json::Value>(kind).unwrap();
+        db::query!(
+            "UPDATE feeds SET failure_kind = {kind}, failing_since = {since}, next_fetch_at = {since}
+             WHERE id = {library.blog.id}"
+        )
+        .update()
+        .await?;
+
+        let listed = app.get("/web-api/subscriptions").acting_as(&library.alice).await;
+
+        listed.assert_ok();
+        listed.assert_json_path("subscriptions.0.status.state", "failing");
+        listed.assert_json_path("subscriptions.0.status.error", "the last refresh failed");
+    }
+    let _parser = parser();
+    let _http = client::fake().with("example.org/feed.xml", rss(&[("a", "A")]));
+    assert_eq!(
+        feeds::refresh_due_feeds().await?.map(|refreshed| refreshed.len()),
+        Some(1)
+    );
+
+    Ok(())
+}
+
 /// A redirect can point the poller at a host only the server's network knows, and the network's error
 /// names it; the reader learns only that the server couldn't be reached.
 #[laravel::test]
