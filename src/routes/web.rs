@@ -29,7 +29,6 @@ pub fn routes(route: &mut Router) {
             route.delete("/folders/{folder}", folders::destroy);
 
             route.get("/entries", entries::index);
-            route.get("/entries/{entry}", entries::show);
             route.patch("/entries/{entry}/state", entry_states::update);
             route.post("/stream-reads", stream_reads::store);
         });

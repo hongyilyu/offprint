@@ -2,7 +2,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::actions::streams::{self, EntrySummary, EntryView, Order, Window};
+use crate::actions::streams::{self, EntrySummary, Order, Window};
 use crate::models::User;
 
 const PAGE_SIZE: usize = 50;
@@ -11,34 +11,9 @@ const PAGE_SIZE: usize = 50;
 /// the page was read, which marking the stream read takes as its cutoff so later arrivals stay unread.
 #[derive(Serialize)]
 pub struct EntryPage {
-    entries: Vec<Entry>,
+    entries: Vec<EntrySummary>,
     next: Option<i64>,
     as_of: Timestamp,
-}
-
-/// An entry in a list, without its body.
-#[derive(Serialize)]
-pub struct Entry {
-    id: i64,
-    feed_id: i64,
-    feed_title: String,
-    title: String,
-    url: Option<String>,
-    author: Option<String>,
-    published_at: Option<Timestamp>,
-    first_seen_at: Timestamp,
-    is_read: bool,
-    is_starred: bool,
-}
-
-/// An entry with its body, which the server sanitized when it stored it, and its feed's site and folder.
-#[derive(Serialize)]
-pub struct Article {
-    #[serde(flatten)]
-    entry: Entry,
-    content_html: String,
-    site_url: Option<String>,
-    folder: Option<String>,
 }
 
 #[laravel::query]
@@ -74,85 +49,8 @@ pub async fn index(
     let page = streams::summaries(user.id, &selection, &window).await?;
 
     Ok(Json(EntryPage {
-        entries: page.items.into_iter().map(Entry::from).collect(),
+        entries: page.items,
         next: page.continuation,
         as_of,
     }))
-}
-
-pub async fn show(
-    Authenticated(user): Authenticated<User>,
-    Params(entry_id): Params<i64>,
-) -> laravel::Result<Json<Article>> {
-    Ok(Json(visible(&user, entry_id).await?.into()))
-}
-
-/// The entry as the account sees it, or a 404 when the account doesn't subscribe to its feed.
-pub(super) async fn visible(user: &User, entry_id: i64) -> laravel::Result<EntryView> {
-    streams::entries_by_id(user.id, &[entry_id], Order::NewestFirst)
-        .await?
-        .pop()
-        .or_abort(404)
-}
-
-impl From<EntrySummary> for Entry {
-    fn from(entry: EntrySummary) -> Self {
-        Self {
-            id: entry.id,
-            feed_id: entry.feed_id,
-            feed_title: entry.feed_title,
-            title: entry.title,
-            url: entry.url,
-            author: entry.author,
-            published_at: entry.published_at,
-            first_seen_at: entry.first_seen_at,
-            is_read: entry.is_read,
-            is_starred: entry.is_starred,
-        }
-    }
-}
-
-impl From<EntryView> for Entry {
-    fn from(entry: EntryView) -> Self {
-        Article::from(entry).entry
-    }
-}
-
-impl From<EntryView> for Article {
-    fn from(entry: EntryView) -> Self {
-        let EntryView {
-            id,
-            feed_id,
-            url,
-            title,
-            author,
-            content_html,
-            published_at,
-            first_seen_at,
-            feed_title,
-            site_url,
-            folder,
-            is_read,
-            is_starred,
-            enclosures: _,
-        } = entry;
-
-        Self {
-            entry: Entry {
-                id,
-                feed_id,
-                feed_title,
-                title,
-                url,
-                author,
-                published_at,
-                first_seen_at,
-                is_read,
-                is_starred,
-            },
-            content_html,
-            site_url,
-            folder,
-        }
-    }
 }

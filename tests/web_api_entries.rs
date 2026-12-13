@@ -42,11 +42,9 @@ async fn a_guest_gets_a_json_401_and_a_forged_write_a_json_403(app: Application)
     let library = library().await;
     let entry = library.items[0].id;
     let state_path = format!("/web-api/entries/{entry}/state");
-    let show = format!("/web-api/entries/{entry}");
 
     for (method, path, body) in [
         ("GET", "/web-api/entries", ""),
-        ("GET", show.as_str(), ""),
         ("PATCH", state_path.as_str(), r#"{"starred":true}"#),
         ("POST", "/web-api/stream-reads", r#"{"cutoff":"2030-01-01T00:00:00Z"}"#),
     ] {
@@ -150,32 +148,15 @@ async fn pages_follow_the_cursor_without_skipping_or_repeating(app: Application)
     assert_eq!([ids(&first), ids(&second)].concat(), all);
 }
 
+/// The management UI has no reading view, so the browser API serves no entry by id and no body.
 #[laravel::test]
-async fn an_article_shows_its_body_only_to_a_subscriber(app: Application) {
+async fn no_route_serves_one_entry_or_its_body(app: Application) {
     let library = library().await;
-    let entry = &library.items[0];
+    let path = format!("/web-api/entries/{}", library.items[0].id);
 
-    app.get(format!("/web-api/entries/{}", entry.id))
-        .acting_as(&library.alice)
-        .await
-        .assert_ok()
-        .assert_json(json!({
-            "id": entry.id,
-            "title": "Item 1",
-            "content_html": entry.content_html,
-            "site_url": "https://example.org/",
-            "folder": "Tech",
-            "is_read": false,
-        }));
+    let response = app.get(&path).acting_as(&library.alice).await;
 
-    for path in [
-        format!("/web-api/entries/{}", library.bob_items[0].id),
-        "/web-api/entries/999999999".to_owned(),
-        "/web-api/entries/abc".to_owned(),
-    ] {
-        let response = app.get(&path).acting_as(&library.alice).await;
-        assert_json_error(&response, 404, &path);
-    }
+    assert_json_error(&response, 404, &path);
 }
 
 #[laravel::test]
@@ -189,7 +170,8 @@ async fn an_entry_is_marked_read_and_starred_and_answers_as_it_is_now(app: Appli
         .json(json!({ "read": true }))
         .await
         .assert_ok()
-        .assert_json(json!({ "id": entry.id, "is_read": true, "is_starred": false }));
+        .assert_json(json!({ "id": entry.id, "is_read": true, "is_starred": false }))
+        .assert_json_missing_path("content_html");
     app.patch(&path)
         .acting_as(&library.alice)
         .json(json!({ "starred": true }))

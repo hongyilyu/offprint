@@ -1,5 +1,6 @@
 use laravel::db::{self, col};
 use laravel::time::Timestamp;
+use serde::Serialize;
 
 use crate::actions::folders::FolderName;
 use crate::models::Enclosure;
@@ -102,7 +103,7 @@ pub struct EntryView {
 }
 
 /// An entry in a list: an [`EntryView`] without its body, which can be a MiB.
-#[derive(Debug, Clone, db::FromRow)]
+#[derive(Debug, Clone, db::FromRow, Serialize)]
 pub struct EntrySummary {
     pub id: i64,
     pub feed_id: i64,
@@ -131,24 +132,35 @@ pub async fn entries(user_id: i64, selection: &Selection, window: &Window) -> la
     Ok(page(entries, window, |entry: &EntryView| entry.id))
 }
 
+const SUMMARY_COLUMNS: [&str; 10] = [
+    "e.id",
+    "e.feed_id",
+    "e.url",
+    "e.title",
+    "e.author",
+    "e.published_at",
+    "e.first_seen_at",
+    "e.feed_title",
+    "e.is_read",
+    "e.is_starred",
+];
+
 pub async fn summaries(user_id: i64, selection: &Selection, window: &Window) -> laravel::Result<Page<EntrySummary>> {
     let summaries = paged(visible(user_id), selection, window)
-        .select([
-            "e.id",
-            "e.feed_id",
-            "e.url",
-            "e.title",
-            "e.author",
-            "e.published_at",
-            "e.first_seen_at",
-            "e.feed_title",
-            "e.is_read",
-            "e.is_starred",
-        ])
+        .select(SUMMARY_COLUMNS)
         .get()
         .await?;
 
     Ok(page(summaries, window, |summary: &EntrySummary| summary.id))
+}
+
+/// The entry with this id, without its body, when the account subscribes to its feed.
+pub async fn summary(user_id: i64, entry_id: i64) -> laravel::Result<Option<EntrySummary>> {
+    visible(user_id)
+        .filter(col("e.id").eq(entry_id))
+        .select(SUMMARY_COLUMNS)
+        .first()
+        .await
 }
 
 /// The entries with these ids that the account subscribes to, in stream order.

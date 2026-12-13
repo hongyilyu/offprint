@@ -1,7 +1,7 @@
 use laravel::prelude::*;
 
-use super::entries::{self, Entry};
 use crate::actions::entry_states::{self, StateChange};
+use crate::actions::streams::{self, EntrySummary};
 use crate::models::User;
 
 /// Mark an entry read or unread, star or unstar it, or both. A flag left out stays as it is.
@@ -17,12 +17,12 @@ pub async fn update(
     Authenticated(user): Authenticated<User>,
     Params(entry_id): Params<i64>,
     Valid(input): Valid<EntryStateChange>,
-) -> laravel::Result<Json<Entry>> {
+) -> laravel::Result<Json<EntrySummary>> {
     let change = StateChange {
         read: input.read,
         starred: input.starred,
     };
     entry_states::change(user.id, &[entry_id], change).await?;
 
-    Ok(Json(Entry::from(entries::visible(&user, entry_id).await?)))
+    Ok(Json(streams::summary(user.id, entry_id).await?.or_abort(404)?))
 }
