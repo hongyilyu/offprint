@@ -42,9 +42,9 @@ async fn a_platform_port_that_isnt_a_port_keeps_the_default(app: Application) {
     assert_eq!(app.config().server.port, 8000);
 }
 
-/// Start the real binary from `/`, where there's no `.env`, as production with only `env` besides, on a
-/// free port of 127.0.0.1 should it serve.
-fn in_production(arguments: &[&str], env: &[(&str, &str)]) -> Child {
+/// Start the real binary from `/`, where there's no `.env`, with only `env` besides, as production unless
+/// `env` sets `APP_ENV`, on a free port of 127.0.0.1 should it serve.
+fn offprint(arguments: &[&str], env: &[(&str, &str)]) -> Child {
     Command::new(env!("CARGO_BIN_EXE_offprint"))
         .args(arguments)
         .current_dir("/")
@@ -95,7 +95,7 @@ const SETTINGS: [(&str, &str); 3] = [
 #[test]
 fn a_production_server_refuses_to_start_without_a_key_a_url_or_a_database() {
     for arguments in [&[][..], &["serve"], &["-q"], &["-q", "serve"], &["--port", "18432"]] {
-        let (status, errors) = exit_of(in_production(arguments, &[]), arguments);
+        let (status, errors) = exit_of(offprint(arguments, &[]), arguments);
 
         assert!(!status.success(), "{arguments:?}");
         for variable in ["APP_KEY", "APP_URL", "DATABASE_URL"] {
@@ -110,7 +110,7 @@ fn a_production_server_refuses_to_start_without_a_key_a_url_or_a_database() {
 #[test]
 fn every_environment_but_local_and_testing_needs_the_settings_to_serve() {
     for environment in ["staging", "prod", "Production", "preview"] {
-        let (status, errors) = exit_of(in_production(&["serve"], &[("APP_ENV", environment)]), &["serve"]);
+        let (status, errors) = exit_of(offprint(&["serve"], &[("APP_ENV", environment)]), &["serve"]);
 
         assert!(!status.success(), "{environment}");
         assert!(
@@ -125,7 +125,7 @@ fn a_server_refuses_a_key_it_could_not_encrypt_with_and_never_prints_it() {
     // `openssl rand -base64 32` without the `base64:` prefix is 44 bytes, not 32...
     for (key, length) in [("abc", 3), ("s3cretAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", 44)] {
         let arguments = ["serve"];
-        let server = in_production(&arguments, &[SETTINGS[0], SETTINGS[1], SETTINGS[2], ("APP_KEY", key)]);
+        let server = offprint(&arguments, &[("APP_KEY", key), SETTINGS[1], SETTINGS[2]]);
         let (status, errors) = exit_of(server, &arguments);
 
         assert!(!status.success(), "{key}");
@@ -142,7 +142,7 @@ fn a_server_refuses_a_key_it_could_not_encrypt_with_and_never_prints_it() {
 #[test]
 fn production_commands_run_without_a_key_a_url_or_a_database() {
     for arguments in [&["list"][..], &["-q", "list"], &["-n", "list"], &["--help"]] {
-        let (status, errors) = exit_of(in_production(arguments, &[]), arguments);
+        let (status, errors) = exit_of(offprint(arguments, &[]), arguments);
 
         assert!(status.success(), "{arguments:?}: {errors}");
     }
@@ -153,10 +153,7 @@ fn production_commands_run_without_a_key_a_url_or_a_database() {
 #[test]
 fn commands_run_with_a_platform_port_that_isnt_a_port() {
     for port in ["abc", "0"] {
-        let (status, errors) = exit_of(
-            in_production(&["list"], &[("PORT", port), ("SERVER_PORT", "")]),
-            &["list"],
-        );
+        let (status, errors) = exit_of(offprint(&["list"], &[("PORT", port), ("SERVER_PORT", "")]), &["list"]);
 
         assert!(status.success(), "PORT={port}: {errors}");
     }
@@ -165,7 +162,7 @@ fn commands_run_with_a_platform_port_that_isnt_a_port() {
 #[test]
 fn a_mistyped_trusted_proxy_stops_startup_with_the_other_configuration_problems() {
     let arguments = ["serve"];
-    let server = in_production(
+    let server = offprint(
         &arguments,
         &[
             SETTINGS[0],
@@ -194,7 +191,7 @@ fn a_server_starts_with_its_settings_and_a_local_one_without_them() {
     ] {
         let mut env = vec![("APP_ENV", environment)];
         env.extend_from_slice(settings);
-        let mut server = in_production(&[], &env);
+        let mut server = offprint(&[], &env);
 
         let answer = address_of(&mut server).map(|address| up(&address));
         let _ = server.kill();
