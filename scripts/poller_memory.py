@@ -9,6 +9,8 @@ line per poll and a summary.
 
 It exits 1 when the server's RSS after any poll in the second half of the run is above --bound-mib,
 so the first polls' warm-up doesn't count but memory that keeps growing, or settles too high, does.
+It also exits 1 when every feed failed in any poll, which then parsed nothing; one feed failing in every
+poll, as a publisher answering 429 does, still passes.
 
 It starts the server on 127.0.0.1 only, against a scratch database it empties first:
 
@@ -102,9 +104,10 @@ def main():
         "server_cpu_seconds": idle["cpu_seconds"],
         "bound_mib": args.bound_mib,
         "within_bound": max(settled) <= args.bound_mib,
+        "polls_where_every_feed_failed": [p["poll"] for p in polls if p["failed_feeds"] == len(urls)],
     }
     print(json.dumps(summary), flush=True)
-    sys.exit(0 if summary["within_bound"] else 1)
+    sys.exit(0 if summary["within_bound"] and not summary["polls_where_every_feed_failed"] else 1)
 
 
 def arguments():
