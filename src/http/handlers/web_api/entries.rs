@@ -2,12 +2,10 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::actions::feeds::parse;
 use crate::actions::streams::{self, EntrySummary, EntryView, Order, Window};
 use crate::models::User;
 
 const PAGE_SIZE: usize = 50;
-const EXCERPT_CHARS: usize = 200;
 
 /// One page of a stream, newest first. `next` is the cursor for the page after it, and `as_of` the moment
 /// the page was read, which marking the stream read takes as its cutoff so later arrivals stay unread.
@@ -18,15 +16,13 @@ pub struct EntryPage {
     as_of: Timestamp,
 }
 
-/// An entry in a list: its body's opening words as plain text, for a row whose entry has no title, instead of
-/// its body.
+/// An entry in a list, without its body.
 #[derive(Serialize)]
 pub struct Entry {
     id: i64,
     feed_id: i64,
     feed_title: String,
     title: String,
-    excerpt: String,
     url: Option<String>,
     author: Option<String>,
     published_at: Option<Timestamp>,
@@ -102,7 +98,6 @@ pub(super) async fn visible(user: &User, entry_id: i64) -> laravel::Result<Entry
 impl From<EntrySummary> for Entry {
     fn from(entry: EntrySummary) -> Self {
         Self {
-            excerpt: excerpt(&entry.lead),
             id: entry.id,
             feed_id: entry.feed_id,
             feed_title: entry.feed_title,
@@ -144,7 +139,6 @@ impl From<EntryView> for Article {
 
         Self {
             entry: Entry {
-                excerpt: excerpt(&content_html),
                 id,
                 feed_id,
                 feed_title,
@@ -161,65 +155,4 @@ impl From<EntryView> for Article {
             folder,
         }
     }
-}
-
-/// The opening words of a body as plain text.
-fn excerpt(html: &str) -> String {
-    parse::decoded(&with_breaks_spaced(html))
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(EXCERPT_CHARS)
-        .collect()
-}
-
-/// HTML with a space before every tag that starts or ends a block, so the words of adjacent paragraphs stay
-/// apart once the tags are gone, while `<em>sweet</em>.` still reads `sweet.`.
-fn with_breaks_spaced(html: &str) -> String {
-    const BREAKS: &[&str] = &[
-        "p",
-        "div",
-        "br",
-        "hr",
-        "li",
-        "ul",
-        "ol",
-        "dl",
-        "dt",
-        "dd",
-        "blockquote",
-        "pre",
-        "figure",
-        "figcaption",
-        "table",
-        "tr",
-        "td",
-        "th",
-        "h1",
-        "h2",
-        "h3",
-        "h4",
-        "h5",
-        "h6",
-    ];
-    let mut spaced = String::with_capacity(html.len());
-    let mut rest = html;
-    while let Some(start) = rest.find('<') {
-        let name: String = rest[start + 1..]
-            .trim_start_matches('/')
-            .chars()
-            .take_while(char::is_ascii_alphanumeric)
-            .map(|letter| letter.to_ascii_lowercase())
-            .collect();
-        spaced.push_str(&rest[..start]);
-        if BREAKS.contains(&name.as_str()) {
-            spaced.push(' ');
-        }
-        spaced.push('<');
-        rest = &rest[start + 1..];
-    }
-    spaced.push_str(rest);
-
-    spaced
 }

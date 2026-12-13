@@ -101,8 +101,7 @@ pub struct EntryView {
     pub enclosures: Vec<Enclosure>,
 }
 
-/// An entry in a list: an [`EntryView`] without its body, which can be a MiB, and with the body's first 2,000
-/// characters as `lead`, enough markup for a short excerpt.
+/// An entry in a list: an [`EntryView`] without its body, which can be a MiB.
 #[derive(Debug, Clone, db::FromRow)]
 pub struct EntrySummary {
     pub id: i64,
@@ -115,7 +114,6 @@ pub struct EntrySummary {
     pub feed_title: String,
     pub is_read: bool,
     pub is_starred: bool,
-    pub lead: String,
 }
 
 pub async fn ids(user_id: i64, selection: &Selection, window: &Window) -> laravel::Result<Page<i64>> {
@@ -147,7 +145,6 @@ pub async fn summaries(user_id: i64, selection: &Selection, window: &Window) -> 
             "e.is_read",
             "e.is_starred",
         ])
-        .add_select([db::raw!("left(e.content_html, 2000)").alias("lead")])
         .get()
         .await?;
 
