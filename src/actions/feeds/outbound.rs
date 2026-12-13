@@ -4,7 +4,6 @@
 //! and every address its host name resolves to when the transport connects, so a name that resolves
 //! to a private address, at first or after rebinding, is never connected to.
 
-use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::LazyLock;
 
@@ -310,21 +309,6 @@ impl FetchError {
             Self::TooLarge => FailureKind::TooLarge,
             Self::TimedOut => FailureKind::TimedOut,
             Self::Network(_) => FailureKind::Unreachable,
-        }
-    }
-}
-
-impl fmt::Display for FetchError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidUrl => f.write_str("the feed URL isn't a valid URL"),
-            Self::Blocked(Blocked::Scheme) => f.write_str("only http and https URLs are fetched"),
-            Self::Blocked(Blocked::PrivateHost) => f.write_str("the host isn't a public address"),
-            Self::TooManyRedirects => write!(f, "more than {MAX_REDIRECTS} redirects"),
-            Self::Status(status) => write!(f, "the server answered {status}"),
-            Self::TooLarge => write!(f, "the response is larger than {} MiB", MAX_BODY_BYTES / 1024 / 1024),
-            Self::TimedOut => f.write_str("the server took too long to answer"),
-            Self::Network(error) => f.write_str(error),
         }
     }
 }

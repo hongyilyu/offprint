@@ -119,10 +119,14 @@ impl Failure {
 }
 
 impl From<FetchError> for Failure {
+    /// Only the network's own words say more than the sentence for their kind.
     fn from(error: FetchError) -> Self {
-        Self {
-            kind: error.kind(),
-            reason: error.to_string(),
+        match error {
+            FetchError::Network(reason) => Self {
+                kind: FailureKind::Unreachable,
+                reason,
+            },
+            error => Self::of(error.kind()),
         }
     }
 }
