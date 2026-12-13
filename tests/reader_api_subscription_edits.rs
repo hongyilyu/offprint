@@ -56,6 +56,18 @@ async fn quickadd_subscribes_at_once_and_answers_the_stream_the_list_shows(app: 
         added["streamName"], "Fixture",
         "the feed's own title, fetched during the request"
     );
+    let ids = app
+        .get(format!(
+            "/reader/api/0/stream/items/ids?output=json&s={}",
+            added["streamId"].as_str().unwrap()
+        ))
+        .reader(&client.auth)
+        .await;
+    assert_eq!(
+        support::item_refs(&ids).len(),
+        1,
+        "the first sync finds the feed's entries"
+    );
 
     let listed = client.subscription(&stream).await.unwrap();
     assert_eq!(listed["url"], "https://feeds.example.org/new.xml?format=rss");

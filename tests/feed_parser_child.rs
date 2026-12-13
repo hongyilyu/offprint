@@ -10,11 +10,11 @@ use std::time::Duration;
 
 use app::actions::feeds::parse::ParsedEntry;
 use app::actions::feeds::{backoff, child, parse};
-use app::models::{Entry, Feed, User};
+use app::models::{Entry, Feed};
 use laravel::http::client::{self, HttpFake};
 use laravel::process::{self, FakeResult, Invocation, ProcessFake};
 use laravel::testing::prelude::*;
-use support::{Client, ReaderRequest, due_feed, entries_of, fixture, item_refs, parser, refresh, reload, rss};
+use support::{due_feed, entries_of, fixture, parser, refresh, reload, rss};
 use url::Url;
 
 /// The input the poller gives a parser child for `body`, fetched from the feed's own URL at the
@@ -491,44 +491,6 @@ async fn an_ordinary_large_feed_parses_through_the_real_child_unchanged(app: App
         String::from_utf8_lossy(&runs[0].errors)
     );
     assert!(runs[0].peak_rss_bytes < CHILD_PEAK_BOUND);
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn quickadd_fetches_a_new_feed_through_the_real_child_and_answers_its_title(
-    app: Application,
-) -> laravel::Result<()> {
-    app.freeze_second();
-    let url = Url::parse("https://blog.example.org/feed.xml").unwrap();
-    let body = fixture("rss2.xml");
-    let http = client::fake().with("blog.example.org/feed.xml", body.clone());
-    let (_parser, runs) = binary_parser([child::request(
-        body.as_bytes(),
-        None,
-        &url,
-        &url,
-        laravel::now().timestamp(),
-    )]);
-    let alice = Client::new(&app, &User::factory().create().await?).await;
-
-    let added = alice.quickadd("https:%2F%2Fblog.example.org%2Ffeed.xml").await;
-
-    http.assert_sent_count(1);
-    assert!(
-        runs[0].status.success(),
-        "{:?}",
-        String::from_utf8_lossy(&runs[0].errors)
-    );
-    assert_eq!(added["streamName"], "Example & Co");
-    let ids = app
-        .get(format!(
-            "/reader/api/0/stream/items/ids?n=1000&output=json&s={}",
-            added["streamId"].as_str().unwrap()
-        ))
-        .reader(&alice.auth)
-        .await;
-    assert_eq!(item_refs(&ids).len(), 2);
 
     Ok(())
 }
