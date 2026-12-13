@@ -8,6 +8,7 @@ use feed_rs::model::{self, FeedType, Link, MediaObject, Person, Text};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use quick_xml::events::Event;
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use url::Url;
 
@@ -60,7 +61,10 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
         .parse(body)
         .map_err(|error| format!("the response isn't a feed: {error}"))?;
 
-    let site_url = page_link(&feed.links, fetched_from);
+    let site_url = match feed.feed_type {
+        FeedType::JSON => json_home_page(body, fetched_from),
+        _ => page_link(&feed.links, fetched_from),
+    };
     let site = site_url.clone().unwrap_or_else(|| fetched_from.clone());
 
     let source = Source {
@@ -256,8 +260,24 @@ fn page_link(links: &[Link], base: &Url) -> Option<Url> {
     links
         .iter()
         .filter(|link| link.rel.as_deref().is_none_or(|rel| rel == "alternate"))
-        .filter_map(|link| base.join(link.href.trim()).ok())
-        .find(|url| matches!(url.scheme(), "http" | "https"))
+        .find_map(|link| web_url(&link.href, base))
+}
+
+/// A JSON Feed's home page. feed-rs lists `home_page_url` and the feed's own `feed_url` as links that
+/// nothing tells apart, so it's read from the document itself.
+fn json_home_page(body: &[u8], base: &Url) -> Option<Url> {
+    #[derive(Deserialize)]
+    struct Home {
+        home_page_url: Option<String>,
+    }
+
+    web_url(&serde_json::from_slice::<Home>(body).ok()?.home_page_url?, base)
+}
+
+fn web_url(href: &str, base: &Url) -> Option<Url> {
+    base.join(href.trim())
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
 }
 
 /// Article markup with what a browser could run or load unasked removed: scripts, styles, event

@@ -479,3 +479,19 @@ fn html_with_more_tags_than_can_be_cleaned_quickly_is_kept_as_text() {
         start(&entry.content_html)
     );
 }
+
+#[test]
+fn a_json_feeds_own_feed_url_is_never_its_site() {
+    let url = Url::parse("https://json.example.org/feed.json").unwrap();
+    let site = |fields: &str| {
+        let body = format!(r#"{{"version":"https://jsonfeed.org/version/1.1","title":"J",{fields}"items":[]}}"#);
+        parse(body.as_bytes(), &url, &url, now()).unwrap().site_url
+    };
+
+    assert_eq!(site(r#""feed_url":"https://json.example.org/feed.json","#), None);
+    assert_eq!(site(r#""feed_url":"https://elsewhere.example.org/feed.json","#), None);
+    assert_eq!(
+        site(r#""feed_url":"https://json.example.org/feed.json","home_page_url":"/blog/","#).as_deref(),
+        Some("https://json.example.org/blog/")
+    );
+}
