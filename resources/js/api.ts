@@ -156,21 +156,13 @@ async function apiError(response: Response): Promise<ApiError> {
         'message' in body && typeof body.message === 'string'
             ? body.message
             : `The server answered ${response.status}.`;
-    const errors = 'errors' in body ? fieldErrors(body.errors) : {};
+    const errors =
+        'errors' in body && typeof body.errors === 'object' && body.errors !== null
+            ? (body.errors as Record<string, string[]>)
+            : {};
     const retryAfter = Number(response.headers.get('retry-after')) || null;
 
     return new ApiError(response.status, message, errors, retryAfter);
-}
-
-function fieldErrors(errors: unknown): Record<string, string[]> {
-    if (typeof errors !== 'object' || errors === null) return {};
-
-    return Object.fromEntries(
-        Object.entries(errors).filter(
-            (entry): entry is [string, string[]] =>
-                Array.isArray(entry[1]) && entry[1].every((message) => typeof message === 'string'),
-        ),
-    );
 }
 
 /** What went wrong: the first error on one of the fields, the server's message, or a sentence saying the
