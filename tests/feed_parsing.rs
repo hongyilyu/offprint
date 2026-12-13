@@ -222,6 +222,43 @@ fn the_first_web_link_wins_even_after_links_of_other_schemes() {
 }
 
 #[test]
+fn an_rss_item_without_a_link_links_to_its_guid_when_that_is_a_web_address() {
+    let rss = r#"<rss version="2.0"><channel><title>Guids</title><link>https://guids.example.org/</link>
+        <item><title>Permalink</title><guid isPermaLink="true">https://guids.example.org/p/1</guid><description>&lt;img src="pic.png"&gt;</description></item>
+        <item><title>Default</title><guid>https://guids.example.org/p/2</guid></item>
+        <item><title>Linked</title><guid>https://guids.example.org/p/3</guid><link>https://guids.example.org/posts/3</link></item>
+        <item><title>Relative</title><guid>p/4</guid></item>
+        <item><title>Opaque</title><guid isPermaLink="false">1d665100-8cc1-11ef</guid></item>
+        <item><title>Mail</title><guid>mailto:editor@guids.example.org</guid></item>
+        </channel></rss>"#;
+    let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>Ids</title>
+        <entry><id>https://ids.example.org/p/1</id><title>Atom</title><updated>2026-11-10T18:00:00Z</updated></entry></feed>"#;
+
+    let feed = parsed_body(rss, "https://guids.example.org/rss");
+    let url = |title: &str| {
+        let entry = feed.entries.iter().find(|entry| entry.title == title).unwrap();
+        entry.url.as_deref()
+    };
+
+    assert_eq!(url("Permalink"), Some("https://guids.example.org/p/1"));
+    assert_eq!(url("Default"), Some("https://guids.example.org/p/2"));
+    assert_eq!(url("Linked"), Some("https://guids.example.org/posts/3"));
+    assert_eq!((url("Relative"), url("Opaque"), url("Mail")), (None, None, None));
+    let permalink = feed.entries.iter().find(|entry| entry.title == "Permalink").unwrap();
+    assert!(
+        permalink
+            .content_html
+            .contains(r#"src="https://guids.example.org/p/pic.png""#),
+        "relative images resolve against the guid's page: {}",
+        permalink.content_html
+    );
+    assert_eq!(
+        parsed_body(atom, "https://ids.example.org/feed.atom").entries[0].url,
+        None
+    );
+}
+
+#[test]
 fn plain_text_bodies_keep_their_paragraphs_and_line_breaks() {
     let body = r#"{"version":"https://jsonfeed.org/version/1.1","title":"Text","items":[
         {"id":"1","content_text":"First line\r\nsecond <line>\n\n  \nNext & last\n"}]}"#;

@@ -146,7 +146,7 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
         authors,
     } = source;
 
-    let url = page_link(&entry.links, fetched_from);
+    let url = page_link(&entry.links, fetched_from).or_else(|| permalink(&entry.id).filter(|_| *rss));
     let content_base = url.clone().unwrap_or_else(|| site.clone());
     let content_html = body(&entry, *rss)
         .map(|(body, is_html)| {
@@ -281,6 +281,14 @@ fn page_link(links: &[Link], base: &Url) -> Option<Url> {
         .iter()
         .filter(|link| link.rel.as_deref().is_none_or(|rel| rel == "alternate"))
         .find_map(|link| web_url(&link.href, base))
+}
+
+/// An RSS `<guid>` that's an absolute web address. RSS reads a guid as the item's permalink unless
+/// it says `isPermaLink="false"`, which feed-rs doesn't keep, so any such guid counts.
+fn permalink(id: &str) -> Option<Url> {
+    Url::parse(id.trim())
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
 }
 
 /// A JSON Feed's home page. feed-rs lists `home_page_url` and the feed's own `feed_url` as links that
