@@ -14,6 +14,11 @@ can't show what concurrent requests do. This script sends them for real:
      fires during run D makes both processes skip, which reads as FAIL although the lock worked.
   E. 10 rounds of one account quickadding a feed while unsubscribing from it, and re-filing a feed in
      the folder it's already in while deleting that folder, none of which may answer 500.
+  F. Two folders, and four loops at once of 250 rename-tags each, two renaming the first onto the
+     second and two the second onto the first. Every rename meets an existing name, so each must answer
+     400, never 500, even when two renames' unique-index checks wait on each other and PostgreSQL
+     aborts one as a deadlock. One loop each way met that deadlock about once in 8,000 renames; two
+     each way meet it dozens of times in 1,000.
 
 It talks only to a loopback server and reads credentials from the environment:
 
@@ -91,12 +96,34 @@ def main():
         races += race([alice.file(stream, f"Race {round}"), alice.disable(f"Race {round}")])
     report("E 10 rounds of quickadd against unsubscribe and re-filing against deleting the folder", races)
 
+    opposite_renames(alice)
+
     after = database_stats()
     if before and after:
         print(f"pg_stat_database deadlocks {before[0]} -> {after[0]}, rollbacks {before[1]} -> {after[1]}")
 
     if os.environ.get("OFFPRINT_REFRESH"):
         two_pollers(shlex.split(os.environ["OFFPRINT_REFRESH"]))
+
+
+def opposite_renames(alice):
+    """Run F: rename two folders onto each other from loops running at once, and expect only 400s."""
+    stamp = int(time.time() * 1000)
+    first, second = f"Rename {stamp} A", f"Rename {stamp} B"
+    for folder in (first, second):
+        url = f"https://feeds.example.org/{folder.replace(' ', '-').lower()}.xml"
+        stream = json.loads(alice.quickadd(url)()[1])["streamId"]
+        alice.file(stream, folder)()
+    before = database_stats()
+
+    loops = [alice.rename(first, second), alice.rename(second, first)] * 2
+    results = race(loops, times=250)
+
+    after = database_stats()
+    report("F four loops of 250 rename-tags, two each way", results)
+    errors = sum(status >= 500 for status, _, _ in results)
+    deadlocks = f", pg_stat_database deadlocks {before[0]} -> {after[0]}" if before and after else ""
+    print(f"  answers of 500 or more: {errors} ({'PASS' if errors == 0 else 'FAIL'}){deadlocks}")
 
 
 def two_pollers(command):
@@ -164,6 +191,10 @@ class Client:
         label = urllib.parse.quote(f"user/-/label/{folder}", safe="")
         return self.post("subscription/edit", f"T={self.token}&s={stream}&ac=edit&a={label}")
 
+    def rename(self, folder, dest):
+        source, dest = (urllib.parse.quote(f"user/-/label/{name}", safe="") for name in (folder, dest))
+        return self.post("rename-tag", f"T={self.token}&s={source}&dest={dest}")
+
     def disable(self, folder):
         return self.post("disable-tag", f"T={self.token}&s={urllib.parse.quote(f'user/-/label/{folder}', safe='')}")
 
@@ -194,18 +225,22 @@ def send(url, body=None, headers=None):
         return error.code, error.read().decode()
 
 
-def race(requests):
-    """Release every request at once, one connection each, and collect (status, body, seconds) in order."""
+def race(requests, times=1):
+    """Release every request at once, one thread each, and collect (status, body, seconds) in order.
+    Each thread sends its request `times` times in a row, one connection each."""
     barrier = threading.Barrier(len(requests))
 
     def run(request):
         barrier.wait()
-        started = time.monotonic()
-        status, body = request()
-        return status, body, time.monotonic() - started
+        results = []
+        for _ in range(times):
+            started = time.monotonic()
+            status, body = request()
+            results.append((status, body, time.monotonic() - started))
+        return results
 
     with ThreadPoolExecutor(len(requests)) as pool:
-        return list(pool.map(run, requests))
+        return [result for results in pool.map(run, requests) for result in results]
 
 
 def report(name, results):
