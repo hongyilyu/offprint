@@ -828,12 +828,18 @@ async fn the_browser_is_refused_what_the_reader_api_refuses(app: Application) ->
             .await
             .assert_invalid(&["title"]);
     }
-    for dots in [".", ".."] {
+    // An empty name is refused too; `folder: null` is how the browser unfiles...
+    for dots in [".", "..", "", "   "] {
         let filed = native
             .post("subscription/edit", format!("s={blog}&ac=edit&a=user/-/label/{dots}"))
             .await;
-        assert_bad_request(&filed, "filing in a dot-segment folder");
+        assert_bad_request(&filed, "filing in a dot-segment or empty folder");
         browser_patch(&subscription, json!({ "folder": dots }))
+            .await
+            .assert_invalid(&["folder"]);
+        app.post("/web-api/subscriptions")
+            .acting_as(&library.alice)
+            .json(json!({ "url": "https://example.org/other.xml", "folder": dots }))
             .await
             .assert_invalid(&["folder"]);
 

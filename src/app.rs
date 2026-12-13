@@ -1,5 +1,5 @@
 use laravel::foundation::ApplicationBuilder;
-use laravel::http::middleware::{HandleCors, SpoofMethods};
+use laravel::http::middleware::{ConvertEmptyStringsToNull, HandleCors, SpoofMethods};
 use laravel::prelude::*;
 use laravel::{Application, model};
 
@@ -42,9 +42,12 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_middleware(|middleware, _| {
             // Nothing sends `_method`, and SpoofMethods reads a form before the Reader API shapes its errors...
+            // A browser's empty folder name reaches its handler as text, which it refuses: only `null`
+            // unfiles, as the Reader API refuses an empty label...
             middleware
                 .remove::<HandleCors>()
                 .remove::<SpoofMethods>()
+                .replace(ConvertEmptyStringsToNull::except(["folder"]))
                 .append(collapse_slash_runs)
                 .append(reader_api_responses)
                 .append(web_api_json);

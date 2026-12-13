@@ -39,7 +39,7 @@ fn feed_url(field: &str, raw: &str) -> laravel::Result<FeedUrl> {
 fn folder_name(field: &str, raw: &str) -> laravel::Result<FolderName> {
     FolderName::parse(raw).ok_or_else(|| {
         let refused = format!(
-            "A folder name can't be . or .., and can have at most {} characters and no NUL character.",
+            "A folder name can't be empty, . or .., and can have at most {} characters and no NUL character.",
             Folder::MAX_NAME_CHARS
         );
         InvalidInput::new().with(field, refused).into()
