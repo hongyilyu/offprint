@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use app::actions::feeds::{self, POLLER_LOCK, backoff};
 use app::actions::subscriptions;
-use app::models::{Feed, Subscription, User};
+use app::models::{Enclosure, Feed, Subscription, User};
 use laravel::db;
 use laravel::http::client::{self, Request};
 use laravel::model::create;
@@ -150,6 +150,67 @@ async fn replaying_a_future_dated_entry_without_a_guid_or_link_keeps_one_unchang
     assert_eq!(
         (replayed[0].id, replayed[0].updated_at, replayed[0].published_at),
         (first[0].id, first[0].updated_at, None)
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_episodes_enclosures_are_stored_and_a_moved_file_updates_them_in_place(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let (feed, _) = due_feed("https://cast.example.org/feed.xml").await;
+    let episode = |audio: &str| {
+        format!(
+            r#"<rss version="2.0"><channel><title>Cast</title><item><guid>ep-1</guid><title>Episode</title>
+            <enclosure url="https://cast.example.org/{audio}" length="1234" type="audio/mpeg"/></item>
+            <item><guid>post</guid><title>Post</title><link>https://cast.example.org/post</link></item></channel></rss>"#
+        )
+    };
+    let _parser = parser();
+    let _http = client::fake().with(
+        "cast.example.org/*",
+        client::sequence().push(episode("1.mp3")).push(episode("1-fixed.mp3")),
+    );
+    let stored = async || -> Vec<(i64, Option<String>, Vec<Enclosure>)> {
+        entries_of(&feed)
+            .await
+            .into_iter()
+            .map(|entry| (entry.id, entry.url, entry.enclosures.0))
+            .collect()
+    };
+
+    refresh().await;
+    let first = stored().await;
+    app.travel(31.minutes());
+    refresh().await;
+    let moved = stored().await;
+
+    let file = |name: &str| Enclosure {
+        href: format!("https://cast.example.org/{name}"),
+        media_type: "audio/mpeg".to_owned(),
+        length: 1234,
+    };
+    let [(post, post_url, post_files), (episode, episode_url, files)] = &first[..] else {
+        panic!("{first:?}")
+    };
+    assert_eq!(
+        (post_url.as_deref(), post_files.len()),
+        (Some("https://cast.example.org/post"), 0)
+    );
+    assert_eq!(episode_url.as_deref(), Some("https://cast.example.org/1.mp3"));
+    assert_eq!(files, &[file("1.mp3")]);
+    assert_eq!(
+        moved,
+        [
+            (*post, post_url.clone(), Vec::new()),
+            (
+                *episode,
+                Some("https://cast.example.org/1-fixed.mp3".to_owned()),
+                vec![file("1-fixed.mp3")]
+            )
+        ]
     );
 
     Ok(())

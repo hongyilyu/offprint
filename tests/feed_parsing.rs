@@ -1,6 +1,7 @@
 mod support;
 
 use app::actions::feeds::parse::{ParsedFeed, parse};
+use app::models::Enclosure;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use support::fixture;
@@ -338,6 +339,86 @@ fn an_rss_item_without_a_link_links_to_its_guid_when_that_is_a_web_address() {
         parsed_body(atom, "https://ids.example.org/feed.atom").entries[0].url,
         None
     );
+}
+
+#[test]
+fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_first() {
+    let enclosure = |href: &str, media_type: &str, length: u64| Enclosure {
+        href: href.to_owned(),
+        media_type: media_type.to_owned(),
+        length,
+    };
+    let many: String = (0..10)
+        .map(|n| format!(r#"<media:content url="https://cast.example.org/many/{n}.mp3" type="audio/mpeg"/>"#))
+        .collect();
+    let rss = format!(
+        r#"<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Cast</title><link>https://cast.example.org/</link>
+        <item><guid isPermaLink="false">ep-1</guid><title>Linked</title><link>https://cast.example.org/1</link>
+          <enclosure url="https://cast.example.org/audio/1.mp3" length="61742869" type="audio/mpeg"/>
+          <media:content url="https://cast.example.org/audio/1.mp3" type="audio/mpeg"/>
+          <media:content url="ftp://cast.example.org/audio/1.ogg" type="audio/ogg"/></item>
+        <item><guid isPermaLink="false">ep-2</guid><title>Unlinked</title><enclosure url="/audio/2.mp3" length="oops"/></item>
+        <item><guid isPermaLink="false">ep-3</guid><title>Many</title>{many}</item>
+        <item><guid isPermaLink="false">ep-4</guid><title>None</title><description>Words</description></item>
+        </channel></rss>"#
+    );
+    let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title>
+        <entry><id>a-1</id><title>Atom</title><updated>2026-11-10T18:00:00Z</updated>
+        <link rel="alternate" href="https://atom.example.org/1"/><link rel="enclosure" type="video/mp4" length="99" href="/v/1.mp4"/></entry></feed>"#;
+    let json = r#"{"version":"https://jsonfeed.org/version/1.1","title":"J","items":[
+        {"id":"j-1","url":"https://json.example.org/1","attachments":[{"url":"https://json.example.org/1.m4a","mime_type":"audio/x-m4a","size_in_bytes":12}]},
+        {"id":"j-2","attachments":[{"url":"https://json.example.org/2.m4a","mime_type":"audio/x-m4a"}]}]}"#;
+
+    let feed = parsed_body(&rss, "https://cast.example.org/rss");
+    let entry = |title: &str| feed.entries.iter().find(|entry| entry.title == title).unwrap();
+
+    assert_eq!(
+        entry("Linked").enclosures,
+        [enclosure(
+            "https://cast.example.org/audio/1.mp3",
+            "audio/mpeg",
+            61_742_869
+        )]
+    );
+    assert_eq!(entry("Linked").url.as_deref(), Some("https://cast.example.org/1"));
+    assert_eq!(
+        entry("Unlinked").enclosures,
+        [enclosure("https://cast.example.org/audio/2.mp3", "", 0)]
+    );
+    assert_eq!(
+        entry("Unlinked").url.as_deref(),
+        Some("https://cast.example.org/audio/2.mp3")
+    );
+    let many: Vec<&str> = entry("Many")
+        .enclosures
+        .iter()
+        .map(|enclosure| enclosure.href.as_str())
+        .collect();
+    assert_eq!(many.len(), 8);
+    assert_eq!(many[7], "https://cast.example.org/many/7.mp3");
+    assert_eq!(entry("None").enclosures, []);
+
+    let atom = parsed_body(atom, "https://atom.example.org/feed.atom");
+    assert_eq!(
+        atom.entries[0].enclosures,
+        [enclosure("https://atom.example.org/v/1.mp4", "video/mp4", 99)]
+    );
+    assert_eq!(atom.entries[0].url.as_deref(), Some("https://atom.example.org/1"));
+
+    let json = parsed_body(json, "https://json.example.org/feed.json");
+    let [second, first] = &json.entries[..] else {
+        panic!("{json:?}")
+    };
+    assert_eq!(
+        first.enclosures,
+        [enclosure("https://json.example.org/1.m4a", "audio/x-m4a", 12)]
+    );
+    assert_eq!(first.url.as_deref(), Some("https://json.example.org/1"));
+    assert_eq!(
+        second.enclosures,
+        [enclosure("https://json.example.org/2.m4a", "audio/x-m4a", 0)]
+    );
+    assert_eq!(second.url.as_deref(), Some("https://json.example.org/2.m4a"));
 }
 
 #[test]

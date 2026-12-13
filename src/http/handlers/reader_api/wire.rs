@@ -9,6 +9,7 @@ use crate::actions::entry_states::StateChange;
 use crate::actions::folders::FolderName;
 use crate::actions::streams::{EntryView, Order, Scope, Selection, Window};
 use crate::http::reader_api::Form;
+use crate::models::Enclosure;
 
 pub const READING_LIST: &str = "user/-/state/com.google/reading-list";
 pub const READ: &str = "user/-/state/com.google/read";
@@ -226,6 +227,8 @@ pub struct Item {
     summary: Summary,
     #[serde(skip_serializing_if = "Option::is_none")]
     author: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    enclosure: Vec<Enclosure>,
 }
 
 #[derive(Serialize)]
@@ -278,6 +281,7 @@ impl From<EntryView> for Item {
                 content: truncate(entry.content_html),
             },
             author: entry.author.filter(|author| !author.is_empty()),
+            enclosure: entry.enclosures,
         }
     }
 }

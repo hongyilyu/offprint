@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::Url;
 
+use crate::models::Enclosure;
+
 /// The longest publisher id kept as is. Longer ones are hashed so they fit the unique btree index on
 /// `(feed_id, source_item_key)`, which refuses keys of more than about 2.7 KB.
 const MAX_KEY_BYTES: usize = 512;
@@ -19,6 +21,10 @@ const MAX_KEY_BYTES: usize = 512;
 /// The most cleaned HTML an entry keeps: about twice the longest real entry on record, 562 KB on
 /// danluu.com. A body that cleans to more is replaced by a note that links to the entry.
 const MAX_CONTENT_BYTES: usize = 1024 * 1024;
+
+/// The most files an entry keeps. A real episode carries one, often listed twice, as an `<enclosure>`
+/// and as Media RSS content, and clients play the first.
+const MAX_ENCLOSURES: usize = 8;
 
 /// The most entries one refresh keeps, the first a document lists: over four times the most a real
 /// feed on record lists, BBC In Our Time's 1,129. A feed that mints new ids on every fetch then adds
@@ -41,6 +47,7 @@ pub struct ParsedEntry {
     pub author: Option<String>,
     pub content_html: String,
     pub published_at: Option<Timestamp>,
+    pub enclosures: Vec<Enclosure>,
 }
 
 /// Parse a feed stored as `feed_url` and fetched from `fetched_from`, the URL that answered after
@@ -146,8 +153,15 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
         authors,
     } = source;
 
-    let url = page_link(&entry.links, fetched_from).or_else(|| permalink(&entry.id).filter(|_| *rss));
-    let content_base = url.clone().unwrap_or_else(|| site.clone());
+    let page = page_link(&entry.links, fetched_from).or_else(|| permalink(&entry.id).filter(|_| *rss));
+    let enclosures = enclosures(&entry, fetched_from, feed_type);
+    // An episode with no page of its own opens its file, as other readers do...
+    let url = page.clone().or_else(|| {
+        enclosures
+            .first()
+            .and_then(|enclosure| Url::parse(&enclosure.href).ok())
+    });
+    let content_base = page.unwrap_or_else(|| site.clone());
     let content_html = body(&entry, *rss)
         .map(|(body, is_html)| {
             if is_html {
@@ -175,7 +189,44 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
         title: entry.title.map(|title| plain_text(&title, *rss)).unwrap_or_default(),
         content_html,
         published_at,
+        enclosures,
     }
+}
+
+/// The files an entry carries, each web address once, at most `MAX_ENCLOSURES`: RSS `<enclosure>`
+/// and Media RSS content, Atom `rel="enclosure"` links, and JSON Feed attachments, which feed-rs lists
+/// as links with a media type.
+fn enclosures(entry: &model::Entry, base: &Url, feed_type: &FeedType) -> Vec<Enclosure> {
+    let media = entry
+        .media
+        .iter()
+        .flat_map(|media| &media.content)
+        .filter_map(|content| {
+            let media_type = content.content_type.as_ref().map(ToString::to_string);
+            Some((content.url.as_ref()?.as_str(), media_type, content.size))
+        });
+    let links = entry
+        .links
+        .iter()
+        .filter(|link| match link.rel.as_deref() {
+            Some(rel) => rel == "enclosure",
+            None => matches!(feed_type, FeedType::JSON) && link.media_type.is_some(),
+        })
+        .map(|link| (link.href.as_str(), link.media_type.clone(), link.length));
+
+    let mut seen = HashSet::new();
+    media
+        .chain(links)
+        .filter_map(|(href, media_type, length)| {
+            let href = String::from(web_url(href, base)?);
+            seen.insert(href.clone()).then(|| Enclosure {
+                href,
+                media_type: without_nul(media_type.as_deref().unwrap_or_default().trim()),
+                length: length.unwrap_or_default(),
+            })
+        })
+        .take(MAX_ENCLOSURES)
+        .collect()
 }
 
 /// What an entry says: its content, else its summary, else what its first media object holds, and

@@ -15,7 +15,7 @@ use url::Url;
 
 use self::outbound::{FetchError, Fetched, Validators};
 use self::parse::{ParsedEntry, ParsedFeed};
-use crate::models::Feed;
+use crate::models::{Enclosure, Feed};
 
 /// The most feeds one poll refreshes.
 pub const BATCH_SIZE: usize = 50;
@@ -25,7 +25,7 @@ const CONCURRENT_FETCHES: usize = 8;
 const FIRST_REFRESH_SECONDS: i64 = 10;
 /// The key of the advisory lock that lets one process at a time poll. Its bytes spell `offprint`.
 pub const POLLER_LOCK: i64 = 0x6f66_6670_7269_6e74;
-/// At 10 columns a row, 1,000 rows stay well under PostgreSQL's 65,535 bind parameters per statement.
+/// At 11 columns a row, 1,000 rows stay well under PostgreSQL's 65,535 bind parameters per statement.
 const ENTRIES_PER_INSERT: usize = 1_000;
 const MAX_ERROR_CHARS: usize = 500;
 /// The `last_error` a refresh claims its feed with, which reads true both while the refresh runs and
@@ -215,6 +215,7 @@ struct EntryRow<'a> {
     author: Option<&'a str>,
     content_html: &'a str,
     published_at: Option<Timestamp>,
+    enclosures: &'a [Enclosure],
     first_seen_at: Timestamp,
 }
 
@@ -257,6 +258,7 @@ fn rows(feed_id: i64, entries: &[ParsedEntry], now: Timestamp) -> Vec<EntryRow<'
             author: entry.author.as_deref(),
             content_html: &entry.content_html,
             published_at: entry.published_at,
+            enclosures: &entry.enclosures,
             first_seen_at: now,
         })
         .collect()
@@ -265,15 +267,17 @@ fn rows(feed_id: i64, entries: &[ParsedEntry], now: Timestamp) -> Vec<EntryRow<'
 async fn insert(tx: &mut Transaction<'_>, rows: &[EntryRow<'_>]) -> laravel::Result<()> {
     db::query!(
         tx,
-        "INSERT INTO entries (feed_id, source_item_key, url, title, author, content_html, published_at, first_seen_at,
-                              created_at, updated_at)
-         VALUES {...rows(feed_id, source_item_key, url, title, author, content_html, published_at, first_seen_at,
-                         first_seen_at, first_seen_at)}
+        "INSERT INTO entries (feed_id, source_item_key, url, title, author, content_html, published_at, enclosures,
+                              first_seen_at, created_at, updated_at)
+         VALUES {...rows(feed_id, source_item_key, url, title, author, content_html, published_at, enclosures,
+                         first_seen_at, first_seen_at, first_seen_at)}
          ON CONFLICT (feed_id, source_item_key) DO UPDATE SET
              url = EXCLUDED.url, title = EXCLUDED.title, author = EXCLUDED.author,
-             content_html = EXCLUDED.content_html, published_at = EXCLUDED.published_at, updated_at = EXCLUDED.updated_at
-         WHERE (entries.url, entries.title, entries.author, entries.content_html, entries.published_at)
-               IS DISTINCT FROM (EXCLUDED.url, EXCLUDED.title, EXCLUDED.author, EXCLUDED.content_html, EXCLUDED.published_at)"
+             content_html = EXCLUDED.content_html, published_at = EXCLUDED.published_at,
+             enclosures = EXCLUDED.enclosures, updated_at = EXCLUDED.updated_at
+         WHERE (entries.url, entries.title, entries.author, entries.content_html, entries.published_at, entries.enclosures)
+               IS DISTINCT FROM (EXCLUDED.url, EXCLUDED.title, EXCLUDED.author, EXCLUDED.content_html,
+                                 EXCLUDED.published_at, EXCLUDED.enclosures)"
     )
     .insert()
     .await?;

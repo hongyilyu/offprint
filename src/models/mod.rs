@@ -6,7 +6,7 @@ mod subscription;
 mod user;
 
 pub use app_password::AppPassword;
-pub use entry::{Entry, EntryFactory};
+pub use entry::{Enclosure, Entry, EntryFactory};
 pub use feed::{Feed, FeedFactory};
 pub use folder::Folder;
 pub use subscription::Subscription;

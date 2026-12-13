@@ -51,7 +51,8 @@ fn assert_stored_as_parsed(stored: &[Entry], parsed: &[ParsedEntry], source: &st
                 &stored.title,
                 &stored.author,
                 &stored.content_html,
-                stored.published_at
+                stored.published_at,
+                &stored.enclosures[..]
             ),
             (
                 &parsed.source_item_key,
@@ -59,7 +60,8 @@ fn assert_stored_as_parsed(stored: &[Entry], parsed: &[ParsedEntry], source: &st
                 &parsed.title,
                 &parsed.author,
                 &parsed.content_html,
-                parsed.published_at
+                parsed.published_at,
+                &parsed.enclosures[..]
             ),
             "{source}"
         );
