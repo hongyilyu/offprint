@@ -27,6 +27,9 @@ const CONCURRENT_FETCHES: usize = 8;
 /// How long a request waits for the refresh it asked for. A fetch and a parse may each take longer, and
 /// the refresh then finishes after the answer.
 const REQUEST_REFRESH_SECONDS: i64 = 10;
+/// Longer than any refresh runs, a 30 s fetch and a 10 s parse, so a claim older than this belongs to a
+/// process that stopped.
+const LONGEST_REFRESH_SECONDS: i64 = 120;
 /// How long after a refresh of a feed starts or ends a reader may ask for another.
 const REFRESH_NOW_AFTER_SECONDS: i64 = 60;
 /// The key of the advisory lock that lets one process at a time poll. Its bytes spell `offprint`.
@@ -47,8 +50,9 @@ pub enum Status {
     /// The feed was fetched before, and its next refresh is due or a reader asked for one, so the next
     /// tick runs it.
     Queued,
-    /// A refresh claimed the feed and hasn't said how it went: it's running, or its process stopped.
-    Refreshing,
+    /// A refresh claimed the feed at `since` and hasn't said how it went yet. A claim older than any
+    /// refresh runs reads as failing instead, since its process stopped.
+    Refreshing { since: Timestamp },
     /// The last refresh failed, for a reason in words fit to show any subscriber, as every refresh has
     /// since `since`. The poller tries again from `retry_at`, and `fetched_at` is the last success, if any.
     Failing {
@@ -83,7 +87,12 @@ impl Polling {
 impl Status {
     pub fn of(now: Timestamp, polling: &Polling) -> Self {
         match (polling.failure_kind, polling.failing_since, polling.last_fetched_at) {
-            (Some(FailureKind::Unfinished), ..) => Self::Refreshing,
+            (Some(FailureKind::Unfinished), ..)
+                if let Some(since) = polling.last_refresh_at
+                    && since + LONGEST_REFRESH_SECONDS.seconds() > now =>
+            {
+                Self::Refreshing { since }
+            }
             (Some(kind), Some(since), fetched_at) => Self::Failing {
                 error: sentence(kind),
                 retry_at: polling.next_try(),

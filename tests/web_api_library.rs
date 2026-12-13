@@ -105,8 +105,9 @@ async fn subscriptions_list_the_accounts_own_feeds_with_folders_and_unread_count
 }
 
 /// The poller's claim on a feed reads as a failure in the database, so the browser API says what each
-/// state means rather than handing the reader the raw text, and a failing feed says since when it has
-/// failed and when it last succeeded.
+/// state means rather than handing the reader the raw text: a claim says since when it runs until it's
+/// older than any refresh runs, and a failing feed says since when it has failed and when it last
+/// succeeded.
 #[laravel::test]
 async fn each_subscription_says_where_its_feeds_polling_stands(app: Application) -> laravel::Result<()> {
     app.freeze_second();
@@ -124,8 +125,20 @@ async fn each_subscription_says_where_its_feeds_polling_stands(app: Application)
     });
     assert!(task::spawn(feeds::refresh_due_feeds()).await.is_err());
     drop(crashing);
-    assert_eq!(status().await, json!({ "state": "refreshing" }));
     let crashed_at = laravel::now().timestamp();
+    assert_eq!(status().await, json!({ "state": "refreshing", "since": crashed_at }));
+    app.travel(3.minutes());
+    assert_eq!(
+        status().await,
+        json!({
+            "state": "failing",
+            "error": "the last refresh didn't finish",
+            "retry_at": feed().await.next_fetch_at,
+            "since": crashed_at,
+            "fetched_at": null,
+        }),
+        "a claim older than any refresh runs belongs to a process that stopped"
+    );
 
     for _ in 0..2 {
         app.travel_to(feed().await.next_fetch_at);
