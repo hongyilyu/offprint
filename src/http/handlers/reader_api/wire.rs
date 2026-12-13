@@ -24,8 +24,6 @@ pub enum StreamId {
     Unread,
     Starred,
     KeptUnread,
-    FreshRssMain,
-    FreshRssImportant,
 }
 
 impl StreamId {
@@ -49,8 +47,6 @@ impl StreamId {
             "state/com.google/unread" => Some(Self::Unread),
             "state/com.google/starred" => Some(Self::Starred),
             "state/com.google/kept-unread" => Some(Self::KeptUnread),
-            "state/org.freshrss/main" => Some(Self::FreshRssMain),
-            "state/org.freshrss/important" => Some(Self::FreshRssImportant),
             _ => None,
         }
     }
@@ -62,11 +58,10 @@ impl StreamId {
         match self {
             Self::Feed(feed_id) => Some(Reading::Entries(Selection::of(Scope::Feed(feed_id)))),
             Self::Label(name) => Some(Reading::Entries(Selection::of(Scope::Folder(name)))),
-            Self::ReadingList | Self::FreshRssMain => Some(Reading::Entries(all)),
+            Self::ReadingList => Some(Reading::Entries(all)),
             Self::Read => Some(all.read(true).into()),
             Self::Unread => Some(all.read(false).into()),
             Self::Starred => Some(all.starred(true).into()),
-            Self::FreshRssImportant => Some(Reading::Nothing),
             Self::KeptUnread => None,
         }
     }

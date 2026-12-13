@@ -124,10 +124,6 @@ async fn state_filters_and_state_streams_combine(app: Application) -> laravel::R
         [five.clone(), four, three, two, one]
     );
     assert_eq!(
-        refs("s=user/-/state/org.freshrss/important").await,
-        Vec::<String>::new()
-    );
-    assert_eq!(
         refs(&format!("s=user/{}/state/com.google/starred", lib.alice.id)).await,
         [five, ids(&lib.items)[2].clone()]
     );
@@ -215,6 +211,7 @@ async fn unreadable_streams_are_bad_requests_and_foreign_feeds_are_empty(app: Ap
         "s=feed/abc".to_owned(),
         "s=user/-/state/com.google/fresh".to_owned(),
         "s=user/-/state/com.google/kept-unread".to_owned(),
+        "s=user/-/state/org.freshrss/important".to_owned(),
         format!("s=user/{bob}/state/com.google/starred"),
         "s=user/bob/label/Tech".to_owned(),
     ] {

@@ -81,7 +81,7 @@ pub fn has_action_token(request: &Request, form: &Form) -> laravel::Result<bool>
     let (Some(auth_token), Some(sent)) = (google_login_token(request), form.first("T")) else {
         return Ok(false);
     };
-    let expected = action_token(&auth_token)?;
+    let expected = action_token(auth_token)?;
 
     Ok(bool::from(sent.trim().as_bytes().ct_eq(expected.as_bytes())))
 }

@@ -390,7 +390,6 @@ async fn marking_folder_starred_and_reading_list_streams_read(app: Application) 
     assert_eq!(state(&lib.alice, &lib.items[0]).await, None);
 
     assert_ok_body(&mark("user/-/state/com.google/read").await);
-    assert_ok_body(&mark("user/-/state/org.freshrss/important").await);
     assert_ok_body(&mark("user/-/label/Nope").await);
     assert_ok_body(&mark(&format!("feed/{}", lib.bob_feed.id)).await);
     assert_eq!(state(&lib.alice, &lib.items[0]).await, None);
@@ -408,6 +407,7 @@ async fn marking_folder_starred_and_reading_list_streams_read(app: Application) 
         "nread%20%3D%20%22yes%22",
         "",
         "user/-/state/com.google/kept-unread",
+        "user/-/state/org.freshrss/important",
         "feed/0",
     ] {
         let response = mark(junk).await;

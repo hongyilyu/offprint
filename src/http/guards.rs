@@ -1,7 +1,6 @@
 use laravel::auth::RequestGuard;
 use laravel::container::singleton;
 use laravel::prelude::*;
-use percent_encoding::percent_decode_str;
 
 use crate::actions::app_passwords;
 use crate::models::User;
@@ -15,14 +14,14 @@ impl RequestGuard for GoogleLogin {
 
     async fn user(&self, request: &Request) -> laravel::Result<Option<User>> {
         match google_login_token(request) {
-            Some(token) => app_passwords::user_for_token(&token).await,
+            Some(token) => app_passwords::user_for_token(token).await,
             None => Ok(None),
         }
     }
 }
 
-/// The token in a `GoogleLogin` header, accepting any case, extra blanks, quotes and percent-encoding.
-pub fn google_login_token(request: &Request) -> Option<String> {
+/// The token in a `GoogleLogin` header, accepting any case and extra blanks.
+pub fn google_login_token(request: &Request) -> Option<&str> {
     let header = request.header("authorization")?;
     let (scheme, credentials) = header.split_once([' ', '\t'])?;
     if !scheme.eq_ignore_ascii_case("GoogleLogin") {
@@ -34,12 +33,7 @@ pub fn google_login_token(request: &Request) -> Option<String> {
         return None;
     }
 
-    let value = value.trim();
-    let value = value
-        .strip_prefix('"')
-        .and_then(|value| value.strip_suffix('"'))
-        .unwrap_or(value);
-    let token = percent_decode_str(value).decode_utf8().ok()?;
+    let token = value.trim();
 
-    (!token.is_empty()).then(|| token.into_owned())
+    (!token.is_empty()).then_some(token)
 }

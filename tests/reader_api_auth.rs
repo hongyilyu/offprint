@@ -150,8 +150,7 @@ async fn the_google_login_header_is_parsed_permissively(app: Application) -> lar
     for header in [
         format!("GoogleLogin auth={auth}"),
         format!("googlelogin \t AUTH={auth}"),
-        format!("GOOGLELOGIN auth=\"{auth}\""),
-        format!("GoogleLogin auth=%{:02X}{}", auth.as_bytes()[0], &auth[1..]),
+        format!("GOOGLELOGIN auth={auth} "),
     ] {
         app.get("/reader/api/0/token")
             .header("authorization", header)
