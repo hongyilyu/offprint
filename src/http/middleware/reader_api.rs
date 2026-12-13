@@ -1,0 +1,43 @@
+use laravel::http::{Next, middleware};
+use laravel::prelude::*;
+
+use crate::http::handlers::reader_api::text;
+
+/// Give every Reader API response the Google Reader 401 shape and headers that keep browsers from rendering it.
+#[middleware]
+pub async fn reader_api_responses(request: Request, next: Next) -> Response {
+    let response = next.run(request).await;
+
+    let response = if response.status() == StatusCode::UNAUTHORIZED {
+        text(StatusCode::UNAUTHORIZED, "Unauthorized!")
+            .with_headers([("google-bad-token", "true"), ("x-reader-google-bad-token", "true")])
+    } else {
+        response
+    };
+
+    response.with_headers([
+        ("x-content-type-options", "nosniff"),
+        (
+            "content-security-policy",
+            "default-src 'none'; frame-ancestors 'none'; sandbox",
+        ),
+    ])
+}
+
+/// Route `//reader/api/0/..` like `/reader/api/0/..`, since Newsboat joins a base URL ending in `/` with `/`...
+#[middleware]
+pub async fn collapse_leading_slashes(request: Request, next: Next) -> Response {
+    if !request.path().starts_with("//") {
+        return next.run(request).await;
+    }
+
+    let mut request = request.into_http();
+    let path_and_query = request.uri().path_and_query().map_or("/", |path| path.as_str());
+    let collapsed = format!("/{}", path_and_query.trim_start_matches('/'));
+
+    if let Ok(uri) = collapsed.parse() {
+        *request.uri_mut() = uri;
+    }
+
+    next.run(Request::from_http(request)).await
+}

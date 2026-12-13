@@ -1,0 +1,268 @@
+mod support;
+
+use app::actions::app_passwords;
+use app::models::User;
+use laravel::model::create;
+use laravel::testing::prelude::*;
+use support::{ReaderRequest, sign_in};
+
+#[laravel::test]
+async fn client_login_returns_sid_lsid_and_auth_lines(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { email: "alice@example.org" }).await?;
+    let (_, secret) = app_passwords::issue(&user, "newsboat").await?;
+
+    let response = app
+        .post("/accounts/ClientLogin")
+        .form_body(format!(
+            "Email=Alice%40example.org&Passwd={secret}&source=Newsboat%2F2.41"
+        ))
+        .await;
+
+    response
+        .assert_ok()
+        .assert_header("content-type", "text/plain; charset=UTF-8");
+    let body = response.text();
+    let auth = body.strip_prefix("SID=").unwrap().split('\n').next().unwrap();
+    assert_eq!(body, format!("SID={auth}\nLSID=null\nAuth={auth}\n"));
+    assert!(!auth.is_empty() && auth.chars().all(|c| c.is_ascii_alphanumeric()));
+    assert_eq!(
+        body.split_whitespace()
+            .filter(|token| token.starts_with("Auth="))
+            .count(),
+        1
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn client_login_without_email_or_password_is_a_bad_request(app: Application) {
+    for body in ["Passwd=x", "Email=alice%40example.org", "Email=&Passwd="] {
+        app.post("/accounts/ClientLogin")
+            .form_body(body)
+            .await
+            .assert_bad_request()
+            .assert_header("content-type", "text/plain; charset=UTF-8");
+    }
+
+    let response = app.post("/accounts/ClientLogin").form_body("Passwd=x").await;
+    assert_eq!(response.text(), "Bad Request!");
+}
+
+#[laravel::test]
+async fn client_login_rejects_unknown_emails_wrong_secrets_and_the_browser_password(
+    app: Application,
+) -> laravel::Result<()> {
+    let user = create!(User::factory() { email: "alice@example.org", password: "browser password" }).await?;
+    app_passwords::issue(&user, "phone").await?;
+
+    for body in [
+        "Email=alice%40example.org&Passwd=wrong",
+        "Email=alice%40example.org&Passwd=browser%20password",
+        "Email=nobody%40example.org&Passwd=wrong",
+    ] {
+        let response = app.post("/accounts/ClientLogin").form_body(body).await;
+        assert_unauthorized(&response);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn client_login_failures_are_rate_limited(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { email: "alice@example.org" }).await?;
+    let (_, secret) = app_passwords::issue(&user, "phone").await?;
+
+    for _ in 0..10 {
+        let response = app
+            .post("/accounts/ClientLogin")
+            .form_body("Email=alice%40example.org&Passwd=wrong")
+            .await;
+        assert_unauthorized(&response);
+    }
+
+    app.post("/accounts/ClientLogin")
+        .form_body(format!("Email=alice%40example.org&Passwd={secret}"))
+        .await
+        .assert_too_many_requests();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_new_login_leaves_earlier_tokens_working(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    let first = sign_in(&app, &user).await;
+    let second = sign_in(&app, &user).await;
+
+    assert_ne!(first, second);
+    app.get("/reader/api/0/token").reader(&first).await.assert_ok();
+    app.get("/reader/api/0/token").reader(&second).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn reader_api_requests_need_a_live_google_login_token(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let auth = sign_in(&app, &user).await;
+
+    let missing = app.get("/reader/api/0/token").await;
+    let bogus = app.get("/reader/api/0/token").reader("alice/deadbeef").await;
+    let bearer = app
+        .get("/reader/api/0/token")
+        .header("authorization", format!("Bearer {auth}"))
+        .await;
+    let in_query = app.get(format!("/reader/api/0/token?auth={auth}")).await;
+    let empty = app
+        .get("/reader/api/0/token")
+        .header("authorization", "GoogleLogin auth=")
+        .await;
+
+    for response in [missing, bogus, bearer, in_query, empty] {
+        assert_unauthorized(&response);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_google_login_header_is_parsed_permissively(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let auth = sign_in(&app, &user).await;
+
+    for header in [
+        format!("GoogleLogin auth={auth}"),
+        format!("googlelogin \t AUTH={auth}"),
+        format!("GOOGLELOGIN auth=\"{auth}\""),
+        format!("GoogleLogin auth=%{:02X}{}", auth.as_bytes()[0], &auth[1..]),
+    ] {
+        app.get("/reader/api/0/token")
+            .header("authorization", header)
+            .await
+            .assert_ok();
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_action_token_is_57_letters_and_digits_and_stable(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let auth = sign_in(&app, &user).await;
+    let other = sign_in(&app, &user).await;
+
+    let response = app.get("/reader/api/0/token").reader(&auth).await;
+    response
+        .assert_ok()
+        .assert_header("content-type", "text/plain; charset=UTF-8");
+    let body = response.text();
+    let token = body.strip_suffix('\n').unwrap();
+
+    assert_eq!(token.len(), 57);
+    assert!(token.chars().all(|c| c.is_ascii_alphanumeric()));
+    assert_eq!(app.post("/reader/api/0/token").reader(&auth).await.text(), body);
+    assert_ne!(app.get("/reader/api/0/token").reader(&other).await.text(), body);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_revoked_app_password_stops_its_tokens_working(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { email: "alice@example.org" }).await?;
+    let (_, secret) = app_passwords::issue(&user, "phone").await?;
+    let auth = app_passwords::sign_in("alice@example.org", &secret).await?.unwrap();
+    app.get("/reader/api/0/token").reader(&auth).await.assert_ok();
+
+    app_passwords::revoke(&user, "phone").await?;
+
+    assert_unauthorized(&app.get("/reader/api/0/token").reader(&auth).await);
+    assert_unauthorized(
+        &app.post("/accounts/ClientLogin")
+            .form_body(format!("Email=alice%40example.org&Passwd={secret}"))
+            .await,
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn unknown_reader_api_paths_are_api_errors(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let auth = sign_in(&app, &user).await;
+
+    let response = app.get("/reader/api/0/no-such-endpoint").reader(&auth).await;
+    response
+        .assert_bad_request()
+        .assert_header("content-type", "text/plain; charset=UTF-8");
+    assert_eq!(response.text(), "Bad Request!");
+    app.post("/reader/api/0/no/such/endpoint")
+        .reader(&auth)
+        .await
+        .assert_bad_request();
+
+    assert_unauthorized(&app.get("/reader/api/0/no-such-endpoint").await);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn other_unknown_paths_keep_the_web_not_found_page(app: Application) {
+    app.get("/no-such-page")
+        .await
+        .assert_not_found()
+        .assert_header_contains("content-type", "text/html");
+}
+
+#[laravel::test]
+async fn reader_api_responses_forbid_sniffing_and_rendering(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let auth = sign_in(&app, &user).await;
+
+    for response in [
+        app.get("/reader/api/0/token").reader(&auth).await,
+        app.get("/reader/api/0/token").await,
+        app.post("/accounts/ClientLogin").form_body("Passwd=x").await,
+    ] {
+        response
+            .assert_header("x-content-type-options", "nosniff")
+            .assert_header(
+                "content-security-policy",
+                "default-src 'none'; frame-ancestors 'none'; sandbox",
+            );
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_base_url_ending_in_a_slash_still_routes_without_a_redirect(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { email: "alice@example.org" }).await?;
+    let (_, secret) = app_passwords::issue(&user, "newsboat").await?;
+
+    let login = app
+        .post("//accounts/ClientLogin")
+        .form_body(format!("Email=alice%40example.org&Passwd={secret}"))
+        .await;
+    login.assert_ok();
+    let auth = login
+        .text()
+        .lines()
+        .find_map(|line| line.strip_prefix("Auth="))
+        .unwrap()
+        .to_owned();
+
+    app.get("//reader/api/0/token").reader(&auth).await.assert_ok();
+
+    Ok(())
+}
+
+fn assert_unauthorized(response: &laravel::testing::TestResponse) {
+    response
+        .assert_unauthorized()
+        .assert_header("content-type", "text/plain; charset=UTF-8")
+        .assert_header("google-bad-token", "true")
+        .assert_header("x-reader-google-bad-token", "true");
+    assert_eq!(response.text(), "Unauthorized!");
+}

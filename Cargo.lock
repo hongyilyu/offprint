@@ -2429,6 +2429,7 @@ dependencies = [
  "hmac",
  "laravel-rust",
  "mimalloc",
+ "percent-encoding",
  "serde",
  "serde_json",
  "sha2",
