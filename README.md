@@ -92,6 +92,7 @@ offprint reads its settings from environment variables, or from a `.env` file in
 | `SERVER_PORT` | The port to listen on. | `8000` | |
 | `SERVER_HOST` | The address to listen on. | `127.0.0.1` | `0.0.0.0` |
 | `TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For` to believe: `*`, or addresses and networks such as `10.0.0.0/8`. Set it when a proxy is the only way in, so sign-in limits count each client, not the proxy. Unset trusts none. | none | |
+| `APP_NAME` | Names the browser session cookie, `offprint_session`. Changing it signs every browser out. | `Laravel` | `offprint` |
 | `APP_ENV` | `production` or `local`. | `production` | `production` |
 | `APP_DEBUG` | Detailed error pages. Never enable it on a server others can reach. | `false` | `false` |
 | `SESSION_DRIVER` | Where browser sessions live. | `cookie` | `database` |

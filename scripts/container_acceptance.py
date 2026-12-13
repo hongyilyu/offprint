@@ -127,6 +127,7 @@ def run():
     status, session = browser.json("POST", "/web-api/session",
                                    {"email": "alice@example.org", "password": password, "remember": True})
     check(status == 200 and session["user"]["email"] == "alice@example.org", "the browser signs in")
+    check("offprint_session" in browser.cookies, f"the session cookie is offprint_session: {sorted(browser.cookies)}")
     status, session = browser.json("GET", "/web-api/session")
     check(status == 200 and session["user"]["email"] == "alice@example.org", "the signed-in session answers 200")
     native = Native(app_password)
