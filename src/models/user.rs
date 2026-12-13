@@ -6,10 +6,9 @@ use laravel::time::Timestamp;
 #[model]
 #[derive(Authenticatable)]
 pub struct User {
-    pub id: u64,
+    pub id: i64,
     pub name: String,
     pub email: String,
-    pub email_verified_at: Option<Timestamp>,
     #[serde(skip)]
     pub password: PasswordHash,
     #[serde(skip)]
@@ -26,12 +25,11 @@ impl UserFactory {
         create!(User {
             name: fake.name(),
             email: fake.unique().email(),
-            email_verified_at: laravel::now(),
             password: "password",
         })
     }
+}
 
-    pub fn unverified(self) -> Self {
-        self.state(|user, _| user.email_verified_at(None::<Timestamp>))
-    }
+pub fn normalize_email(email: &str) -> String {
+    email.trim().to_lowercase()
 }

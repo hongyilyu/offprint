@@ -1,11 +1,3 @@
-mod handle_inertia_requests;
+mod reader_api;
 
-use laravel::http::{Next, middleware};
-use laravel::prelude::*;
-
-pub use handle_inertia_requests::HandleInertiaRequests;
-
-#[middleware]
-pub async fn example_middleware(request: Request, next: Next) -> Response {
-    next.run(request).await
-}
+pub use reader_api::{collapse_leading_slashes, reader_api_responses, require_action_token};
