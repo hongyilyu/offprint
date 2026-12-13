@@ -4,6 +4,8 @@
 pub mod outbound;
 pub mod parse;
 
+use std::convert::Infallible;
+
 use laravel::db::{self, Transaction};
 use laravel::prelude::*;
 use laravel::task;
@@ -17,6 +19,7 @@ const CONCURRENT_FETCHES: usize = 8;
 /// The key of the advisory lock that lets one process at a time poll. Its bytes spell `offprint`.
 pub const POLLER_LOCK: i64 = 0x6f66_6670_7269_6e74;
 const ENTRIES_PER_INSERT: usize = 1_000;
+const MAX_ERROR_CHARS: usize = 500;
 
 /// A feed the poller is about to refresh.
 #[derive(Debug, db::FromRow)]
@@ -48,7 +51,10 @@ pub async fn refresh_due_feeds() -> laravel::Result<Option<usize>> {
     .await?;
     let count = due.len();
 
-    task::map(due, CONCURRENT_FETCHES, refresh).await?;
+    let Ok(_) = task::map(due, CONCURRENT_FETCHES, async |feed| {
+        Ok::<_, Infallible>(refresh(feed).await)
+    })
+    .await;
     lock.rollback().await?;
 
     Ok(Some(count))
@@ -64,40 +70,56 @@ pub async fn refresh_feed(feed_id: i64) -> laravel::Result<bool> {
     let Some(feed) = feed else {
         return Ok(false);
     };
-    refresh(feed).await?;
+    let _ = refresh(feed).await;
 
     Ok(true)
 }
 
-/// Fetch one feed and store what changed. A failed fetch, or a response that isn't a feed, backs the
-/// feed off. Everything a refresh writes commits together, so one cut short leaves the feed due and
-/// the next tick repeats it.
-async fn refresh(feed: DueFeed) -> laravel::Result<()> {
-    let DueFeed {
-        id,
-        url,
-        etag,
-        last_modified,
-        failure_count,
-    } = feed;
-
-    let stored = match outbound::fetch(&url, &Validators { etag, last_modified }).await {
-        Ok(Fetched::NotModified) => not_modified(id).await,
-        Ok(Fetched::Feed { body, url, validators }) => {
-            let now = laravel::now().timestamp();
-            match task::spawn_blocking(move || parse::parse(&body, &url, now)).await? {
-                Ok(parsed) => store(id, &parsed, &validators).await,
-                Err(reason) => return failed(id, failure_count, &reason).await,
-            }
-        }
-        Err(error) => return failed(id, failure_count, &error.to_string()).await,
+/// Fetch one feed and store what changed, or back it off and record why it couldn't be. It never
+/// fails, so one feed can't end the batch it's in. Everything a refresh writes commits together, so
+/// one cut short leaves the feed due and the next tick repeats it.
+async fn refresh(feed: DueFeed) -> Result<(), String> {
+    let reason = match update(&feed).await {
+        Ok(()) => return Ok(()),
+        Err(reason) => last_error(&reason),
     };
-    if let Err(error) = stored {
+    if let Err(error) = failed(feed.id, feed.failure_count, &reason).await {
         laravel::report(error);
-        return failed(id, failure_count, "the feed couldn't be stored").await;
     }
 
-    Ok(())
+    Err(reason)
+}
+
+async fn update(feed: &DueFeed) -> Result<(), String> {
+    let validators = Validators {
+        etag: feed.etag.clone(),
+        last_modified: feed.last_modified.clone(),
+    };
+
+    let stored = match outbound::fetch(&feed.url, &validators)
+        .await
+        .map_err(|error| error.to_string())?
+    {
+        Fetched::NotModified => not_modified(feed.id).await,
+        Fetched::Feed { body, url, validators } => {
+            let now = laravel::now().timestamp();
+            let parsed = task::spawn_blocking(move || parse::parse(&body, &url, now))
+                .await
+                .map_err(|_| "the response isn't a feed: the parser crashed on it".to_owned())??;
+            store(feed.id, &parsed, &validators).await
+        }
+    };
+
+    stored.map_err(|error| {
+        laravel::report(error);
+        "the feed couldn't be stored".to_owned()
+    })
+}
+
+/// A failure's reason as `last_error` keeps it. Part of it can be the publisher's text, such as a JSON
+/// Feed's `version`, so it loses any NUL, which PostgreSQL refuses, and is cut to a readable length.
+fn last_error(reason: &str) -> String {
+    reason.replace('\0', "").chars().take(MAX_ERROR_CHARS).collect()
 }
 
 /// Hold the poller's advisory lock for as long as the returned transaction lives, or `None` when

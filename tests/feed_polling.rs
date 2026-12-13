@@ -282,6 +282,42 @@ async fn failures_back_off_and_a_success_resets_them(app: Application) -> larave
     Ok(())
 }
 
+#[laravel::test]
+async fn a_feed_the_parser_chokes_on_backs_off_without_stopping_the_batch(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let (nul_version, _) = due_feed("https://nul.example.org/feed.json").await;
+    let (overflowing, _) = due_feed("https://podcast.example.org/feed.xml").await;
+    let (healthy, _) = due_feed("https://healthy.example.org/feed.xml").await;
+    let version = format!("\\u0000{}", "v".repeat(5_000));
+    let _http = client::fake()
+        .with(
+            "nul.example.org/*",
+            format!(r#"{{"version":"{version}","title":"x","items":[]}}"#),
+        )
+        .with(
+            "podcast.example.org/*",
+            r#"<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>p</title>
+            <item><guid>1</guid><title>t</title><itunes:duration>99999999999999999999</itunes:duration></item></channel></rss>"#,
+        )
+        .with("healthy.example.org/*", rss(&[("a", "A")]));
+
+    assert_eq!(refresh().await, Some(3));
+
+    assert_eq!(entries_of(&healthy).await.len(), 1);
+    assert_eq!(reload(&healthy).await.failure_count, 0);
+    let now = laravel::now().timestamp();
+    for feed in [nul_version, overflowing] {
+        let feed = reload(&feed).await;
+        assert_eq!(feed.failure_count, 1, "{}", feed.url);
+        assert_eq!(feed.next_fetch_at, now + backoff(1), "{}", feed.url);
+        let error = feed.last_error.unwrap();
+        assert!(error.starts_with("the response isn't a feed"), "{error}");
+        assert!(!error.contains('\0') && error.chars().count() <= 500, "{error}");
+    }
+
+    Ok(())
+}
+
 #[test]
 fn backoff_doubles_from_ten_minutes_up_to_a_day() {
     let minutes = |failures| backoff(failures).get_minutes();
