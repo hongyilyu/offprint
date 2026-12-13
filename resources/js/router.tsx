@@ -149,9 +149,9 @@ export function createAppRouter(queryClient: QueryClient, history?: RouterHistor
 
 type AppRouter = ReturnType<typeof createAppRouter>;
 
-/** Go to the sign-in page from wherever the account was, so signing in again returns there. */
-export function openSignIn(router: AppRouter) {
-    void router.navigate({ to: '/login', search: { redirect: returnPath(router.state.location.href) } });
+/** The sign-in page's address, saying where the account was so that signing in again returns there. */
+export function signInAddress(router: AppRouter): string {
+    return router.buildLocation({ to: '/login', search: { redirect: returnPath(router.state.location.href) } }).href;
 }
 
 declare module '@tanstack/react-router' {

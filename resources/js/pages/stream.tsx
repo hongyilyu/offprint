@@ -1,10 +1,10 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { type InfiniteData, useInfiniteQuery, type UseInfiniteQueryResult } from '@tanstack/react-query';
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
 import { entryLink, errorMessage, type Subscription } from '../api';
 import { FeedSettingsDialog, FolderSettingsDialog } from '../dialogs';
-import type { ShownEntry } from '../entry-changes';
+import type { AskedPage, ShownEntry } from '../entry-changes';
 import { ago, byDay, describeStatus } from '../format';
 import { isFailing, type Library, streamView, type StreamView } from '../library';
 import { focusArticles, StreamLink, useOpenStream } from '../links';
@@ -62,8 +62,8 @@ function Articles({ library, stream, view }: { library: Library; stream: Stream;
     const articleChanging = useArticleChanging();
     const [settingsOpen, setSettingsOpen] = useState(false);
 
-    const shown = useShownEntries(entries.data?.pages);
-    const unread = view.unread ?? shown.filter(({ entry }) => !entry.is_read).length;
+    const articles = useShownEntries(entries.data?.pages);
+    const unread = view.unread ?? articles.filter(({ shown }) => !shown.is_read).length;
     const cutoff = entries.data?.pages[0]?.as_of;
     const canMarkRead = cutoff !== undefined && unread > 0 && !markRead.isPending && !articleChanging;
     const folderNames = library.folders.map((folder) => folder.name);
@@ -107,6 +107,49 @@ function Articles({ library, stream, view }: { library: Library; stream: Stream;
                 </Button>
             </div>
 
+            <ArticleList
+                entries={entries}
+                articles={articles}
+                empty={unreadOnly ? 'Everything here is read.' : view.empty}
+                namesFeeds={view.namesFeeds}
+            />
+
+            {settingsOpen && view.settings?.kind === 'feed' && (
+                <FeedSettingsDialog
+                    feed={view.settings.feed}
+                    folders={folderNames}
+                    onClose={() => setSettingsOpen(false)}
+                    onUnsubscribed={() => openStream(ALL, { replace: true })}
+                />
+            )}
+            {settingsOpen && view.settings?.kind === 'folder' && (
+                <FolderSettingsDialog
+                    name={view.settings.name}
+                    feedCount={view.settings.feedCount}
+                    onClose={() => setSettingsOpen(false)}
+                    onRenamed={(name) => openStream({ kind: 'folder', name }, { replace: true })}
+                    onRemoved={() => openStream(ALL, { replace: true })}
+                />
+            )}
+        </div>
+    );
+}
+
+/** A stream's articles by day, or what stands in for them: loading, a failure, or nothing to list. */
+function ArticleList({
+    entries,
+    articles,
+    empty,
+    namesFeeds,
+}: {
+    entries: UseInfiniteQueryResult<InfiniteData<AskedPage>>;
+    articles: ShownEntry[];
+    /** What to say when the stream lists nothing. */
+    empty: string;
+    namesFeeds: boolean;
+}) {
+    return (
+        <>
             {entries.isRefetchError && (
                 <p role="alert" className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-alert">
                     <span className="min-w-0 flex-1 basis-56">
@@ -115,7 +158,8 @@ function Articles({ library, stream, view }: { library: Library; stream: Stream;
                     <Button
                         className={BUTTON}
                         unavailable={entries.isRefetching}
-                        onClick={() => void entries.refetch()}
+                        // When it works this notice goes, and the keyboard with it.
+                        onClick={() => void entries.refetch().then(({ isSuccess }) => isSuccess && focusArticles())}
                     >
                         Read it again
                     </Button>
@@ -143,16 +187,16 @@ function Articles({ library, stream, view }: { library: Library; stream: Stream;
                     ) : (
                         <p className="px-3 py-8 text-muted">Loading articles</p>
                     )
-                ) : shown.length === 0 ? (
-                    <p className="px-3 py-8 text-muted">{unreadOnly ? 'Everything here is read.' : view.empty}</p>
+                ) : articles.length === 0 ? (
+                    <p className="px-3 py-8 text-muted">{empty}</p>
                 ) : (
                     <>
-                        {byDay(shown, ({ entry }) => entry.first_seen_at).map(({ day, items }) => (
+                        {byDay(articles, ({ shown }) => shown.first_seen_at).map(({ day, items }) => (
                             <section key={day}>
                                 <h2 className="px-3 pt-4 pb-1.5 text-[12px] font-medium text-muted">{day}</h2>
                                 <ul className="border-t border-rule">
                                     {items.map((article) => (
-                                        <ArticleRow key={article.entry.id} {...article} namesFeed={view.namesFeeds} />
+                                        <ArticleRow key={article.shown.id} {...article} namesFeed={namesFeeds} />
                                     ))}
                                 </ul>
                             </section>
@@ -181,25 +225,7 @@ function Articles({ library, stream, view }: { library: Library; stream: Stream;
                     </>
                 )}
             </div>
-
-            {settingsOpen && view.settings?.kind === 'feed' && (
-                <FeedSettingsDialog
-                    feed={view.settings.feed}
-                    folders={folderNames}
-                    onClose={() => setSettingsOpen(false)}
-                    onUnsubscribed={() => openStream(ALL, { replace: true })}
-                />
-            )}
-            {settingsOpen && view.settings?.kind === 'folder' && (
-                <FolderSettingsDialog
-                    name={view.settings.name}
-                    feedCount={view.settings.feedCount}
-                    onClose={() => setSettingsOpen(false)}
-                    onRenamed={(name) => openStream({ kind: 'folder', name }, { replace: true })}
-                    onRemoved={() => openStream(ALL, { replace: true })}
-                />
-            )}
-        </div>
+        </>
     );
 }
 
@@ -253,8 +279,9 @@ function FailingFeed({ feed }: { feed: Subscription }) {
 }
 
 /** One article, as `useShownEntries` gives it. */
-function ArticleRow({ entry: shown, settled, namesFeed }: ShownEntry & { namesFeed: boolean }) {
-    const change = useChangeEntryState(settled);
+function ArticleRow({ namesFeed, ...article }: ShownEntry & { namesFeed: boolean }) {
+    const { shown } = article;
+    const change = useChangeEntryState(article);
     const streamChanging = useStreamChanging();
     const title = shown.title || 'Untitled article';
     const link = entryLink(shown);

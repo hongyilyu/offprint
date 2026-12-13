@@ -7,25 +7,46 @@ import type { UnreadMove } from './library';
  * what the server answered to a change made here, with when it answered; and the changes made here that it
  * hasn't answered yet. The first two are the server's word, and the later of them is the article as it stands,
  * "settled". The third is laid over it in the order the changes were made. Nothing here is undone: a change
- * the server refuses just stops being laid over. */
+ * the server refuses just stops being laid over.
+ *
+ * "When" is a count of such moments, not a clock reading. A browser may round its clock until two moments
+ * read the same, and only their order matters. */
 
-/** A page of articles, with when it was asked for on this page's clock. */
+let moments = 0;
+
+/** The next moment, later than every one before it. */
+export function nextMoment(): number {
+    moments += 1;
+
+    return moments;
+}
+
+/** A page of articles, with the moment it was asked for. */
 export type AskedPage = EntryPage & { askedAt: number };
 
 type EntryState = Pick<Entry, 'is_read' | 'is_starred'>;
 
-/** The state the server last confirmed for each article changed here, with when it answered. */
+/** The state the server last confirmed for each article changed here, with the moment it answered. */
 export type ConfirmedEntries = Record<number, EntryState & { at: number }>;
 
-/** A change to an article: the article as it stood settled when the change was made, when that was, and what
- * to change. */
-export type EntryChange = { entry: Entry; at: number; change: StateChange };
+/** A change to an article. */
+export type EntryChange = {
+    /** The article as it stood settled in the row the change was made from, and the moment the server said
+     * so. That is earlier than the click when the row had yet to be drawn again after an answer. */
+    entry: Entry;
+    entryAt: number;
+    /** The moment the change was made. */
+    madeAt: number;
+    change: StateChange;
+};
 
 export type ShownEntry = {
     /** The article as the row shows it. */
-    entry: Entry;
-    /** The article as the server last said, for a change made from the row to start from. */
+    shown: Entry;
+    /** The article as the server last said, and the moment it said so, for a change made from the row to
+     * start from. */
     settled: Entry;
+    settledAt: number;
 };
 
 function withState(entry: Entry, { is_read, is_starred }: EntryState): Entry {
@@ -48,14 +69,16 @@ export function shownEntries(pages: AskedPage[], confirmed: ConfirmedEntries, pe
     return pages.flatMap((page) =>
         page.entries.map((entry) => {
             const answer = confirmed[entry.id];
-            const settled = answer && answer.at >= page.askedAt ? withState(entry, answer) : entry;
+            const answered = answer !== undefined && answer.at >= page.askedAt;
+            const settled = answered ? withState(entry, answer) : entry;
 
             return {
-                entry: applyChanges(
+                shown: applyChanges(
                     settled,
                     pending.filter((made) => made.entry.id === entry.id),
                 ),
                 settled,
+                settledAt: answered ? answer.at : page.askedAt,
             };
         }),
     );
@@ -65,7 +88,7 @@ export function shownEntries(pages: AskedPage[], confirmed: ConfirmedEntries, pe
 function settledNow(made: EntryChange, confirmed: ConfirmedEntries): Entry {
     const answer = confirmed[made.entry.id];
 
-    return answer && answer.at > made.at ? withState(made.entry, answer) : made.entry;
+    return answer && answer.at > made.entryAt ? withState(made.entry, answer) : made.entry;
 }
 
 function unreadMove(from: Entry, to: EntryState): UnreadMove {

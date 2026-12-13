@@ -1,0 +1,170 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import { expect, test } from 'vitest';
+
+import { openApp } from './testing/app';
+import { fakeServer } from './testing/fake-server';
+import { BOB, heading, PLANNER, sidebar, star } from './testing/page';
+
+test('a signed-out visit asks for a sign-in, refuses a wrong password, then opens the page asked for', async () => {
+    fakeServer({ signedIn: false });
+    const { user } = openApp('/feeds/1');
+
+    await user.type(await screen.findByLabelText('Email'), 'alice@example.org');
+    await user.type(screen.getByLabelText('Password'), 'wrong');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByRole('alert')).toHaveProperty(
+        'textContent',
+        'These credentials do not match our records.',
+    );
+    expect(screen.getByLabelText('Email').getAttribute('aria-invalid')).toBe('true');
+
+    await user.clear(screen.getByLabelText('Password'));
+    await user.type(screen.getByLabelText('Password'), 'password');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(await heading('Planner Hints')).toBeTruthy();
+});
+
+test('signing out returns to the sign-in page', async () => {
+    const server = fakeServer();
+    const { user } = openApp('/');
+
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+
+    expect(await screen.findByLabelText('Email')).toBeTruthy();
+    expect(server.state.signedIn).toBe(false);
+});
+
+test('when the session ends elsewhere, the next change goes to sign-in and remembers the page', async () => {
+    const server = fakeServer();
+    const { user, address } = openApp('/feeds/1');
+    await star();
+    server.state.signedIn = false;
+
+    await user.click(await star());
+
+    expect(await screen.findByLabelText('Email')).toBeTruthy();
+    expect(screen.queryByText(PLANNER)).toBeNull();
+    expect(address()).toBe('/app/login?redirect=%2Ffeeds%2F1');
+});
+
+test('a write refused for a stale token asks who is signed in, and goes to sign-in if nobody is', async () => {
+    const server = fakeServer();
+    const { user } = openApp('/feeds/1');
+    await star();
+    server.refuse('PATCH /entries/:id/state', 403);
+    // Only the question "who is signed in" says the session ended. Every list still answers.
+    server.refuse('GET /session', 401);
+
+    await user.click(await star());
+
+    expect(await screen.findByLabelText('Email')).toBeTruthy();
+});
+
+test('every request names the account the page is drawn for, once the page knows it', async () => {
+    const server = fakeServer({ signedIn: false });
+    const { user } = openApp('/feeds/1');
+    await user.type(await screen.findByLabelText('Email'), 'alice@example.org');
+    await user.type(screen.getByLabelText('Password'), 'password');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await user.click(await star());
+    await waitFor(() => expect(server.state.entries[0].is_starred).toBe(true));
+
+    const asked = (path: string) =>
+        new Set(server.requests.filter((sent) => sent.path === path).map((sent) => sent.madeFor));
+    expect(asked('/session')).toEqual(new Set([null]));
+    expect(asked('/subscriptions')).toEqual(new Set(['1']));
+    expect(asked('/entries/90/state')).toEqual(new Set(['1']));
+});
+
+test('when another account signs in from another tab, the page starts over when it is shown again', async () => {
+    const server = fakeServer();
+    const { startOver } = openApp('/feeds/1');
+    expect(await screen.findByText(PLANNER)).toBeTruthy();
+
+    window.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => expect(server.requests.filter((request) => request.path === '/session')).toHaveLength(2));
+    expect(server.requests.at(-1)?.madeFor).toBe('1');
+    expect(startOver).not.toHaveBeenCalled();
+
+    server.state.user = BOB;
+    window.dispatchEvent(new Event('visibilitychange'));
+
+    expect(await screen.findByText('bob@example.org')).toBeTruthy();
+});
+
+test('a change made after another account signed in is refused, and the page starts over and says why', async () => {
+    const server = fakeServer();
+    const { user, startOver } = openApp('/feeds/1');
+    await star();
+    server.state.user = BOB;
+
+    await user.click(await star());
+
+    const notice = (await screen.findByText(/Another account signed in from another tab/)).closest('div');
+    expect(notice?.textContent).toContain('It now shows bob@example.org.');
+    expect(server.state.entries[0].is_starred).toBe(false);
+    await user.click(within(notice as HTMLElement).getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText(/Another account signed in/)).toBeNull();
+
+    // Loading the page again doesn't say it again.
+    startOver();
+    await waitFor(() => expect(server.requests.filter((request) => request.path === '/session')).toHaveLength(3));
+    await heading('Planner Hints');
+    expect(screen.queryByText(/Another account signed in/)).toBeNull();
+});
+
+test('once another account is found signed in, a change still waiting to be sent is never sent', async () => {
+    const server = fakeServer();
+    const { user } = openApp('/feeds/1');
+    const release = server.hold();
+    await user.click(await star());
+    await user.click(await star());
+    server.state.user = BOB;
+    release();
+
+    expect(await screen.findByText('bob@example.org')).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(server.writes()).toHaveLength(1);
+    expect(server.state.entries[0].is_starred).toBe(false);
+});
+
+test("an answer still on its way when an account signs out doesn't land in the next account's page", async () => {
+    const server = fakeServer();
+    const { user } = openApp('/');
+    // The server has marked the article read for alice, and its answer is still on the way.
+    const release = server.hold('PATCH /entries/:id/state', { seen: true });
+    await user.click(await screen.findByRole('button', { name: `Mark read: ${PLANNER}` }));
+    await waitFor(() => expect(server.state.entries[0].is_read).toBe(true));
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+
+    // Bob has not read it.
+    server.state.user = BOB;
+    server.state.entries[0].is_read = false;
+    await user.type(await screen.findByLabelText('Email'), 'bob@example.org');
+    await user.type(screen.getByLabelText('Password'), 'password');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await sidebar().findByRole('link', { name: 'Planner Hints, 1 unread' })).toBeTruthy();
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(screen.getByRole('button', { name: `Mark read: ${PLANNER}` })).toBeTruthy();
+    expect(sidebar().getByRole('link', { name: 'Planner Hints, 1 unread' })).toBeTruthy();
+});
+
+test('a failure to load at all offers a retry that loads the page', async () => {
+    const server = fakeServer();
+    const allow = server.refuse('GET /session', 400);
+    const { user } = openApp('/');
+    expect(await heading("offprint couldn't load")).toBeTruthy();
+
+    allow();
+    const answer = server.hold('GET /session');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    const trying = await screen.findByRole('button', { name: 'Trying again' });
+    expect(trying.getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(trying);
+    answer();
+
+    expect(await heading('All articles')).toBeTruthy();
+});

@@ -62,16 +62,16 @@ export class ApiError extends Error {
     }
 }
 
-// The account this page is drawn for, or null while nobody is signed in. A browser's tabs share one cookie, so
-// signing in from another tab changes who this page's requests are from. Every request names the account it
-// is made for, and the server refuses one that arrives as another.
-let drawnFor: number | null = null;
+// The account this page's requests are pinned to, or null while nobody is signed in. A browser's tabs share
+// one cookie, so signing in from another tab changes who this page's requests are from. Every request names
+// the account it is made for in `X-Offprint-Account`, and the server refuses one that arrives as another.
+let pinned: number | null = null;
 
-export function drawFor(userId: number | null) {
-    drawnFor = userId;
+export function pinAccount(userId: number | null) {
+    pinned = userId;
 }
 
-/** Whether a request was refused because another account is signed in than the one the page is drawn for. */
+/** Whether a request was refused because another account is signed in than the one it was pinned to. */
 export function isOtherAccount(error: unknown): boolean {
     return error instanceof ApiError && error.status === 409;
 }
@@ -136,7 +136,7 @@ async function call(method: string, path: string, body?: unknown): Promise<Respo
     const headers: Record<string, string> = { Accept: 'application/json' };
     const token = xsrfToken(document.cookie);
     if (token) headers['X-XSRF-TOKEN'] = token;
-    if (drawnFor !== null) headers['X-Offprint-Account'] = String(drawnFor);
+    if (pinned !== null) headers['X-Offprint-Account'] = String(pinned);
     if (body !== undefined) headers['Content-Type'] = 'application/json';
 
     const response = await fetch(`/web-api${path}`, {

@@ -33,6 +33,9 @@ test("a feed's unread count moves, and its folder's with it", () => {
 
 test('a count never goes below zero, whatever the list on screen believed', () => {
     expect(counts(withUnreadMoved(library, [{ feedId: 2, by: -1 }]))).toEqual([2, 0, 1, 2]);
+    expect(
+        counts(withUnreadMoved({ ...library, folders: [{ name: 'Systems', unread: 0 }] }, [{ feedId: 1, by: -1 }])),
+    ).toEqual([1, 0, 1, 0]);
 });
 
 test('a typed folder name means the folder of that name, in another case or accent only when none matches exactly', () => {

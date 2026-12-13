@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Outlet, useNavigate } from '@tanstack/react-router';
+import { Outlet, useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
 
 import { AccentPicker } from '../accent';
@@ -9,6 +9,7 @@ import { feedGroups, isFailing, type Library, streamView } from '../library';
 import { ARTICLES_ID, focusArticles, StreamLink, useOpenStream } from '../links';
 import { Chevron, Wordmark } from '../marks';
 import { LoadedLibrary, sessionQuery, useFailedChange, useLibrary, useSignOut } from '../queries';
+import { useStartedOver, useStartOver } from '../starting-over';
 import { ALL, STARRED, type Stream } from '../stream';
 import { Button, BUTTON, PRIMARY, QUIET } from '../ui';
 
@@ -19,7 +20,9 @@ export function ReaderLayout() {
     const session = useQuery(sessionQuery);
     const signOut = useSignOut();
     const failed = useFailedChange();
-    const navigate = useNavigate();
+    const started = useStartedOver();
+    const startOver = useStartOver();
+    const { basepath } = useRouter();
     const openStream = useOpenStream();
     const [dialog, setDialog] = useState<Dialog>(null);
     const [menuOpen, setMenuOpen] = useState(false);
@@ -88,7 +91,7 @@ export function ReaderLayout() {
                             className={QUIET}
                             unavailable={signOut.isPending}
                             onClick={() =>
-                                signOut.mutate(undefined, { onSuccess: () => void navigate({ to: '/login' }) })
+                                signOut.mutate(undefined, { onSuccess: () => startOver(`${basepath}/login`) })
                             }
                         >
                             Sign out
@@ -102,6 +105,23 @@ export function ReaderLayout() {
                 tabIndex={-1}
                 className="min-w-0 bg-surface focus:outline-none max-md:flex-1 md:overflow-y-auto"
             >
+                {started.startedOver && (
+                    <div role="status" className="flex items-center gap-3 border-b border-rule bg-wash px-5 py-2">
+                        <span className="min-w-0 flex-1 wrap-anywhere">
+                            Another account signed in from another tab, so this page started over. It now shows {email}.
+                        </span>
+                        <button
+                            type="button"
+                            className={BUTTON}
+                            onClick={() => {
+                                started.dismiss();
+                                focusArticles();
+                            }}
+                        >
+                            Dismiss
+                        </button>
+                    </div>
+                )}
                 {failed.message && (
                     <div
                         role="alert"

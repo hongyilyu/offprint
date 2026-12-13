@@ -17,12 +17,12 @@ import { createContext, use, useEffect, useState } from 'react';
 import {
     api,
     ApiError,
-    drawFor,
     type Entry,
     errorMessage,
     type Folder,
     isOtherAccount,
     isSignedOut,
+    pinAccount,
     type StateChange,
     type Subscription,
     type SubscriptionChange,
@@ -32,6 +32,7 @@ import {
     type AskedPage,
     type ConfirmedEntries,
     type EntryChange,
+    nextMoment,
     pendingMoves,
     type ShownEntry,
     shownEntries,
@@ -55,8 +56,8 @@ export const sessionQuery = queryOptions({
     retry: false,
 });
 
-/** The library is not read while a change to an article is on its way. Its unread counts were adjusted by
- * hand for that change, and a read taken meanwhile could put the old count back under the changed row. */
+/** The library is not read while a change to an article is on its way. The change is laid over the counts
+ * until it is answered, and a read taken meanwhile might already count it, which would show it twice. */
 async function afterArticleChanges(client: QueryClient, signal: AbortSignal): Promise<void> {
     while (client.isMutating({ mutationKey: ENTRY_STATE }) > 0) {
         await new Promise<void>((resolve) => {
@@ -121,7 +122,7 @@ export function entriesQuery(stream: Stream, unreadOnly: boolean) {
     return infiniteQueryOptions({
         queryKey: [...ENTRIES, streamKey(stream), unreadOnly],
         queryFn: async ({ pageParam }): Promise<AskedPage> => {
-            const askedAt = performance.now();
+            const askedAt = nextMoment();
             return { ...(await api.entries(stream, unreadOnly, pageParam)), askedAt };
         },
         initialPageParam: null as number | null,
@@ -138,15 +139,17 @@ export function entriesQuery(stream: Stream, unreadOnly: boolean) {
  * `entry-changes.ts` works out what a row and a count show from that. */
 type Confirmed = {
     entries: ConfirmedEntries;
-    /** When the latest of those was answered. A list asked for before then may hold an article it should no
-     * longer hold, or lack one it should, so it is due a re-read the next time it is opened. */
-    entriesAt: number;
+    /** When the latest of those was made and when it was answered. A list asked for before the answer may
+     * hold an article it should no longer hold, or lack one it should. One asked for before the change was
+     * made is on screen with the row that was clicked, so it keeps its rows and is due a re-read the next time
+     * it is opened. One asked for while the change was on its way is read again. */
+    lastChange: { madeAt: number; answeredAt: number };
     /** When the lists last changed as a whole: a stream marked read, a feed fetched, renamed, moved or
      * removed, or a folder renamed or removed. A list asked for before then is read again at once. */
     listsAt: number;
 };
 
-const NOTHING_CONFIRMED: Confirmed = { entries: {}, entriesAt: 0, listsAt: 0 };
+const NOTHING_CONFIRMED: Confirmed = { entries: {}, lastChange: { madeAt: 0, answeredAt: 0 }, listsAt: 0 };
 
 const CONFIRMED = ['confirmed'] as const;
 
@@ -172,77 +175,20 @@ declare module '@tanstack/react-query' {
     }
 }
 
-/** The cache for one browser tab. `sessionEnded` runs when a signed-in account's request is refused as signed
- * out, here or because it signed out in another tab. `accountChanged` runs when a request is refused because
- * another account signed in from another tab. */
-export function createQueryClient({
-    sessionEnded,
-    accountChanged,
-}: {
-    sessionEnded: () => void;
-    accountChanged: () => void;
-}): QueryClient {
-    drawFor(null);
-    // Who the cache is filled for.
-    let account: number | null = null;
-
-    const signedOut = (error: Error) => {
-        if (!isSignedOut(error) || account === null) return;
-        client.clear();
-        sessionEnded();
-    };
-
-    // The server refuses every request this page makes from now on. The page drops the changes it had still to
-    // send and starts over as the account that is signed in.
-    const replaced = (error: Error) => {
-        if (!isOtherAccount(error)) return;
-        client.getMutationCache().clear();
-        accountChanged();
-    };
-
-    // The list-wide change each list was last read again for after a failed read, so a server that stays down
-    // is asked once for each change, not forever.
-    const rereadFor = new Map<string, number>();
-
-    /** A list being read when something changed was left to finish. This runs when it has. If any of its
-     * pages was asked for before the lists changed, it is read again now. If only an article changed since,
-     * it is due a re-read the next time it is opened, as every other list became when that change was
-     * confirmed. */
-    function listRead(query: { queryKey: readonly unknown[]; queryHash: string }, failed: boolean) {
-        if (query.queryKey[0] !== ENTRIES[0]) return;
-        const pages = client.getQueryData<InfiniteData<AskedPage>>(query.queryKey)?.pages ?? [];
-        const askedAt = Math.min(...pages.map((page) => page.askedAt));
-        const { listsAt, entriesAt } = client.getQueryData(confirmedQuery.queryKey) ?? NOTHING_CONFIRMED;
-
-        if (askedAt <= listsAt) {
-            if (failed && rereadFor.get(query.queryHash) === listsAt) return;
-            if (failed) rereadFor.set(query.queryHash, listsAt);
-            void client.invalidateQueries({ queryKey: query.queryKey, exact: true });
-        } else if (!failed && askedAt <= entriesAt) {
-            void client.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: 'none' });
-        }
-    }
-
+/** The cache for one page, which is drawn for one account. `sessionEnded` runs when a signed-in account's
+ * request is refused as signed out, because it signed out in another tab or its session ran out.
+ * `accountChanged` runs when a request is refused because another account signed in from another tab. Both
+ * are expected to start the page over. */
+export function createQueryClient(onRefusal: { sessionEnded: () => void; accountChanged: () => void }): QueryClient {
     const client: QueryClient = new QueryClient({
         queryCache: new QueryCache({
             onError: (error, query) => {
-                signedOut(error);
-                replaced(error);
-                listRead(query, true);
+                account.refused(error);
+                lists.failed(query);
             },
-            onSuccess: (_, query) => listRead(query, false),
+            onSuccess: (_, query) => lists.landed(query),
         }),
-        mutationCache: new MutationCache({
-            onError: (error) => {
-                signedOut(error);
-                replaced(error);
-                // A write is refused with 403 when its CSRF token is stale, which an ended session also
-                // causes. Asking who is signed in tells the two apart and renews the token.
-                if (error instanceof ApiError && error.status === 403) {
-                    void client.invalidateQueries({ queryKey: SESSION });
-                }
-            },
-        }),
+        mutationCache: new MutationCache({ onError: (error) => account.refused(error) }),
         defaultOptions: {
             queries: {
                 staleTime: 20_000,
@@ -250,27 +196,167 @@ export function createQueryClient({
             },
         },
     });
+    const account = followAccount(client, onRefusal);
+    const lists = rereadStaleLists(client);
+    followArticleChanges(client);
 
-    // The page is drawn for whoever the session names, from when that is known until signing out forgets it.
+    return client;
+}
+
+/** Pin the page's requests to whoever the session names, from when that is known until signing out forgets
+ * it. Returns what to do when a request is refused. */
+function followAccount(
+    client: QueryClient,
+    { sessionEnded, accountChanged }: { sessionEnded: () => void; accountChanged: () => void },
+): { refused: (error: Error) => void } {
+    let account: number | null = null;
     client.getQueryCache().subscribe((event) => {
         if (event.query.queryKey[0] !== SESSION[0]) return;
         account = client.getQueryData(sessionQuery.queryKey)?.user.id ?? null;
-        drawFor(account);
+        pinAccount(account);
     });
 
+    // Set once the page has been asked to start over. What is refused after that is refused to a page that
+    // is already leaving.
+    let leaving = false;
+
+    return {
+        refused(error) {
+            if (leaving) return;
+            // Nothing read for the account is shown while the sign-in page loads.
+            if (isSignedOut(error) && account !== null) {
+                leaving = true;
+                client.clear();
+                sessionEnded();
+            }
+            // The server refuses every request this page makes from now on. The page drops the changes it
+            // had still to send and starts over as the account that is signed in.
+            if (isOtherAccount(error)) {
+                leaving = true;
+                client.getMutationCache().clear();
+                accountChanged();
+            }
+            // A write is refused with 403 when its CSRF token is stale, which an ended session also causes.
+            // Asking who is signed in tells the two apart and renews the token.
+            if (error instanceof ApiError && error.status === 403) {
+                void client.invalidateQueries({ queryKey: SESSION });
+            }
+        },
+    };
+}
+
+type ListQuery = { queryKey: readonly unknown[]; queryHash: string };
+
+/** A list being read when something changed is left to finish. These run when it has. */
+function rereadStaleLists(client: QueryClient): {
+    landed: (query: ListQuery) => void;
+    failed: (query: ListQuery) => void;
+} {
+    // The list-wide change each list was last read again for after a failed read, so a server that stays down
+    // is asked once for each change, not forever.
+    const rereadFor = new Map<string, number>();
+
+    /** Whether the list is asked for anew (`read`), left for the next time it is opened (`due`), or neither. */
+    function behind(query: ListQuery): { list: 'read' | 'due' | 'fresh'; listsAt: number } {
+        const pages = client.getQueryData<InfiniteData<AskedPage>>(query.queryKey)?.pages ?? [];
+        const askedAt = Math.min(...pages.map((page) => page.askedAt));
+        const { listsAt, lastChange } = client.getQueryData(confirmedQuery.queryKey) ?? NOTHING_CONFIRMED;
+
+        if (query.queryKey[0] !== ENTRIES[0]) return { list: 'fresh', listsAt };
+        if (askedAt <= listsAt) return { list: 'read', listsAt };
+        if (askedAt > lastChange.answeredAt) return { list: 'fresh', listsAt };
+
+        return { list: askedAt > lastChange.madeAt ? 'read' : 'due', listsAt };
+    }
+
+    return {
+        landed(query) {
+            const { list } = behind(query);
+            if (list === 'fresh') return;
+            void client.invalidateQueries({
+                queryKey: query.queryKey,
+                exact: true,
+                refetchType: list === 'read' ? 'active' : 'none',
+            });
+        },
+        /** A list that missed a list-wide change is read again, once. */
+        failed(query) {
+            const { list, listsAt } = behind(query);
+            if (list !== 'read' || rereadFor.get(query.queryHash) === listsAt) return;
+            rereadFor.set(query.queryHash, listsAt);
+            void client.invalidateQueries({ queryKey: query.queryKey, exact: true });
+        },
+    };
+}
+
+/** What a mutation under `ENTRY_STATE` carries: the change, and once answered the article as the server has
+ * it. The mutation cache's types say neither. */
+function entryChange(mutation: Mutation): EntryChange {
+    return mutation.state.variables as EntryChange;
+}
+
+function answeredEntry(mutation: Mutation): Entry {
+    return mutation.state.data as Entry;
+}
+
+/** What follows each step of a change to an article, in one place. `afterArticleChanges` is the other half:
+ * it keeps library reads waiting while a change is on its way. */
+function followArticleChanges(client: QueryClient) {
     client.getMutationCache().subscribe((event) => {
         if (event.type !== 'updated' || event.mutation.options.mutationKey?.[0] !== ENTRY_STATE[0]) return;
+        const step = event.action.type;
+
+        // A count read that began before this change would land with the old count after the change is
+        // confirmed. Reads that begin later wait for it.
+        if (step === 'pending') {
+            void client.cancelQueries({ queryKey: subscriptionsQuery.queryKey });
+            void client.cancelQueries({ queryKey: foldersQuery.queryKey });
+        }
         // This runs in the step that takes the change out of those still on their way, so the counts and the
         // rows never show it twice or not at all.
-        if (event.action.type === 'success')
-            articleChangeAnswered(client, entryChange(event.mutation), event.action.data);
-        // The counts the page holds were moved by hand. Once the last change in flight is answered, the
+        if (step === 'success')
+            articleChangeAnswered(client, entryChange(event.mutation), answeredEntry(event.mutation));
+        // A refused change may mean the article is gone, so the lists are due a re-read.
+        if (step === 'error') void client.invalidateQueries({ queryKey: ENTRIES }, { cancelRefetch: false });
+        // The stored counts were moved as each change was answered. Once the last one in flight is, the
         // server's are read again.
-        const answered = event.action.type === 'success' || event.action.type === 'error';
+        const answered = step === 'success' || step === 'error';
         if (answered && client.isMutating({ mutationKey: ENTRY_STATE }) === 0) void refreshLibrary(client);
     });
+}
 
-    return client;
+/** The server answered a change to an article with the article as it now stands. */
+function articleChangeAnswered(client: QueryClient, made: EntryChange, saved: Entry) {
+    const { entries } = client.getQueryData(confirmedQuery.queryKey) ?? NOTHING_CONFIRMED;
+    const subscriptions = client.getQueryData(subscriptionsQuery.queryKey);
+    const folders = client.getQueryData(foldersQuery.queryKey);
+    if (subscriptions && folders) {
+        const moved = withUnreadMoved({ subscriptions, folders }, [answeredMove(made, entries, saved)]);
+        client.setQueryData(subscriptionsQuery.queryKey, moved.subscriptions);
+        client.setQueryData(foldersQuery.queryKey, moved.folders);
+    }
+
+    const at = nextMoment();
+    confirm(client, (confirmed) => ({
+        ...confirmed,
+        entries: { ...confirmed.entries, [saved.id]: { is_read: saved.is_read, is_starred: saved.is_starred, at } },
+        lastChange: { madeAt: made.madeAt, answeredAt: at },
+    }));
+    // The article may now belong in a list that lacks it, or not belong in one that holds it. Every list is
+    // due a re-read the next time it is opened. A list asked for since the change was made is read again
+    // now: it isn't where the click was, so it has no row to keep in place. One still being read is left to
+    // land, and `rereadStaleLists` decides then.
+    void client.invalidateQueries({ queryKey: ENTRIES, refetchType: 'none' });
+    void client.invalidateQueries(
+        {
+            queryKey: ENTRIES,
+            predicate: ({ state }) =>
+                (state.data as InfiniteData<AskedPage> | undefined)?.pages.every(
+                    (page) => page.askedAt > made.madeAt,
+                ) ?? false,
+        },
+        { cancelRefetch: false },
+    );
 }
 
 /** The sentence for the latest change that failed with no form to say so, until it is dismissed. */
@@ -304,7 +390,7 @@ function refreshLibrary(client: QueryClient) {
 /** Read the library and every list again after a change to what the lists hold. A list being read right now
  * is left to finish, and is read again once it lands. */
 function refreshEverything(client: QueryClient) {
-    confirm(client, (confirmed) => ({ ...confirmed, listsAt: performance.now() }));
+    confirm(client, (confirmed) => ({ ...confirmed, listsAt: nextMoment() }));
 
     return Promise.all([
         refreshLibrary(client),
@@ -318,32 +404,14 @@ function editSubscriptions(client: QueryClient, edit: (subscription: Subscriptio
     );
 }
 
-/** Sign in, starting from an empty cache so nothing read for another account is shown. */
-export function useSignIn() {
-    const client = useQueryClient();
+// Signing in and signing out are each followed by starting the page over, which the caller does.
 
-    return useMutation({
-        mutationFn: api.signIn,
-        onSuccess: (session) => {
-            client.clear();
-            client.setQueryData(sessionQuery.queryKey, session);
-        },
-    });
+export function useSignIn() {
+    return useMutation({ mutationFn: api.signIn });
 }
 
 export function useSignOut() {
-    const client = useQueryClient();
-
-    return useMutation({
-        mutationFn: api.signOut,
-        onSuccess: () => client.clear(),
-        meta: { failure: "You weren't signed out." },
-    });
-}
-
-/** The change a mutation under `ENTRY_STATE` carries. The mutation cache's types don't say. */
-function entryChange(mutation: Mutation): EntryChange {
-    return mutation.state.variables as EntryChange;
+    return useMutation({ mutationFn: api.signOut, meta: { failure: "You weren't signed out." } });
 }
 
 function usePendingEntryChanges(): EntryChange[] {
@@ -356,49 +424,18 @@ export function useShownEntries(pages: AskedPage[] | undefined): ShownEntry[] {
     return shownEntries(pages ?? [], useQuery(confirmedQuery).data.entries, usePendingEntryChanges());
 }
 
-/** Mark one article read or unread, or star or unstar it. `settled` is the article as `useShownEntries` gives
- * it. Changes to one article are sent one after another, so the last click is what the server ends up with. */
-export function useChangeEntryState(settled: Entry): (change: StateChange) => void {
-    const client = useQueryClient();
+/** Mark one article read or unread, or star or unstar it, from a row `useShownEntries` gave. Changes to one
+ * article are sent one after another, so the last click is what the server ends up with.
+ * `followArticleChanges` does what follows each step. */
+export function useChangeEntryState({ settled, settledAt }: ShownEntry): (change: StateChange) => void {
     const { mutate } = useMutation({
         mutationKey: ENTRY_STATE,
         scope: { id: `entry-${settled.id}` },
-        mutationFn: ({ change }: EntryChange) => api.changeState(settled.id, change),
-        // A count read that began before this change would put the old count back once the change is
-        // confirmed. Reads that begin later wait for it.
-        onMutate: () =>
-            Promise.all([
-                client.cancelQueries({ queryKey: subscriptionsQuery.queryKey }),
-                client.cancelQueries({ queryKey: foldersQuery.queryKey }),
-            ]),
-        // A refused change may mean the article is gone, so the lists are due a re-read.
-        onError: () => void client.invalidateQueries({ queryKey: ENTRIES }, { cancelRefetch: false }),
+        mutationFn: ({ entry, change }: EntryChange) => api.changeState(entry.id, change),
         meta: { failure: "That change wasn't saved." },
     });
 
-    return (change) => mutate({ entry: settled, at: performance.now(), change });
-}
-
-/** The server answered a change to an article with the article as it now stands. */
-function articleChangeAnswered(client: QueryClient, made: EntryChange, saved: Entry) {
-    const { entries } = client.getQueryData(confirmedQuery.queryKey) ?? NOTHING_CONFIRMED;
-    const subscriptions = client.getQueryData(subscriptionsQuery.queryKey);
-    const folders = client.getQueryData(foldersQuery.queryKey);
-    if (subscriptions && folders) {
-        const moved = withUnreadMoved({ subscriptions, folders }, [answeredMove(made, entries, saved)]);
-        client.setQueryData(subscriptionsQuery.queryKey, moved.subscriptions);
-        client.setQueryData(foldersQuery.queryKey, moved.folders);
-    }
-
-    const at = performance.now();
-    confirm(client, (confirmed) => ({
-        ...confirmed,
-        entries: { ...confirmed.entries, [saved.id]: { is_read: saved.is_read, is_starred: saved.is_starred, at } },
-        entriesAt: at,
-    }));
-    // The article may now belong in a list that lacks it, or not belong in one that holds it. The list on
-    // screen keeps its rows; every list is read again the next time it is opened.
-    void client.invalidateQueries({ queryKey: ENTRIES, refetchType: 'none' });
+    return (change) => mutate({ entry: settled, entryAt: settledAt, madeAt: nextMoment(), change });
 }
 
 export function useMarkStreamRead(stream: Stream) {
@@ -432,6 +469,10 @@ export function useSubscribe() {
     });
 }
 
+// The hooks below start the reads that follow a change without waiting for them. Each is called by a page or
+// dialog that leaves, or whose button goes, in its own `onSuccess`. Waiting for the reads would hold that
+// back, or unmount the caller first, which drops the callback.
+
 export function useRefreshFeed(feedId: number) {
     const client = useQueryClient();
 
@@ -443,14 +484,10 @@ export function useRefreshFeed(feedId: number) {
             editSubscriptions(client, (subscription) =>
                 subscription.feed_id === feedId ? { ...refreshed, unread: subscription.unread } : subscription,
             );
-            return refreshEverything(client);
+            void refreshEverything(client);
         },
     });
 }
-
-// The four hooks below start the reads that follow a change without waiting for them. Each is called by a
-// page or dialog that leaves in its own `onSuccess`, and the reads would otherwise unmount it first, which
-// drops that callback.
 
 /** Rename a feed or move it. Its row changes as soon as the server accepts, except for a name given back to
  * the publisher, which the read that follows brings. */

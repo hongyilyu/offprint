@@ -131,7 +131,7 @@ export function FeedSettingsDialog({
                             ref={name}
                             value={title}
                             placeholder="The feed's own title"
-                            aria-invalid={refusedField(change.error, 'title')}
+                            aria-invalid={refusedField(failure, 'title')}
                             onChange={(event) => setEditedTitle(event.currentTarget.value)}
                             className={FIELD}
                         />
@@ -142,7 +142,7 @@ export function FeedSettingsDialog({
                             folders={folders}
                             value={folder}
                             onChange={setEditedFolder}
-                            invalid={refusedField(change.error, 'folder')}
+                            invalid={refusedField(failure, 'folder')}
                         />
                     </label>
                 </div>
@@ -219,7 +219,7 @@ export function FolderSettingsDialog({
                     <input
                         ref={field}
                         value={to}
-                        aria-invalid={refusedField(rename.error, 'name')}
+                        aria-invalid={refusedField(failure, 'name')}
                         onChange={(event) => setTo(event.currentTarget.value)}
                         className={FIELD}
                     />

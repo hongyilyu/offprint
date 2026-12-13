@@ -146,7 +146,10 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
                 const changed = state.feeds.find((item) => item.feed_id === Number(id));
                 if (!changed) return notFound;
                 if ('title' in body && body.title !== null && (typeof body.title !== 'string' || !body.title.trim())) {
-                    return refusal('title', 'The title field is required.');
+                    return refusal(
+                        'title',
+                        "A title can't be empty, and can have at most 255 characters and no NUL character.",
+                    );
                 }
                 if ('folder' in body && body.folder !== null && !folderName(body.folder)) {
                     return refusal('folder', FOLDER_NAME);
@@ -199,6 +202,7 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
             }
             case 'GET /entries': {
                 const fields = Object.fromEntries(url.searchParams);
+                if (fields.folder !== undefined && !folderName(fields.folder)) return refusal('folder', FOLDER_NAME);
                 const after = fields.after === undefined ? Infinity : Number(fields.after);
                 const matching = state.entries
                     .filter(selected(fields))
@@ -217,8 +221,12 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
                 return [200, listed(changed)];
             }
             case 'POST /stream-reads':
-                if (body.feed === undefined && body.folder === undefined && !body.starred && !body.all) {
-                    return refusal('all', 'Name the stream to mark read: a feed, a folder, the starred page, or all.');
+                if (body.folder !== undefined && !folderName(body.folder)) return refusal('folder', FOLDER_NAME);
+                if (
+                    [body.feed !== undefined, body.folder !== undefined, body.starred, body.all].filter(Boolean)
+                        .length !== 1
+                ) {
+                    return refusal('all', 'Name one stream to mark read: a feed, a folder, the starred page, or all.');
                 }
                 for (const item of state.entries.filter(selected(body))) {
                     if (item.first_seen_at <= String(body.cutoff)) item.is_read = true;
@@ -240,10 +248,10 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
         const waits = [...gates].filter((gate) => (gate.route === null ? method !== 'GET' : gate.route === route));
         await Promise.all(waits.filter((gate) => !gate.seen).map((gate) => gate.open));
 
-        const refusal = refused.get(route);
-        if (refusal && (refusal.times -= 1) === 0) refused.delete(route);
-        const [code, json] = refusal
-            ? [refusal.status, { message: `Refused with ${refusal.status}.` }]
+        const refusing = refused.get(route);
+        if (refusing && (refusing.times -= 1) === 0) refused.delete(route);
+        const [code, json] = refusing
+            ? [refusing.status, { message: `Refused with ${refusing.status}.` }]
             : answer(route, id, url, body, madeFor);
         await Promise.all(waits.filter((gate) => gate.seen).map((gate) => gate.open));
         return new Response(json === undefined ? null : JSON.stringify(json), { status: code });
@@ -273,8 +281,7 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
         /** Answer a route such as "PATCH /entries/:id/state" with `status`, `times` times or until the
          * returned function is called. */
         refuse(route: string, status: number, times = Infinity) {
-            if (times > 0) refused.set(route, { status, times });
-            else refused.delete(route);
+            refused.set(route, { status, times });
             return () => void refused.delete(route);
         },
     };

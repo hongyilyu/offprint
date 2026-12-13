@@ -1,6 +1,6 @@
 import { Autocomplete } from '@base-ui/react/autocomplete';
 import { Dialog } from '@base-ui/react/dialog';
-import { type ComponentProps, type ReactNode, type RefObject, useId, useState } from 'react';
+import { type ComponentProps, Fragment, type ReactNode, type RefObject, useId, useState } from 'react';
 
 import { sameFolderName } from './library';
 
@@ -182,9 +182,11 @@ export function Destructive({
     const [asking, setAsking] = useState<'no' | 'yes' | 'cancelled'>('no');
     const questionId = useId();
 
+    // The two rows are keyed apart so that no control of one is reused as a control of the other. A reused
+    // Cancel would not take the keyboard.
     if (asking !== 'yes') {
         return (
-            <>
+            <Fragment key="idle">
                 <button
                     type="button"
                     autoFocus={asking === 'cancelled'}
@@ -194,12 +196,12 @@ export function Destructive({
                     {label}
                 </button>
                 {children}
-            </>
+            </Fragment>
         );
     }
 
     return (
-        <>
+        <Fragment key="asking">
             <span id={questionId} className="mr-auto">
                 {question}
             </span>
@@ -218,7 +220,7 @@ export function Destructive({
             <Button className={DESTROY} unavailable={busy} onClick={onConfirm}>
                 {action}
             </Button>
-        </>
+        </Fragment>
     );
 }
 

@@ -1,7 +1,14 @@
 import { expect, test } from 'vitest';
 
 import type { Entry } from './api';
-import { answeredMove, type AskedPage, type EntryChange, pendingMoves, shownEntries } from './entry-changes';
+import {
+    answeredMove,
+    type AskedPage,
+    type EntryChange,
+    nextMoment,
+    pendingMoves,
+    shownEntries,
+} from './entry-changes';
 
 const article: Entry = {
     id: 9,
@@ -16,22 +23,26 @@ const article: Entry = {
     is_starred: false,
 };
 const page = (askedAt: number, entry = article): AskedPage => ({ entries: [entry], next: null, as_of: '', askedAt });
-const unread: EntryChange = { entry: article, at: 20, change: { read: false } };
-const readAgain: EntryChange = { entry: article, at: 21, change: { read: true } };
+const unread: EntryChange = { entry: article, entryAt: 10, madeAt: 20, change: { read: false } };
+const readAgain: EntryChange = { entry: article, entryAt: 10, madeAt: 21, change: { read: true } };
 const states = (pages: AskedPage[], confirmed = {}, pending: EntryChange[] = []) =>
-    shownEntries(pages, confirmed, pending).map(({ entry, settled }) => [entry.is_read, settled.is_read]);
+    shownEntries(pages, confirmed, pending).map(({ shown, settled, settledAt }) => [
+        shown.is_read,
+        settled.is_read,
+        settledAt,
+    ]);
 
 test('a row shows its page, then the changes still on their way in the order they were made', () => {
-    expect(states([page(10)])).toEqual([[true, true]]);
-    expect(states([page(10)], {}, [unread])).toEqual([[false, true]]);
-    expect(states([page(10)], {}, [unread, readAgain])).toEqual([[true, true]]);
+    expect(states([page(10)])).toEqual([[true, true, 10]]);
+    expect(states([page(10)], {}, [unread])).toEqual([[false, true, 10]]);
+    expect(states([page(10)], {}, [unread, readAgain])).toEqual([[true, true, 10]]);
 });
 
 test("a row shows the server's answer over a page asked for before it, and a page asked for after it over the answer", () => {
     const answered = { 9: { is_read: false, is_starred: false, at: 30 } };
 
-    expect(states([page(10)], answered)).toEqual([[false, false]]);
-    expect(states([page(40)], answered)).toEqual([[true, true]]);
+    expect(states([page(10)], answered)).toEqual([[false, false, 30]]);
+    expect(states([page(40)], answered)).toEqual([[true, true, 40]]);
 });
 
 test('changes on their way move a count by where they leave the article, not by each click', () => {
@@ -51,4 +62,19 @@ test('an answer that leaves the article as it stood moves nothing, as after an e
     expect(pendingMoves([readAgain], {})).toEqual([{ feedId: 1, by: 0 }]);
     expect(answeredMove(readAgain, {}, article)).toEqual({ feedId: 1, by: 0 });
     expect(answeredMove(unread, {}, { ...article, is_read: false })).toEqual({ feedId: 1, by: 1 });
+});
+
+test('each moment is later than the one before, however fast they come', () => {
+    const moments = Array.from({ length: 50 }, nextMoment);
+
+    expect(moments).toEqual([...new Set(moments)].toSorted((a, b) => a - b));
+});
+
+test('a change made from a row not yet drawn again after an answer starts from the answer', () => {
+    const answered = { 9: { is_read: false, is_starred: false, at: 30 } };
+    // The click came after the answer, from a row that still showed the article as its page had it.
+    const stale: EntryChange = { entry: article, entryAt: 10, madeAt: 31, change: { read: true } };
+
+    expect(pendingMoves([stale], answered)).toEqual([{ feedId: 1, by: -1 }]);
+    expect(answeredMove(stale, answered, article)).toEqual({ feedId: 1, by: -1 });
 });

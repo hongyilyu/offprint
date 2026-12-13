@@ -63,7 +63,8 @@ export function isFailing(feed: Subscription): boolean {
     return feed.status.state === 'failing';
 }
 
-// Folder names are matched as the folder field's list matches them: whatever the case or the accents.
+// Two folder names are the same whatever their case or accents, as the folder field's list finds them.
+// Punctuation still tells names apart, which the list ignores.
 const names = new Intl.Collator(undefined, { usage: 'search', sensitivity: 'base' });
 
 export function sameFolderName(a: string, b: string): boolean {

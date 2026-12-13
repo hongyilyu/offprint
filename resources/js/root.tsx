@@ -3,20 +3,26 @@ import { type RouterHistory, RouterProvider } from '@tanstack/react-router';
 import type { ReactElement } from 'react';
 
 import { createQueryClient } from './queries';
-import { createAppRouter, openSignIn } from './router';
+import { createAppRouter, signInAddress } from './router';
+import { loadPage, noteStartingOver, type StartOver, StartingOver } from './starting-over';
 
-/** `history` lets a test start at an address, and `reload` lets it see the page start over. */
-export function createApp(history?: RouterHistory, reload = () => window.location.reload()): ReactElement {
+/** `history` lets a test start at an address, and `startOver` lets it stand in for the browser loading a
+ * page. */
+export function createApp(history?: RouterHistory, startOver: StartOver = loadPage): ReactElement {
     const queryClient = createQueryClient({
-        sessionEnded: () => openSignIn(router),
-        // Another account's page shares nothing with this one, so it starts from nothing.
-        accountChanged: reload,
+        sessionEnded: () => startOver(signInAddress(router)),
+        accountChanged: () => {
+            noteStartingOver();
+            startOver();
+        },
     });
     const router = createAppRouter(queryClient, history);
 
     return (
-        <QueryClientProvider client={queryClient}>
-            <RouterProvider router={router} />
-        </QueryClientProvider>
+        <StartingOver value={startOver}>
+            <QueryClientProvider client={queryClient}>
+                <RouterProvider router={router} />
+            </QueryClientProvider>
+        </StartingOver>
     );
 }

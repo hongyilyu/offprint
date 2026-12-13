@@ -1,16 +1,25 @@
 import { createMemoryHistory } from '@tanstack/react-router';
-import { render } from '@testing-library/react';
+import { cleanup, render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 
 import { createApp } from '../root';
 
-/** Open the interface at an address under /app, as a browser would. `address()` is where it is now, and
- * `reload` is called when the page asks to start over. */
+/** Open the interface at an address under /app, as a browser would. `address()` is where it is now.
+ * `startOver` stands in for the browser loading a page: it closes the page and opens a new one, at the
+ * address it is given or where the page was. */
 export function openApp(path = '/') {
-    const history = createMemoryHistory({ initialEntries: [`/app${path === '/' ? '' : path}`] });
-    const reload = vi.fn();
-    render(createApp(history, reload));
+    let history = createMemoryHistory({ initialEntries: [`/app${path === '/' ? '' : path}`] });
+    const startOver = vi.fn((address?: string) => {
+        const at = address ?? history.location.href;
+        // A browser loads the next page after the code that asked for it has run.
+        setTimeout(() => {
+            cleanup();
+            history = createMemoryHistory({ initialEntries: [at] });
+            render(createApp(history, startOver));
+        });
+    });
+    render(createApp(history, startOver));
 
-    return { user: userEvent.setup(), address: () => history.location.href, reload };
+    return { user: userEvent.setup(), address: () => history.location.href, startOver };
 }
