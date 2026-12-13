@@ -4,9 +4,7 @@ use app::models::{Entry, Feed, Subscription, User};
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use support::{ReaderRequest, action_token, sign_in};
-
-const READ: &str = "user/-/state/com.google/read";
+use support::{READ, ReaderRequest, action_token, sign_in};
 
 struct Batch {
     user: User,
@@ -63,13 +61,11 @@ fn long_ids(ids: &[i64]) -> String {
 }
 
 async fn read_count(user: &User, ids: &[i64]) -> i64 {
-    let user_id = user.id;
-
-    db::query!("SELECT COUNT(*) FROM entry_states WHERE user_id = {user_id} AND is_read AND entry_id IN ({...ids})")
+    db::query!("SELECT COUNT(*) FROM entry_states WHERE user_id = {user.id} AND is_read AND entry_id IN ({...ids})")
         .scalar::<i64>()
         .await
         .unwrap()
-        .unwrap_or(0)
+        .unwrap()
 }
 
 #[laravel::test]

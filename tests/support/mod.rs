@@ -8,6 +8,9 @@ use laravel::testing::TestRequest;
 use laravel::testing::prelude::*;
 
 pub const FORM: &str = "application/x-www-form-urlencoded";
+pub const READING_LIST: &str = "user/-/state/com.google/reading-list";
+pub const READ: &str = "user/-/state/com.google/read";
+pub const STARRED: &str = "user/-/state/com.google/starred";
 
 /// Sign a native client in for the user through ClientLogin, returning the `Auth` token.
 pub async fn sign_in(app: &Application, user: &User) -> String {
@@ -59,7 +62,7 @@ impl ReaderRequest for TestRequest {
     }
 }
 
-/// The fixture of CONTRACT.md section 9: Alice reads "Example Blog" in folder Tech, with items 1-5
+/// Alice reads "Example Blog" in folder Tech, with items 1-5
 /// crawled at the same instant, item 3 read and item 5 starred, plus an empty folder; Bob has a
 /// feed of his own with three items.
 pub struct Library {
@@ -147,11 +150,11 @@ pub async fn entries(feed: &Feed, count: usize) -> Vec<Entry> {
 
 /// Write an account's state for an entry directly, leaving a field unchanged when it's `None`.
 pub async fn set_state(user: &User, entry: &Entry, read: Option<bool>, starred: Option<bool>) {
-    let (user_id, entry_id, now) = (user.id, entry.id, laravel::now().timestamp());
+    let now = laravel::now().timestamp();
 
     db::query!(
         "INSERT INTO entry_states (user_id, entry_id, is_read, is_starred, updated_at)
-         VALUES ({user_id}, {entry_id}, COALESCE({read}::boolean, false), COALESCE({starred}::boolean, false), {now})
+         VALUES ({user.id}, {entry.id}, COALESCE({read}::boolean, false), COALESCE({starred}::boolean, false), {now})
          ON CONFLICT (user_id, entry_id) DO UPDATE SET
              is_read = COALESCE({read}::boolean, entry_states.is_read),
              is_starred = COALESCE({starred}::boolean, entry_states.is_starred),
@@ -162,8 +165,8 @@ pub async fn set_state(user: &User, entry: &Entry, read: Option<bool>, starred: 
     .unwrap();
 }
 
-pub fn ids(entries: &[Entry]) -> Vec<String> {
-    entries.iter().map(|entry| entry.id.to_string()).collect()
+pub fn ids<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Vec<String> {
+    entries.into_iter().map(|entry| entry.id.to_string()).collect()
 }
 
 pub fn long_id(entry: &Entry) -> String {

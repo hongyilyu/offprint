@@ -5,9 +5,7 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::Value;
-use support::{ReaderRequest, entries, ids, item_refs, library, long_id, set_state, sign_in};
-
-const READING_LIST: &str = "user/-/state/com.google/reading-list";
+use support::{READING_LIST, ReaderRequest, entries, ids, item_refs, library, long_id, set_state, sign_in};
 
 #[laravel::test]
 async fn item_ids_page_by_id_across_equal_crawl_times_newest_first(app: Application) -> laravel::Result<()> {
@@ -161,20 +159,14 @@ async fn ot_and_nt_bound_crawl_time_in_whole_seconds(app: Application) -> larave
     };
 
     let (middle_second, late_second) = (base + 10, base + 20);
-    assert_eq!(
-        refs(format!("ot={middle_second}")).await,
-        ids(&[late.clone(), middle.clone()])
-    );
-    assert_eq!(
-        refs(format!("nt={middle_second}")).await,
-        ids(&[middle.clone(), early.clone()])
-    );
+    assert_eq!(refs(format!("ot={middle_second}")).await, ids([&late, &middle]));
+    assert_eq!(refs(format!("nt={middle_second}")).await, ids([&middle, &early]));
     assert_eq!(
         refs(format!("ot={middle_second}&nt={middle_second}")).await,
-        ids(std::slice::from_ref(&middle))
+        ids([&middle])
     );
     assert_eq!(refs(format!("ot={}", late_second + 1)).await, Vec::<String>::new());
-    assert_eq!(refs("ot=yesterday".to_owned()).await, ids(&[late, middle, early]));
+    assert_eq!(refs("ot=yesterday".to_owned()).await, ids([&late, &middle, &early]));
 
     Ok(())
 }

@@ -6,10 +6,7 @@ use laravel::task;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
-use support::{ReaderRequest, action_token, library, long_id, set_state, sign_in};
-
-const READ: &str = "user/-/state/com.google/read";
-const STARRED: &str = "user/-/state/com.google/starred";
+use support::{READ, ReaderRequest, STARRED, action_token, library, long_id, set_state, sign_in};
 
 #[derive(Debug, PartialEq, Eq, db::FromRow)]
 struct State {
@@ -18,18 +15,14 @@ struct State {
 }
 
 async fn state(user: &User, entry: &Entry) -> Option<State> {
-    let (user_id, entry_id) = (user.id, entry.id);
-
-    db::query!("SELECT is_read, is_starred FROM entry_states WHERE user_id = {user_id} AND entry_id = {entry_id}")
+    db::query!("SELECT is_read, is_starred FROM entry_states WHERE user_id = {user.id} AND entry_id = {entry.id}")
         .select_one_as()
         .await
         .unwrap()
 }
 
 async fn starred_at(user: &User, entry: &Entry) -> Option<Timestamp> {
-    let (user_id, entry_id) = (user.id, entry.id);
-
-    db::query!("SELECT starred_at FROM entry_states WHERE user_id = {user_id} AND entry_id = {entry_id}")
+    db::query!("SELECT starred_at FROM entry_states WHERE user_id = {user.id} AND entry_id = {entry.id}")
         .scalar::<Option<Timestamp>>()
         .await
         .unwrap()
@@ -43,7 +36,7 @@ fn assert_ok_body(response: &TestResponse) {
     assert_eq!(response.text().as_bytes(), b"OK");
 }
 
-const fn read(is_read: bool, is_starred: bool) -> Option<State> {
+const fn stored_state(is_read: bool, is_starred: bool) -> Option<State> {
     Some(State { is_read, is_starred })
 }
 
@@ -62,11 +55,11 @@ async fn edit_tag_marks_read_unread_starred_and_unstarred(app: Application) -> l
     assert_ok_body(&edit(format!("T={t}&i={}&a={STARRED}", long_id(four))).await);
     assert_ok_body(&edit(format!("T={t}&i={}&r={STARRED}", long_id(five))).await);
 
-    assert_eq!(state(&lib.alice, one).await, read(true, false));
-    assert_eq!(state(&lib.alice, two).await, read(true, false));
-    assert_eq!(state(&lib.alice, three).await, read(false, false));
-    assert_eq!(state(&lib.alice, four).await, read(false, true));
-    assert_eq!(state(&lib.alice, five).await, read(false, false));
+    assert_eq!(state(&lib.alice, one).await, stored_state(true, false));
+    assert_eq!(state(&lib.alice, two).await, stored_state(true, false));
+    assert_eq!(state(&lib.alice, three).await, stored_state(false, false));
+    assert_eq!(state(&lib.alice, four).await, stored_state(false, true));
+    assert_eq!(state(&lib.alice, five).await, stored_state(false, false));
 
     Ok(())
 }
@@ -85,11 +78,11 @@ async fn marking_read_keeps_a_star_and_starring_records_when(app: Application) -
     app.travel(5.minutes());
     edit(format!("T={t}&i={}&a={STARRED}", item.id)).await.assert_ok();
 
-    assert_eq!(state(&lib.alice, item).await, read(true, true));
+    assert_eq!(state(&lib.alice, item).await, stored_state(true, true));
     assert_eq!(starred_at(&lib.alice, item).await, Some(first_starred));
 
     edit(format!("T={t}&i={}&r={STARRED}", item.id)).await.assert_ok();
-    assert_eq!(state(&lib.alice, item).await, read(true, false));
+    assert_eq!(state(&lib.alice, item).await, stored_state(true, false));
     assert_eq!(starred_at(&lib.alice, item).await, None);
 
     Ok(())
@@ -109,7 +102,7 @@ async fn newsboat_bodies_with_kept_unread_tags_and_a_trailing_newline_work(app: 
         ))
         .await,
     );
-    assert_eq!(state(&lib.alice, &lib.items[3]).await, read(true, false));
+    assert_eq!(state(&lib.alice, &lib.items[3]).await, stored_state(true, false));
 
     assert_ok_body(
         &edit(format!(
@@ -117,10 +110,10 @@ async fn newsboat_bodies_with_kept_unread_tags_and_a_trailing_newline_work(app: 
         ))
         .await,
     );
-    assert_eq!(state(&lib.alice, &lib.items[3]).await, read(false, false));
+    assert_eq!(state(&lib.alice, &lib.items[3]).await, stored_state(false, false));
 
     assert_ok_body(&edit(format!("i={item}&a={STARRED}&ac=edit&T={t}")).await);
-    assert_eq!(state(&lib.alice, &lib.items[3]).await, read(false, true));
+    assert_eq!(state(&lib.alice, &lib.items[3]).await, stored_state(false, true));
 
     Ok(())
 }
@@ -138,7 +131,7 @@ async fn edit_tag_applies_additions_before_removals(app: Application) -> laravel
         .await
         .assert_ok();
 
-    assert_eq!(state(&lib.alice, item).await, read(false, true));
+    assert_eq!(state(&lib.alice, item).await, stored_state(false, true));
 
     Ok(())
 }
@@ -179,7 +172,7 @@ async fn edits_need_the_exact_write_token(app: Application) -> laravel::Result<(
         .form_body(format!("i={item}&a={READ}"))
         .await
         .assert_ok();
-    assert_eq!(state(&lib.alice, &lib.items[0]).await, read(true, false));
+    assert_eq!(state(&lib.alice, &lib.items[0]).await, stored_state(true, false));
 
     app.post("/reader/api/0/edit-tag")
         .form_body(format!("T={t}&i={item}&a={READ}"))
@@ -228,7 +221,7 @@ async fn edit_tag_ignores_unknown_tags_and_ids_and_never_touches_another_account
         ))
         .await,
     );
-    assert_eq!(state(&lib.alice, &lib.items[0]).await, read(true, false));
+    assert_eq!(state(&lib.alice, &lib.items[0]).await, stored_state(true, false));
 
     Ok(())
 }
@@ -283,9 +276,9 @@ async fn marking_a_feed_read_covers_every_entry_so_far_for_this_account_only(app
 
     assert_ok_body(&response);
     for (index, item) in lib.items.iter().enumerate() {
-        assert_eq!(state(&lib.alice, item).await, read(true, index == 4));
+        assert_eq!(state(&lib.alice, item).await, stored_state(true, index == 4));
     }
-    assert_eq!(state(&carol, &lib.items[0]).await, read(false, true));
+    assert_eq!(state(&carol, &lib.items[0]).await, stored_state(false, true));
     assert_eq!(state(&carol, &lib.items[1]).await, None);
 
     let contents = app
@@ -324,12 +317,11 @@ async fn the_cutoff_reads_ts_in_seconds_milliseconds_or_microseconds(app: Applic
             .await
     };
     let read_count = async || {
-        let user_id = user.id;
-        db::query!("SELECT COUNT(*) FROM entry_states WHERE user_id = {user_id} AND is_read")
+        db::query!("SELECT COUNT(*) FROM entry_states WHERE user_id = {user.id} AND is_read")
             .scalar::<i64>()
             .await
             .unwrap()
-            .unwrap_or(0)
+            .unwrap()
     };
 
     assert_ok_body(&mark(format!("{}", base * 1_000_000 + 10_000_000)).await);
@@ -364,7 +356,11 @@ async fn a_zero_ts_of_any_width_marks_read_up_to_now(app: Application) -> larave
                 .form_body(format!("s=feed/{}&ts={ts}&T={t}", lib.blog.id))
                 .await,
         );
-        assert_eq!(state(&lib.alice, &lib.items[0]).await, read(true, false), "ts={ts}");
+        assert_eq!(
+            state(&lib.alice, &lib.items[0]).await,
+            stored_state(true, false),
+            "ts={ts}"
+        );
     }
 
     Ok(())
@@ -390,7 +386,7 @@ async fn marking_folder_starred_and_reading_list_streams_read(app: Application) 
     };
 
     assert_ok_body(&mark(STARRED).await);
-    assert_eq!(state(&lib.alice, &lib.items[4]).await, read(true, true));
+    assert_eq!(state(&lib.alice, &lib.items[4]).await, stored_state(true, true));
     assert_eq!(state(&lib.alice, &lib.items[0]).await, None);
 
     assert_ok_body(&mark("user/-/state/com.google/read").await);
@@ -401,11 +397,11 @@ async fn marking_folder_starred_and_reading_list_streams_read(app: Application) 
     assert_eq!(state(&lib.bob, &lib.bob_items[0]).await, None);
 
     assert_ok_body(&mark("user/-/label/Tech").await);
-    assert_eq!(state(&lib.alice, &lib.items[0]).await, read(true, false));
+    assert_eq!(state(&lib.alice, &lib.items[0]).await, stored_state(true, false));
     assert_eq!(state(&lib.alice, &loose).await, None);
 
     assert_ok_body(&mark("user/-/state/com.google/reading-list").await);
-    assert_eq!(state(&lib.alice, &loose).await, read(true, false));
+    assert_eq!(state(&lib.alice, &loose).await, stored_state(true, false));
     assert_eq!(state(&lib.bob, &lib.bob_items[0]).await, None);
 
     for junk in [

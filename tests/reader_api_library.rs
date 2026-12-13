@@ -1,10 +1,9 @@
 mod support;
 
 use app::models::{Entry, Feed, Folder, Subscription, User};
-use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use support::{ReaderRequest, sign_in};
+use support::{ReaderRequest, set_state, sign_in};
 
 #[laravel::test]
 async fn user_info_describes_the_signed_in_account(app: Application) -> laravel::Result<()> {
@@ -187,9 +186,9 @@ async fn unread_counts_cover_every_feed_and_folder_with_the_reading_list_last(ap
     })
     .await?;
     let entries = Entry::factory().for_(Entry::feed, &shared).count(3).create().await?;
-    mark_read(&bob, &entries[0]).await?;
-    mark_read(&bob, &entries[1]).await?;
-    mark_read(&alice, &entries[2]).await?;
+    set_state(&bob, &entries[0], Some(true), None).await;
+    set_state(&bob, &entries[1], Some(true), None).await;
+    set_state(&alice, &entries[2], Some(true), None).await;
     let newest = entries[..2].iter().map(|entry| entry.first_seen_at).max().unwrap();
     let newest = newest.as_microsecond().to_string();
     let auth = sign_in(&app, &alice).await;
@@ -216,18 +215,6 @@ async fn unread_counts_cover_every_feed_and_folder_with_the_reading_list_last(ap
         .assert_json_path("max", 1);
 
     app.get("/reader/api/0/unread-count").await.assert_unauthorized();
-
-    Ok(())
-}
-
-async fn mark_read(user: &User, entry: &Entry) -> laravel::Result<()> {
-    let (user_id, entry_id, now) = (user.id, entry.id, laravel::now().timestamp());
-
-    db::query!(
-        "INSERT INTO entry_states (user_id, entry_id, is_read, updated_at) VALUES ({user_id}, {entry_id}, true, {now})"
-    )
-    .insert()
-    .await?;
 
     Ok(())
 }

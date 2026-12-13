@@ -1,5 +1,5 @@
-//! The NetNewsWire and Newsboat request sequences of CONTRACT.md section 9, replayed against one
-//! account, then a second account on the same feed.
+//! The NetNewsWire and Newsboat request sequences, replayed against one account, then a second
+//! account on the same feed.
 
 mod support;
 
@@ -8,11 +8,7 @@ use app::models::Subscription;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-use support::{FORM, ReaderRequest, item_refs, library, long_id, sign_in};
-
-const READING_LIST: &str = "user/-/state/com.google/reading-list";
-const READ: &str = "user/-/state/com.google/read";
-const STARRED: &str = "user/-/state/com.google/starred";
+use support::{FORM, READ, READING_LIST, ReaderRequest, STARRED, item_refs, library, long_id, sign_in};
 
 async fn client_login(app: &Application, body: String) -> String {
     let response = app
@@ -66,7 +62,6 @@ async fn netnewswire_and_newsboat_see_the_same_articles_and_each_others_changes(
     };
     let feed = format!("feed/{}", lib.blog.id);
 
-    // NetNewsWire signs in, lists the library and reconciles unread and starred ids page by page.
     let nnw = client_login(&app, format!("Email=alice%40example.org&Passwd={nnw_secret}")).await;
     let nnw_t = app.get("/reader/api/0/token").reader(&nnw).await.text();
     let nnw_t = nnw_t.strip_suffix('\n').unwrap();
@@ -108,10 +103,7 @@ async fn netnewswire_and_newsboat_see_the_same_articles_and_each_others_changes(
             None => break,
         }
     }
-    assert_eq!(
-        unread,
-        support::ids(&[five.clone(), four.clone(), two.clone(), one.clone()])
-    );
+    assert_eq!(unread, support::ids([five, four, two, one]));
     let starred = app
         .get(format!("/reader/api/0/stream/items/ids?n=1000&output=json&s={STARRED}"))
         .reader(&nnw)
@@ -136,7 +128,7 @@ async fn netnewswire_and_newsboat_see_the_same_articles_and_each_others_changes(
     assert_eq!(item_ids(&nnw_items).len(), 5);
     assert!(categories_of(&nnw_items, &long_id(three)).contains(&READ));
 
-    // Newsboat signs in separately and opens the feed stream directly, without `output`.
+    // Newsboat signs in separately and opens the feed stream directly, without `output`...
     let newsboat = client_login(
         &app,
         format!("Email=alice%40example.org&Passwd={newsboat_secret}&source=Newsboat%2F2.41"),
@@ -158,7 +150,6 @@ async fn netnewswire_and_newsboat_see_the_same_articles_and_each_others_changes(
     assert_eq!(newsboat_items[2]["title"], nnw_items[2]["title"]);
     assert_eq!(newsboat_items[2]["summary"], nnw_items[2]["summary"]);
 
-    // NetNewsWire marks item 1 read and stars item 2; Newsboat sees both after its next sync.
     for body in [
         format!("T={nnw_t}&i={}&a={READ}", long_id(one)),
         format!("T={nnw_t}&i={}&a={STARRED}", long_id(two)),
@@ -175,7 +166,7 @@ async fn netnewswire_and_newsboat_see_the_same_articles_and_each_others_changes(
         .json();
     assert_eq!(item_ids(&newsboat_starred["items"]), [long_id(five), long_id(two)]);
 
-    // Newsboat marks item 4 read and stars item 3, echoing its ids and a token ending in "\n".
+    // Newsboat marks item 4 read and stars item 3, echoing its ids and a token ending in "\n"...
     let newsboat_t = app.get("/reader/api/0/token").reader(&newsboat).await.text();
     for body in [
         format!(
@@ -198,15 +189,12 @@ async fn netnewswire_and_newsboat_see_the_same_articles_and_each_others_changes(
         ))
         .reader(&nnw)
         .await;
-    assert_eq!(item_refs(&unread), support::ids(&[five.clone(), two.clone()]));
+    assert_eq!(item_refs(&unread), support::ids([five, two]));
     let starred = app
         .get(format!("/reader/api/0/stream/items/ids?n=1000&output=json&s={STARRED}"))
         .reader(&nnw)
         .await;
-    assert_eq!(
-        item_refs(&starred),
-        support::ids(&[five.clone(), three.clone(), two.clone()])
-    );
+    assert_eq!(item_refs(&starred), support::ids([five, three, two]));
 
     Ok(())
 }
@@ -257,10 +245,7 @@ async fn a_second_account_on_the_same_feed_keeps_its_own_unread_count_and_stars(
         .assert_ok();
 
     assert_eq!((unread(&alice).await, unread(&bob).await), (0, 5));
-    assert_eq!(
-        starred(&alice).await,
-        support::ids(&[lib.items[4].clone(), lib.items[0].clone()])
-    );
+    assert_eq!(starred(&alice).await, support::ids([&lib.items[4], &lib.items[0]]));
     assert_eq!(starred(&bob).await, Vec::<String>::new());
 
     Ok(())
