@@ -73,6 +73,32 @@ async fn links_in_articles_and_link_controls_look_like_links(app: Application) {
     }
 }
 
+#[laravel::test]
+async fn article_bodies_space_nested_paragraphs_and_keep_images_in_the_line(app: Application) {
+    let shell = app.get("/app").await.text();
+    let css = app
+        .get(attribute_after(&shell, "<link rel=\"stylesheet\" crossorigin href=\""))
+        .await
+        .text();
+
+    let nested = css
+        .split('}')
+        .filter_map(|rule| rule.rsplit_once('{'))
+        .find(|(head, _)| head.contains(".article-body :where(p,"));
+    assert!(
+        nested.is_some_and(|(head, declarations)| head.contains("blockquote")
+            && head.contains(":not(:first-child)")
+            && declarations.contains("margin-top")),
+        "paragraphs inside blockquotes, list items and wrappers get a top margin: {nested:?}"
+    );
+    assert!(
+        declarations_for(&css, ".article-body img")
+            .iter()
+            .any(|block| block.contains("display:inline-block")),
+        "images stay in the line of text, as emoji images do"
+    );
+}
+
 fn assert_shell(response: &TestResponse, path: &str) {
     assert_eq!(response.status(), StatusCode::OK, "GET {path}: {}", response.text());
     response

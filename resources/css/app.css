@@ -177,7 +177,8 @@
         overflow-wrap: break-word;
     }
 
-    .article-body > * + * {
+    .article-body > * + *,
+    .article-body :where(p, ul, ol, pre, blockquote, figure, table):not(:first-child) {
         margin-top: 1.1em;
     }
 
@@ -222,6 +223,10 @@
     .article-body :is(img, video, svg) {
         max-width: 100%;
         height: auto;
+    }
+
+    .article-body img {
+        display: inline-block;
     }
 
     .article-body figcaption {
