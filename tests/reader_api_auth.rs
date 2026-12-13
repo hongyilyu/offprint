@@ -28,16 +28,12 @@ async fn client_login_returns_sid_lsid_and_auth_lines(app: Application) -> larav
 
 #[laravel::test]
 async fn client_login_without_email_or_password_is_a_bad_request(app: Application) {
-    for body in ["Passwd=x", "Email=alice%40example.org", "Email=&Passwd="] {
-        app.post("/accounts/ClientLogin")
-            .form_body(body)
-            .await
-            .assert_bad_request()
-            .assert_header("content-type", "text/plain; charset=UTF-8");
+    for path in spellings("/accounts/ClientLogin") {
+        for body in ["Passwd=x", "Email=alice%40example.org", "Email=&Passwd="] {
+            let response = app.post(&path).form_body(body).await;
+            assert_bad_request(&response, &format!("POST {path} {body}"));
+        }
     }
-
-    let response = app.post("/accounts/ClientLogin").form_body("Passwd=x").await;
-    assert_eq!(response.text(), "Bad Request!");
 }
 
 #[laravel::test]
@@ -62,13 +58,15 @@ async fn client_login_rejects_unknown_emails_wrong_secrets_and_the_browser_passw
     let user = create!(User::factory() { email: "alice@example.org", password: "browser password" }).await?;
     app_passwords::issue(&user, "phone").await?;
 
-    for body in [
-        "Email=alice%40example.org&Passwd=wrong",
-        "Email=alice%40example.org&Passwd=browser%20password",
-        "Email=nobody%40example.org&Passwd=wrong",
-    ] {
-        let response = app.post("/accounts/ClientLogin").form_body(body).await;
-        assert_unauthorized(&response);
+    for path in spellings("/accounts/ClientLogin") {
+        for body in [
+            "Email=alice%40example.org&Passwd=wrong",
+            "Email=alice%40example.org&Passwd=browser%20password",
+            "Email=nobody%40example.org&Passwd=wrong",
+        ] {
+            let response = app.post(&path).form_body(body).await;
+            assert_unauthorized(&response, &format!("POST {path} {body}"));
+        }
     }
 
     Ok(())
@@ -84,18 +82,21 @@ async fn client_login_failures_are_rate_limited(app: Application) -> laravel::Re
             .post("/accounts/ClientLogin")
             .form_body("Email=alice%40example.org&Passwd=wrong")
             .await;
-        assert_unauthorized(&response);
+        assert_unauthorized(&response, "POST /accounts/ClientLogin");
     }
 
-    let limited = app
-        .post("/accounts/ClientLogin")
-        .form_body(format!("Email=alice%40example.org&Passwd={secret}"))
-        .await;
-    limited
-        .assert_too_many_requests()
-        .assert_header("content-type", "text/plain; charset=UTF-8")
-        .assert_header_present("retry-after");
-    assert_eq!(limited.text(), "Too Many Requests!");
+    for path in spellings("/accounts/ClientLogin") {
+        let limited = app
+            .post(&path)
+            .form_body(format!("Email=alice%40example.org&Passwd={secret}"))
+            .await;
+        assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS, "POST {path}");
+        limited
+            .assert_header("content-type", "text/plain; charset=UTF-8")
+            .assert_header("content-security-policy", POLICY)
+            .assert_header_present("retry-after");
+        assert_eq!(limited.text(), "Too Many Requests!", "POST {path}");
+    }
 
     Ok(())
 }
@@ -111,11 +112,11 @@ async fn a_successful_login_clears_earlier_failures(app: Application) -> laravel
     };
 
     for _ in 0..9 {
-        assert_unauthorized(&attempt("wrong").await);
+        assert_unauthorized(&attempt("wrong").await, "a wrong Passwd");
     }
     attempt(&secret).await.assert_ok();
     for _ in 0..9 {
-        assert_unauthorized(&attempt("wrong").await);
+        assert_unauthorized(&attempt("wrong").await, "a wrong Passwd");
     }
 
     attempt(&secret).await.assert_ok();
@@ -159,7 +160,7 @@ async fn reader_api_requests_need_a_live_google_login_token(app: Application) ->
         .await;
 
     for response in [missing, bogus, bearer, in_query, empty] {
-        assert_unauthorized(&response);
+        assert_unauthorized(&response, "GET /reader/api/0/token");
     }
 
     Ok(())
@@ -216,11 +217,15 @@ async fn a_revoked_app_password_stops_its_token_working(app: Application) -> lar
 
     app_passwords::revoke(&user, "phone").await?;
 
-    assert_unauthorized(&app.get("/reader/api/0/token").reader(&auth).await);
+    assert_unauthorized(
+        &app.get("/reader/api/0/token").reader(&auth).await,
+        "GET /reader/api/0/token",
+    );
     assert_unauthorized(
         &app.post("/accounts/ClientLogin")
             .form_body(format!("Email=alice%40example.org&Passwd={secret}"))
             .await,
+        "POST /accounts/ClientLogin",
     );
 
     Ok(())
@@ -231,29 +236,34 @@ async fn the_bare_api_prefix_and_wrong_methods_get_api_errors_not_html(app: Appl
     let user = User::factory().create().await?;
     let auth = sign_in(&app, &user).await;
 
-    for (method, path) in [
+    for (method, row) in [
         (Method::GET, "/reader/api/0/no-such-endpoint"),
         (Method::POST, "/reader/api/0/no/such/endpoint"),
+        (Method::GET, "/reader/api"),
         (Method::GET, "/reader/api/0"),
         (Method::POST, "/reader/api/0/"),
         (Method::POST, "/reader/api/0/nope"),
-        (Method::POST, "//reader/api/0/nope"),
         (Method::GET, "/reader/api/0/edit-tag"),
         (Method::DELETE, "/reader/api/0/token"),
         (Method::GET, "/reader/api/1/token"),
     ] {
-        assert_unauthorized(&app.request(method.clone(), path).await);
+        for path in spellings(row) {
+            let request = format!("{method} {path}");
+            assert_unauthorized(&app.request(method.clone(), &path).await, &request);
 
-        let response = app.request(method.clone(), path).reader(&auth).await;
-        assert_bad_request(&response, &format!("{method} {path}"));
+            let response = app.request(method.clone(), &path).reader(&auth).await;
+            assert_bad_request(&response, &request);
+        }
     }
 
     for method in [Method::GET, Method::PUT] {
-        for request in [
-            app.request(method.clone(), "/accounts/ClientLogin"),
-            app.request(method.clone(), "/accounts/ClientLogin").reader(&auth),
-        ] {
-            assert_bad_request(&request.await, &format!("{method} /accounts/ClientLogin"));
+        for path in spellings("/accounts/ClientLogin") {
+            for request in [
+                app.request(method.clone(), &path),
+                app.request(method.clone(), &path).reader(&auth),
+            ] {
+                assert_bad_request(&request.await, &format!("{method} {path}"));
+            }
         }
     }
 
@@ -264,39 +274,51 @@ fn assert_bad_request(response: &laravel::testing::TestResponse, request: &str) 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{request}");
     response
         .assert_header("content-type", "text/plain; charset=UTF-8")
-        .assert_header(
-            "content-security-policy",
-            "default-src 'none'; frame-ancestors 'none'; sandbox",
-        );
+        .assert_header("content-security-policy", POLICY);
     assert_eq!(response.text(), "Bad Request!", "{request}");
 }
 
 #[laravel::test]
 async fn other_unknown_paths_keep_the_web_not_found_page(app: Application) {
-    for path in ["/no-such-page", "/accounts", "/accounts/nope"] {
-        app.get(path)
-            .await
-            .assert_not_found()
-            .assert_header_contains("content-type", "text/html");
+    for row in [
+        "/no-such-page",
+        "/accounts",
+        "/accounts/nope",
+        "/accounts/ClientLogin/x",
+        "/reader/apix",
+    ] {
+        for path in spellings(row) {
+            let response = app.get(&path).await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "GET {path}");
+            response.assert_header_contains("content-type", "text/html");
+        }
     }
 }
 
 #[laravel::test]
 async fn reader_api_responses_forbid_sniffing_and_rendering(app: Application) -> laravel::Result<()> {
-    let user = User::factory().create().await?;
+    let user = create!(User::factory() { email: "alice@example.org" }).await?;
+    let secret = app_passwords::issue(&user, "phone").await?;
     let auth = sign_in(&app, &user).await;
 
-    for response in [
+    let mut responses = vec![
         app.get("/reader/api/0/token").reader(&auth).await,
         app.get("/reader/api/0/token").await,
-        app.post("/accounts/ClientLogin").form_body("Passwd=x").await,
-    ] {
+    ];
+    for path in spellings("/accounts/ClientLogin") {
+        let login = app
+            .post(&path)
+            .form_body(format!("Email=alice%40example.org&Passwd={secret}"))
+            .await;
+        auth_of(&login);
+        responses.push(login);
+        responses.push(app.post(&path).form_body("Passwd=x").await);
+    }
+
+    for response in responses {
         response
             .assert_header("x-content-type-options", "nosniff")
-            .assert_header(
-                "content-security-policy",
-                "default-src 'none'; frame-ancestors 'none'; sandbox",
-            );
+            .assert_header("content-security-policy", POLICY);
     }
 
     Ok(())
@@ -319,29 +341,37 @@ async fn a_base_url_ending_in_a_slash_still_routes_without_a_redirect(app: Appli
         .await
         .assert_ok()
         .assert_header("content-type", "application/json; charset=UTF-8")
-        .assert_header(
-            "content-security-policy",
-            "default-src 'none'; frame-ancestors 'none'; sandbox",
-        );
-    assert_unauthorized(&app.get("//reader/api/0/token").await);
+        .assert_header("content-security-policy", POLICY);
+    assert_unauthorized(&app.get("//reader/api/0/token").await, "GET //reader/api/0/token");
     assert_unauthorized(
         &app.post("//accounts/ClientLogin")
             .form_body("Email=alice%40example.org&Passwd=wrong")
             .await,
+        "POST //accounts/ClientLogin",
     );
 
     Ok(())
 }
 
-fn assert_unauthorized(response: &laravel::testing::TestResponse) {
+fn assert_unauthorized(response: &laravel::testing::TestResponse, request: &str) {
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{request}");
     response
-        .assert_unauthorized()
         .assert_header("content-type", "text/plain; charset=UTF-8")
-        .assert_header(
-            "content-security-policy",
-            "default-src 'none'; frame-ancestors 'none'; sandbox",
-        )
+        .assert_header("content-security-policy", POLICY)
         .assert_header("google-bad-token", "true")
         .assert_header("x-reader-google-bad-token", "true");
-    assert_eq!(response.text(), "Unauthorized!");
+    assert_eq!(response.text(), "Unauthorized!", "{request}");
+}
+
+const POLICY: &str = "default-src 'none'; frame-ancestors 'none'; sandbox";
+
+/// The ways a client may spell a path, all of which route alike: as is, after a base URL ending in `/`, and
+/// with one or two trailing slashes.
+fn spellings(path: &str) -> [String; 4] {
+    [
+        path.to_owned(),
+        format!("/{path}"),
+        format!("{path}/"),
+        format!("{path}//"),
+    ]
 }

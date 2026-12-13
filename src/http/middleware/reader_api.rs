@@ -15,7 +15,7 @@ use crate::http::reader_api::{Form, accepts_action_token, bad_request, text};
 /// middleware or guard, so this is the only place that sees that response.
 #[middleware]
 pub async fn reader_api_responses(request: Request, next: Next) -> laravel::Result<Response> {
-    let Some(area) = Area::of(request.path()) else {
+    let Some(area) = Area::of(&request) else {
         return Ok(next.run(request).await);
     };
     let auth_token = google_login_token(&request).map(str::to_owned);
@@ -58,14 +58,16 @@ enum Area {
 }
 
 impl Area {
-    fn of(path: &str) -> Option<Self> {
-        if path == "/accounts/ClientLogin" {
-            return Some(Self::SignIn);
+    /// Matched with `resembles`, which ignores trailing slashes as routing does: `request.path()` is the path
+    /// as the client sent it, so `/accounts/ClientLogin/` reaches ClientLogin with its slash still there.
+    fn of(request: &Request) -> Option<Self> {
+        if request.resembles("accounts/ClientLogin") {
+            Some(Self::SignIn)
+        } else if request.resembles("reader/api") || request.resembles("reader/api/*") {
+            Some(Self::Reader)
+        } else {
+            None
         }
-
-        path.strip_prefix("/reader/api")
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-            .then_some(Self::Reader)
     }
 }
 
