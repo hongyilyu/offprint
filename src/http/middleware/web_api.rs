@@ -32,6 +32,7 @@ pub async fn web_api_json(request: Request, next: Next) -> Response {
         return response;
     }
 
+    // A new response: the router's 405 carries a pending error page that would replace an edited body...
     let message = status.canonical_reason().unwrap_or("Error");
     let mut error = (status, Json(Message { message })).into_response();
     for (name, value) in response.headers() {

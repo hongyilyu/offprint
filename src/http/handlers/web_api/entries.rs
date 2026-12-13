@@ -84,12 +84,12 @@ pub async fn show(
     Authenticated(user): Authenticated<User>,
     Params(entry_id): Params<i64>,
 ) -> laravel::Result<Json<Article>> {
-    let entry = visible(&user, entry_id).await?;
+    let mut entry = visible(&user, entry_id).await?;
 
     Ok(Json(Article {
-        content_html: entry.content_html.clone(),
-        site_url: entry.site_url.clone(),
-        folder: entry.folder.clone(),
+        content_html: std::mem::take(&mut entry.content_html),
+        site_url: entry.site_url.take(),
+        folder: entry.folder.take(),
         entry: Entry::from(entry),
     }))
 }
@@ -110,7 +110,7 @@ impl From<EntryView> for Entry {
             feed_title: entry.feed_title,
             title: entry.title,
             url: entry.url,
-            author: entry.author.filter(|author| !author.is_empty()),
+            author: entry.author,
             published_at: entry.published_at,
             first_seen_at: entry.first_seen_at,
             is_read: entry.is_read,
