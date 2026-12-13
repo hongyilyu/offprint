@@ -612,6 +612,23 @@ test('fetching now updates the status, and a name the fetch changed is shown and
     expect(server.writes()[1].body).not.toHaveProperty('title');
 });
 
+test('a fetch the server puts off is said in its words, and the button can be pressed again', async () => {
+    const server = fakeServer();
+    const { user } = openApp('/feeds/1');
+    await user.click(await screen.findByRole('button', { name: 'Feed settings' }));
+    const form = await dialog('Feed settings');
+    const allow = server.refuse('POST /subscriptions/:id/refresh', 429);
+
+    await user.click(form.getByRole('button', { name: 'Fetch now' }));
+    expect(await form.findByRole('alert')).toHaveProperty('textContent', 'Refused with 429.');
+    expect(document.activeElement).toBe(form.getByRole('button', { name: 'Fetch now' }));
+    allow();
+    await user.click(form.getByRole('button', { name: 'Fetch now' }));
+
+    await waitFor(() => expect(form.getByRole('alert')).toHaveProperty('textContent', ''));
+    expect(server.writes()).toHaveLength(2);
+});
+
 test('unsubscribing asks first, cannot be closed while it is sent, then returns to all articles', async () => {
     const server = fakeServer();
     const { user } = openApp('/feeds/1');
