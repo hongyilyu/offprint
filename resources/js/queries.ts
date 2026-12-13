@@ -11,7 +11,7 @@ import {
     useMutation,
 } from '@tanstack/react-query';
 
-import { type Article, type Entry, type EntryPage, type StateChange, type Stream, api } from './api';
+import { type Article, type Entry, type EntryPage, type StateChange, type Stream, type Subscription, api } from './api';
 
 /** Read again whenever the tab regains focus, so signing out or in as someone else on another tab shows here. */
 export const sessionQuery = queryOptions({
@@ -19,10 +19,33 @@ export const sessionQuery = queryOptions({
     queryFn: api.session,
 });
 
+const POLL_WHILE_FETCHING_MS = 15_000;
+
+/** The account's feeds, checked again every 15 seconds while one waits for its first fetch or is refreshing.
+ * Once a feed's fetch finishes, the lists load again, so a new feed's articles appear without a reload. */
 export const subscriptionsQuery = queryOptions({
     queryKey: ['subscriptions'],
-    queryFn: async () => (await api.subscriptions()).subscriptions,
+    queryFn: async ({ client }) => {
+        const before = client.getQueryData<Subscription[]>(['subscriptions']);
+        const { subscriptions } = await api.subscriptions();
+        if (subscriptions.some((subscription) => justFetched(subscription, before))) {
+            void client.invalidateQueries({ queryKey: ['entries'] });
+        }
+
+        return subscriptions;
+    },
+    refetchInterval: (query) => (query.state.data?.some(fetching) ? POLL_WHILE_FETCHING_MS : false),
 });
+
+function fetching(subscription: Subscription): boolean {
+    return subscription.status.state === 'waiting' || subscription.status.state === 'refreshing';
+}
+
+function justFetched(subscription: Subscription, before: Subscription[] | undefined): boolean {
+    const previous = before?.find((candidate) => candidate.feed_id === subscription.feed_id);
+
+    return subscription.status.state === 'fetched' && !!previous && previous.status.state !== 'fetched';
+}
 
 export const foldersQuery = queryOptions({
     queryKey: ['folders'],

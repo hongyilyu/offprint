@@ -35,3 +35,19 @@ describe('a stream page', () => {
         expect(rows()[1]).toContain('Entry 1');
     });
 });
+
+describe('an empty feed page', () => {
+    it('says a new feed is waiting for its first fetch rather than that everything is read', async () => {
+        reader = await renderReader(
+            '/app/feeds/1',
+            {
+                ...library([subscription(1, { status: { state: 'waiting' } })]),
+                'GET /entries?feed=1&unread=true': { entries: [], next: null, as_of: '2026-12-13T12:00:00Z' },
+            },
+            { wide: true },
+        );
+
+        await vi.waitFor(() => expect(document.body.textContent).toContain('appear here after its first fetch'));
+        expect(document.body.textContent).not.toContain("You've read everything here.");
+    });
+});

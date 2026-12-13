@@ -137,7 +137,7 @@ export function StreamPage({ stream }: { stream: Stream }) {
                         </div>
                     )}
                     {entries.isSuccess && loaded.length === 0 && (
-                        <EmptyStream stream={stream} unreadOnly={unreadOnly} />
+                        <EmptyStream stream={stream} subscription={subscription} unreadOnly={unreadOnly} />
                     )}
                     {loaded.length > 0 && (
                         <ol ref={list} className="divide-y divide-rule">
@@ -261,7 +261,24 @@ function EntryRow({ entry, selected, onOpen }: { entry: Entry; selected: boolean
     );
 }
 
-function EmptyStream({ stream, unreadOnly }: { stream: Stream; unreadOnly: boolean }) {
+function EmptyStream({
+    stream,
+    subscription,
+    unreadOnly,
+}: {
+    stream: Stream;
+    subscription: Subscription | undefined;
+    unreadOnly: boolean;
+}) {
+    if (subscription?.status.state === 'waiting') {
+        return (
+            <div className="px-4 py-12 text-center">
+                <p className="text-ink">
+                    This feed's articles appear here after its first fetch, within a minute or so.
+                </p>
+            </div>
+        );
+    }
     if (unreadOnly) {
         return (
             <div className="px-4 py-12 text-center">
