@@ -10,6 +10,6 @@ pub use api_token::ApiToken;
 pub use app_password::AppPassword;
 pub use entry::{Entry, EntryFactory};
 pub use feed::{Feed, FeedFactory};
-pub use folder::{Folder, FolderFactory};
-pub use subscription::{Subscription, SubscriptionFactory};
+pub use folder::Folder;
+pub use subscription::Subscription;
 pub use user::{User, UserFactory, normalize_email};

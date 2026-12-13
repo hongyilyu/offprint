@@ -1,4 +1,4 @@
-use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
+use laravel::model::{BelongsTo, model};
 use laravel::time::Timestamp;
 
 use crate::models::{Feed, Folder, User};
@@ -19,16 +19,4 @@ pub struct Subscription {
     pub feed: BelongsTo<Feed>,
     #[belongs_to]
     pub folder: BelongsTo<Option<Folder>>,
-}
-
-#[factory(Subscription)]
-pub struct SubscriptionFactory;
-
-impl SubscriptionFactory {
-    fn definition(_: &mut Faker) -> impl IntoCreate<Subscription> {
-        create!(Subscription {
-            user: User::factory(),
-            feed: Feed::factory(),
-        })
-    }
 }

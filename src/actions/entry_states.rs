@@ -20,14 +20,14 @@ impl StateChange {
 ///
 /// One upsert covers the whole batch, writing rows in id order so concurrent batches for the same
 /// account lock rows in the same order and never deadlock.
-pub async fn change(user_id: i64, entry_ids: &[i64], change: StateChange) -> laravel::Result<u64> {
+pub async fn change(user_id: i64, entry_ids: &[i64], change: StateChange) -> laravel::Result<()> {
     if entry_ids.is_empty() || change.is_empty() {
-        return Ok(0);
+        return Ok(());
     }
 
     let now = laravel::now().timestamp();
 
-    let changed = db::query!(
+    db::query!(
         "INSERT INTO entry_states (user_id, entry_id, is_read, is_starred, starred_at, updated_at)
          SELECT s.user_id, e.id, COALESCE({change.read}::boolean, false), COALESCE({change.starred}::boolean, false),
                 CASE WHEN {change.starred}::boolean THEN {now} END, {now}
@@ -47,12 +47,12 @@ pub async fn change(user_id: i64, entry_ids: &[i64], change: StateChange) -> lar
     .insert()
     .await?;
 
-    Ok(changed.rows_affected())
+    Ok(())
 }
 
 /// Mark read every unread entry of the selection that arrived at or before the cutoff, so entries
 /// that arrive after the reader asked stay unread.
-pub async fn mark_read(user_id: i64, selection: &Selection, cutoff: Timestamp) -> laravel::Result<u64> {
+pub async fn mark_read(user_id: i64, selection: &Selection, cutoff: Timestamp) -> laravel::Result<()> {
     let (feed_id, folder) = match &selection.scope {
         Scope::All => (None, None),
         Scope::Feed(feed_id) => (Some(*feed_id), None),
@@ -60,7 +60,7 @@ pub async fn mark_read(user_id: i64, selection: &Selection, cutoff: Timestamp) -
     };
     let now = laravel::now().timestamp();
 
-    let marked = db::query!(
+    db::query!(
         "INSERT INTO entry_states (user_id, entry_id, is_read, is_starred, updated_at)
          SELECT s.user_id, e.id, true, false, {now}
          FROM entries e
@@ -79,5 +79,5 @@ pub async fn mark_read(user_id: i64, selection: &Selection, cutoff: Timestamp) -
     .insert()
     .await?;
 
-    Ok(marked.rows_affected())
+    Ok(())
 }

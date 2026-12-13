@@ -42,9 +42,8 @@ impl Selection {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Order {
-    #[default]
     NewestFirst,
     OldestFirst,
 }

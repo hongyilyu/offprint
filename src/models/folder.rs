@@ -1,4 +1,4 @@
-use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
+use laravel::model::{BelongsTo, model};
 use laravel::time::Timestamp;
 
 use crate::models::User;
@@ -13,16 +13,4 @@ pub struct Folder {
 
     #[belongs_to]
     pub user: BelongsTo<User>,
-}
-
-#[factory(Folder)]
-pub struct FolderFactory;
-
-impl FolderFactory {
-    fn definition(fake: &mut Faker) -> impl IntoCreate<Folder> {
-        create!(Folder {
-            user: User::factory(),
-            name: fake.unique().word(),
-        })
-    }
 }
