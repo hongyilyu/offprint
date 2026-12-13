@@ -141,12 +141,12 @@ pub fn state_change<'a>(
     })
 }
 
-/// The latest crawl time a mark-all-as-read request covers: now when `ts` is absent, empty or `0`,
+/// The latest crawl time a mark-all-as-read request covers: now when `ts` is absent, empty or zero,
 /// otherwise `ts` in seconds, milliseconds, microseconds or nanoseconds by its magnitude, through the
 /// end of that unit. `None` when `ts` isn't a number.
 pub fn cutoff(ts: Option<&str>) -> Option<Timestamp> {
     let ts = ts.map(str::trim).unwrap_or_default();
-    if ts.is_empty() || ts == "0" {
+    if ts.is_empty() {
         return Some(laravel::now().timestamp());
     }
     if !ts.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -155,7 +155,8 @@ pub fn cutoff(ts: Option<&str>) -> Option<Timestamp> {
 
     let value: i64 = ts.parse().ok()?;
     let micros = match value {
-        0..100_000_000_000 => (value + 1) * 1_000_000 - 1,
+        0 => return Some(laravel::now().timestamp()),
+        1..100_000_000_000 => (value + 1) * 1_000_000 - 1,
         100_000_000_000..100_000_000_000_000 => (value + 1) * 1_000 - 1,
         100_000_000_000_000..100_000_000_000_000_000 => value,
         _ => value / 1_000,

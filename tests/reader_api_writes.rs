@@ -350,6 +350,27 @@ async fn the_cutoff_reads_ts_in_seconds_milliseconds_or_microseconds(app: Applic
 }
 
 #[laravel::test]
+async fn a_zero_ts_of_any_width_marks_read_up_to_now(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let auth = sign_in(&app, &lib.alice).await;
+    let t = action_token(&app, &auth).await;
+
+    for ts in ["00", "000"] {
+        set_state(&lib.alice, &lib.items[0], Some(false), None).await;
+
+        assert_ok_body(
+            &app.post("/reader/api/0/mark-all-as-read")
+                .reader(&auth)
+                .form_body(format!("s=feed/{}&ts={ts}&T={t}", lib.blog.id))
+                .await,
+        );
+        assert_eq!(state(&lib.alice, &lib.items[0]).await, read(true, false), "ts={ts}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn marking_folder_starred_and_reading_list_streams_read(app: Application) -> laravel::Result<()> {
     let lib = library().await;
     let other = app::models::Feed::factory().create().await?;
