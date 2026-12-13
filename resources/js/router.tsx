@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query';
 import {
     Link,
     Outlet,
@@ -15,7 +16,7 @@ import { LoginPage } from './pages/login';
 import { ReaderLayout } from './pages/reader-layout';
 import { StreamPage } from './pages/stream';
 import { SubscriptionsPage } from './pages/subscriptions';
-import { sessionQuery } from './queries';
+import { foldersQuery, sessionQuery, subscriptionsQuery } from './queries';
 
 /** The search of a reader page: the open article, and whether read articles are listed too. */
 export type StreamSearch = { entry?: number; all?: true };
@@ -80,6 +81,10 @@ const feedRoute = createRoute({
     validateSearch: streamSearch,
     component: function FeedPage() {
         const { feedId } = useParams({ from: '/reader/feeds/$feedId' });
+        const subscriptions = useQuery(subscriptionsQuery);
+        const unknown = subscriptions.data && !subscriptions.data.some((feed) => feed.feed_id === feedId);
+        if (!Number.isSafeInteger(feedId) || unknown) return <NotFound />;
+
         return <StreamPage key={feedId} stream={{ kind: 'feed', feedId }} />;
     },
 });
@@ -90,6 +95,9 @@ const folderRoute = createRoute({
     validateSearch: streamSearch,
     component: function FolderPage() {
         const { name } = useParams({ from: '/reader/folders/$name' });
+        const folders = useQuery(foldersQuery);
+        if (folders.data && !folders.data.some((folder) => folder.name === name)) return <NotFound />;
+
         return <StreamPage key={name} stream={{ kind: 'folder', name }} />;
     },
 });

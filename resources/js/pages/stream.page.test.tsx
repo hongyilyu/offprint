@@ -88,3 +88,15 @@ describe('state markers', () => {
         await vi.waitFor(() => expect(toggle?.getAttribute('aria-pressed')).toBe('true'));
     });
 });
+
+describe('a feed or folder the account does not have', () => {
+    for (const path of ['/app/feeds/999', '/app/feeds/abc', '/app/folders/Nope']) {
+        it(`shows the not-found page at ${path}`, async () => {
+            reader = await renderReader(path, library([subscription(1)]), { wide: true });
+
+            await vi.waitFor(() => expect(document.querySelector('h1')?.textContent).toBe("There's no page here."));
+            expect(document.body.textContent).not.toContain('Mark all as read');
+            expect(reader.requests.filter((request) => request.key.includes('NaN'))).toEqual([]);
+        });
+    }
+});
