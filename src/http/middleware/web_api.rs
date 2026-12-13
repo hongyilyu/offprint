@@ -49,12 +49,13 @@ pub async fn web_api_json(request: Request, next: Next) -> Response {
 
 /// Refuse a signed-in request whose `X-Offprint-Account` names any other account than the one signed in,
 /// before its handler runs: a browser tab opened for one account must not act on another that signed in
-/// on the same browser since. A request without the header is unaffected.
+/// on the same browser since. A request without the header is unaffected. The header's raw bytes are
+/// compared, since `Request::header` reads a value that isn't visible ASCII as no header.
 #[middleware]
 pub async fn pinned_account(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
-    if let Some(pinned) = request.header("x-offprint-account") {
+    if let Some(pinned) = request.headers().get("x-offprint-account") {
         let signed_in = auth.id().await?;
-        if signed_in.is_none_or(|id| pinned != id.to_string()) {
+        if signed_in.is_none_or(|id| pinned.as_bytes() != id.to_string().as_bytes()) {
             let message = "Another account is signed in.";
             return Ok((StatusCode::CONFLICT, Json(Message { message })).into_response());
         }
