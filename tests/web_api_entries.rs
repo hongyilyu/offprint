@@ -271,6 +271,42 @@ async fn marking_another_feed_or_the_starred_page_read_touches_only_those_entrie
     Ok(())
 }
 
+/// Marking every entry read can't be undone, so a write names its stream, `all` included, and one that
+/// names none, or a blank folder, is refused.
+#[laravel::test]
+async fn marking_read_names_its_stream_or_is_refused(app: Application) -> laravel::Result<()> {
+    let library = library().await;
+    let cutoff = "2100-01-01T00:00:00Z";
+
+    for (body, field) in [
+        (json!({ "cutoff": cutoff }), "all"),
+        (json!({ "feed": null, "cutoff": cutoff }), "all"),
+        (json!({ "all": false, "cutoff": cutoff }), "all"),
+        (json!({ "folder": "  ", "cutoff": cutoff }), "folder"),
+    ] {
+        app.post("/web-api/stream-reads")
+            .acting_as(&library.alice)
+            .json(&body)
+            .await
+            .assert_invalid(&[field]);
+    }
+    assert_eq!(state(&library.alice, &library.items[0]).await, None);
+
+    app.post("/web-api/stream-reads")
+        .acting_as(&library.alice)
+        .json(json!({ "all": true, "cutoff": cutoff }))
+        .await
+        .assert_no_content();
+    assert_eq!(
+        state(&library.alice, &library.items[0])
+            .await
+            .map(|state| state.is_read),
+        Some(true)
+    );
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn a_star_in_the_browser_reaches_the_native_client_and_back(app: Application) -> laravel::Result<()> {
     let library = library().await;
