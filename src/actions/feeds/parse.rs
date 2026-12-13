@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fmt;
 
 use ammonia::UrlRelative;
-use feed_rs::model::{self, FeedType, Link, Text};
+use feed_rs::model::{self, FeedType, Link, Person, Text};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use sha2::{Digest, Sha256};
@@ -55,7 +55,7 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
         fetched_from,
         site,
         now,
-        rss: matches!(feed.feed_type, FeedType::RSS0 | FeedType::RSS1 | FeedType::RSS2),
+        feed_type: feed.feed_type.clone(),
     };
 
     let mut seen = HashSet::new();
@@ -85,9 +85,15 @@ struct Source<'a> {
     fetched_from: &'a Url,
     site: Url,
     now: Timestamp,
-    /// RSS 0.9x, 1.0 and 2.0, whose `description` is HTML even where feed-rs types it as plain text,
-    /// as it does for every RSS 1.0 one.
-    rss: bool,
+    feed_type: FeedType,
+}
+
+impl Source<'_> {
+    /// RSS 0.9x, 1.0 and 2.0, whose `description` is HTML even where feed-rs types it as plain text, as
+    /// it does for every RSS 1.0 one.
+    fn is_rss(&self) -> bool {
+        matches!(self.feed_type, FeedType::RSS0 | FeedType::RSS1 | FeedType::RSS2)
+    }
 }
 
 fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
@@ -96,7 +102,7 @@ fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
         fetched_from,
         site,
         now,
-        rss,
+        feed_type,
     } = source;
     let body = entry
         .content
@@ -104,7 +110,7 @@ fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
         .or_else(|| {
             entry
                 .summary
-                .map(|summary| (summary.content, *rss || is_html(&summary.content_type)))
+                .map(|summary| (summary.content, source.is_rss() || is_html(&summary.content_type)))
         });
     let dated = entry.published.or(entry.updated);
     let source_item_key = key(
@@ -132,11 +138,7 @@ fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
 
     ParsedEntry {
         source_item_key,
-        author: entry
-            .authors
-            .into_iter()
-            .map(|person| without_nul(person.name.trim()))
-            .find(|name| !name.is_empty()),
+        author: entry.authors.iter().find_map(|person| byline(person, feed_type)),
         url,
         title: entry.title.map(|title| plain_text(&title)).unwrap_or_default(),
         content_html,
@@ -174,6 +176,24 @@ fn capped(key: String) -> String {
     }
 
     format!("sha256:{}", hex::encode(Sha256::digest(&key)))
+}
+
+/// The name to show for a person. feed-rs files an RSS `<author>` as a person named "author" whose
+/// email holds the element's text, such as `alice@example.org (Alice)`, and names an Atom author
+/// without a `<name>` "unknown".
+fn byline(person: &Person, feed_type: &FeedType) -> Option<String> {
+    let name = match (feed_type, person.name.as_str(), person.email.as_deref()) {
+        (FeedType::RSS0 | FeedType::RSS2, "author", Some(text)) => {
+            let text = text.trim();
+            text.split_once('(')
+                .and_then(|(_, name)| name.strip_suffix(')'))
+                .unwrap_or(text)
+        }
+        (FeedType::Atom, "unknown", _) => return None,
+        (_, name, _) => name,
+    };
+
+    Some(without_nul(name.trim())).filter(|name| !name.is_empty())
 }
 
 /// The first link to a web page rather than to the feed itself, made absolute, if it's http or https.

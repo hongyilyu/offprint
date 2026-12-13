@@ -42,6 +42,36 @@ fn rss_2_entries_keep_their_guids_and_come_oldest_first() {
     assert_eq!(first.published_at, at("2026-11-09T10:00:00Z"));
     assert_eq!(first.content_html, "<p>The first one.</p>");
     assert_eq!(second.published_at, at("2026-11-10T10:00:00Z"));
+    assert_eq!(first.author, None);
+    assert_eq!(second.author.as_deref(), Some("Alice"));
+}
+
+#[test]
+fn bylines_come_from_the_name_a_feed_gives_not_from_its_format() {
+    let rss = r#"<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>R</title>
+        <item><guid>1</guid><author>bob@example.org</author></item>
+        <item><guid>2</guid><author> carol@example.org (Carol Ann) </author><dc:creator>Carla</dc:creator></item>
+        <item><guid>3</guid><dc:creator>author</dc:creator></item>
+        </channel></rss>"#;
+    let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title>
+        <entry><id>1</id><title>Nameless</title><author><email>dee@example.org</email></author></entry>
+        </feed>"#;
+    let url = Url::parse("https://bylines.example.org/feed").unwrap();
+    let bylines = |body: &str| -> Vec<Option<String>> {
+        let mut entries = parse(body.as_bytes(), &url, &url, now()).unwrap().entries;
+        entries.sort_by(|a, b| a.source_item_key.cmp(&b.source_item_key));
+        entries.into_iter().map(|entry| entry.author).collect()
+    };
+
+    assert_eq!(
+        bylines(rss),
+        [
+            Some("bob@example.org".to_owned()),
+            Some("Carol Ann".to_owned()),
+            Some("author".to_owned())
+        ]
+    );
+    assert_eq!(bylines(atom), [None]);
 }
 
 #[test]
