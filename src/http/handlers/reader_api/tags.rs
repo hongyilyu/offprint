@@ -58,26 +58,17 @@ pub async fn update(Authenticated(user): Authenticated<User>, request: Request) 
 /// Delete every folder in `s`, leaving its subscriptions unfiled. A folder the account doesn't have is
 /// already gone.
 ///
-/// NetNewsWire sends `s` last and without percent-encoding it, so the decoded form misreads a name
-/// with `&`, `+` or `%`: `News & Politics` decodes as `News `. When the raw rest of the body names one
-/// of the account's label streams, that name alone is deleted, so repeating the request, or sending it
-/// after another device deleted the folder, can't delete the folder its decoding names instead.
+/// NetNewsWire sends `s` last and without percent-encoding it, so decoding misreads a name with `&`,
+/// `+` or `%`: `News & Politics` decodes as `News `. A client that encodes its values writes `user%2F`
+/// where NetNewsWire writes `user/`, and a folder's name can't change how its stream id starts, so an
+/// `s` that starts with a literal `user/` names one folder with the rest of the body, whatever that
+/// holds, and nothing in it is decoded.
 pub async fn destroy(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
-    if let Ok(Some(name)) = label(unencoded_stream(&request), user.id) {
-        folders::delete(user.id, &[name]).await?;
-        return Ok(ok());
-    }
-
-    let form = Form::of(&request);
-    let names: Option<Vec<FolderName>> = form
-        .all("s")
-        .map(|stream| {
-            label(Some(stream.trim_end_matches(['\r', '\n'])), user.id)
-                .ok()
-                .flatten()
-        })
-        .collect();
-    let Some(names) = names.filter(|names| !names.is_empty()) else {
+    let names = match unencoded_stream(&request) {
+        Some(stream) => label(Some(stream), user.id).ok().flatten().map(|name| vec![name]),
+        None => decoded_labels(&Form::of(&request), user.id),
+    };
+    let Some(names) = names else {
         return Ok(bad_request());
     };
     folders::delete(user.id, &names).await?;
@@ -85,8 +76,8 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, request: Request)
     Ok(ok())
 }
 
-/// The raw rest of the body from the value of its first `s` field, when that's the body's last field,
-/// as NetNewsWire sends it. A later `s` or `T` field marks a client that encodes its values.
+/// The raw rest of the body from the value of its first `s` field, when that value starts with a
+/// literal `user/`, as NetNewsWire sends it.
 fn unencoded_stream(request: &Request) -> Option<&str> {
     let body = std::str::from_utf8(request.content()?).ok()?;
     let start = if body.starts_with("s=") {
@@ -96,5 +87,19 @@ fn unencoded_stream(request: &Request) -> Option<&str> {
     };
     let rest = body[start + 2..].trim_end_matches(['\r', '\n']);
 
-    (!rest.contains("&s=") && !rest.contains("&T=")).then_some(rest)
+    rest.starts_with("user/").then_some(rest)
+}
+
+/// The folder every decoded `s` names, or `None` when one isn't a label stream a folder can have.
+fn decoded_labels(form: &Form, user_id: i64) -> Option<Vec<FolderName>> {
+    let names: Option<Vec<FolderName>> = form
+        .all("s")
+        .map(|stream| {
+            label(Some(stream.trim_end_matches(['\r', '\n'])), user_id)
+                .ok()
+                .flatten()
+        })
+        .collect();
+
+    names.filter(|names| !names.is_empty())
 }
