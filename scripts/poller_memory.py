@@ -37,12 +37,16 @@ import urllib.parse
 import urllib.request
 
 UNFINISHED = "the last refresh didn't finish"
+EMAIL = "memory@example.org"
 
 
 def main():
     args = arguments()
+    if any(pair.split("=", 1)[0] == "DATABASE_URL" for pair in args.env):
+        sys.exit("refusing --env DATABASE_URL: the server uses OFFPRINT_DATABASE_URL, the database this script checks")
     database_url = os.environ["OFFPRINT_DATABASE_URL"]
-    if urllib.parse.urlsplit(database_url).path.strip("/") == "offprint":
+    database = urllib.parse.unquote(urllib.parse.urlsplit(database_url).path.strip("/"))
+    if database == "offprint":
         sys.exit("refusing to empty the development database `offprint`; use a scratch database")
     psql = shlex.split(os.environ["OFFPRINT_PSQL"])
     urls = feed_urls(args.feeds)
@@ -55,8 +59,9 @@ def main():
         "LOG_LEVEL": "warn",
     }
     environment.update(dict(pair.split("=", 1) for pair in args.env))
+    sql(psql, guard(database))
     subprocess.run([args.binary, "migrate", "--force"], env=environment, check=True, capture_output=True)
-    seed(psql, urls)
+    seed(psql, database, urls)
 
     port = free_port()
     log = open(args.log, "w") if args.log else subprocess.DEVNULL
@@ -116,22 +121,50 @@ def feed_urls(path):
 
 
 def sql(psql, statement):
-    return subprocess.run(psql, input=statement, text=True, capture_output=True, check=True).stdout.strip()
+    done = subprocess.run(psql, input="\\set ON_ERROR_STOP on\n" + statement, text=True, capture_output=True)
+    if done.returncode != 0:
+        sys.exit(f"psql exited with {done.returncode}:\n{done.stderr.strip()}")
+    return done.stdout.strip()
 
 
 def literal(text):
     return "'" + text.replace("'", "''") + "'"
 
 
-def seed(psql, urls):
+def guard(database):
+    """SQL that stops psql unless it is connected to `database`, the one OFFPRINT_DATABASE_URL names, and
+    that database holds no account but the one this script creates. A database not migrated yet has no
+    `users` table and passes."""
+    return f"""DO $guard$
+    DECLARE
+        others bigint := 0;
+    BEGIN
+        IF current_database() <> {literal(database)} THEN
+            RAISE EXCEPTION 'OFFPRINT_PSQL is connected to %, but OFFPRINT_DATABASE_URL names %',
+                current_database(), {literal(database)};
+        END IF;
+        IF to_regclass('users') IS NOT NULL THEN
+            SELECT count(*) INTO others FROM users WHERE email <> {literal(EMAIL)};
+        END IF;
+        IF others > 0 THEN
+            RAISE EXCEPTION '% holds accounts this script did not create, % in all; use a scratch database',
+                current_database(), others;
+        END IF;
+    END $guard$;"""
+
+
+def seed(psql, database, urls):
     feeds = ",".join(f"({literal(url)}, '', now() + interval '1 day', now(), now())" for url in urls)
     sql(
         psql,
-        f"""TRUNCATE users, feeds RESTART IDENTITY CASCADE;
+        f"""BEGIN;
+        {guard(database)}
+        TRUNCATE users, feeds RESTART IDENTITY CASCADE;
         INSERT INTO users (name, email, password, created_at, updated_at)
-            VALUES ('memory', 'memory@example.org', 'not a password hash', now(), now());
+            VALUES ('memory', {literal(EMAIL)}, 'not a password hash', now(), now());
         INSERT INTO feeds (url, title, next_fetch_at, created_at, updated_at) VALUES {feeds};
-        INSERT INTO subscriptions (user_id, feed_id, created_at, updated_at) SELECT 1, id, now(), now() FROM feeds;""",
+        INSERT INTO subscriptions (user_id, feed_id, created_at, updated_at) SELECT 1, id, now(), now() FROM feeds;
+        COMMIT;""",
     )
 
 
