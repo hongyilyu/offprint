@@ -82,9 +82,10 @@ impl FeedUrl {
     }
 }
 
-/// The account's subscription to a feed, as quickadd reports it. `new_feed` says the subscribe created
-/// the feed: no account had subscribed to its URL before. `first_fetch` is how [`quickadd`]'s fetch of
-/// such a feed during the request went.
+/// The account's subscription to a feed, as quickadd reports it. `new_feed` says no account reads the
+/// feed yet: the subscribe created it, or found it with no subscriber and never fetched, as a page that
+/// a browser subscribe was refused for leaves it. `first_fetch` is how [`quickadd`]'s fetch of such a
+/// feed during the request went.
 #[derive(Debug)]
 pub struct Subscribed {
     pub feed_id: i64,
@@ -93,13 +94,13 @@ pub struct Subscribed {
     pub first_fetch: Option<InRequest>,
 }
 
-/// Subscribe the account to the feed at `url`, filed in `folder`, for a person adding one feed, and
-/// fetch a feed no account had subscribed to during the request when it can be, so the answer names it
-/// by its own title and the account's first sync finds its entries. A feed the request can't fetch,
-/// within the account's in-request fetches, stays due for the next tick. Quickadd and the browser's
-/// subscribe add a feed this way; an OPML import, of up to 1,000 feeds, only subscribes.
-pub async fn quickadd(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> laravel::Result<Subscribed> {
-    let mut subscribed = subscribe(user_id, url, folder).await?;
+/// Subscribe the account to the feed at `url`, unfiled, for a person adding one feed, and fetch a feed
+/// no account reads yet during the request when it can be, so the answer names it by its own title and
+/// the account's first sync finds its entries. A feed the request can't fetch, within the account's
+/// in-request fetches, stays due for the next tick. Quickadd and the browser's subscribe add a feed this
+/// way; an OPML import, of up to 1,000 feeds, only subscribes.
+pub async fn quickadd(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribed> {
+    let mut subscribed = subscribe(user_id, url, None).await?;
     if subscribed.new_feed {
         match feeds::refresh_in_request(user_id, subscribed.feed_id).await {
             Ok(fetched) => {
@@ -192,8 +193,8 @@ async fn title(user_id: i64, feed_id: i64) -> laravel::Result<String> {
     Ok(title.expect("feeds are never deleted"))
 }
 
-/// The id of the feed row for `url`, and whether this call inserted it, when no account had subscribed
-/// to the URL yet.
+/// The id of the feed row for `url`, and whether no account reads it yet: this call inserted it, or no
+/// account subscribes to it and it was never fetched.
 ///
 /// The lookup is a statement of its own because, under READ COMMITTED, a statement that waited on a
 /// concurrent insert of the same URL can't see that row in its own snapshot...
@@ -212,14 +213,15 @@ async fn shared_feed(url: &str) -> laravel::Result<(i64, bool)> {
         return Ok((feed_id, true));
     }
 
-    let existing = db::query!("SELECT id FROM feeds WHERE url = {url}")
-        .scalar::<i64>()
-        .await?;
+    let existing = db::query!(
+        "SELECT id, last_fetched_at IS NULL AND NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = feeds.id)
+         FROM feeds WHERE url = {url}"
+    )
+    .select_as::<(i64, bool)>()
+    .await?
+    .pop();
 
-    Ok((
-        existing.expect("a feed with this URL exists after the conflicting insert"),
-        false,
-    ))
+    Ok(existing.expect("a feed with this URL exists after the conflicting insert"))
 }
 
 /// How far back a new subscriber's unread entries reach.

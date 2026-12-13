@@ -94,7 +94,7 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
         return Ok(QuickAddAnswer::new(query, refused).into_response());
     };
 
-    let subscribed = subscriptions::quickadd(user.id, &url, None).await?;
+    let subscribed = subscriptions::quickadd(user.id, &url).await?;
     let found = QuickAdd::Found {
         stream_id: feed_stream(subscribed.feed_id),
         stream_name: subscribed.title,

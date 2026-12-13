@@ -103,9 +103,10 @@ impl SubscriptionRow {
 }
 
 /// Subscribe to a feed URL as quickadd does, sharing the feed with every account that subscribes to it and
-/// fetching a feed no account had subscribed to during the request when it can be, so the answer names it
-/// by its own title. Otherwise its title is its URL until the next poll fetches it. A site's page typed in
-/// as the address, which that fetch finds isn't a feed, is refused, and the subscription it made goes.
+/// fetching a feed no account reads yet during the request when it can be, so the answer names it by its
+/// own title. Otherwise its title is its URL until the next poll fetches it. A site's page typed in as the
+/// address, which that fetch finds isn't a feed, is refused: the subscription it made goes, and it's
+/// filed in the folder only once it isn't refused, so a refusal makes no folder.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<NewSubscription>,
@@ -117,22 +118,23 @@ pub async fn store(
         .map(|name| folder_name("folder", name))
         .transpose()?;
 
-    let subscribed = subscriptions::quickadd(user.id, &url, folder.as_ref()).await?;
-    if subscribed.first_fetch == Some(InRequest::Failed) && is_not_a_feed(user.id, subscribed.feed_id).await? {
+    let subscribed = subscriptions::quickadd(user.id, &url).await?;
+    if subscribed.first_fetch == Some(InRequest::Failed(FailureKind::NotAFeed)) {
         subscriptions::unsubscribe(user.id, &[subscribed.feed_id]).await?;
         invalid!(url => "That address isn't a feed. Enter the address of the site's RSS or Atom feed.");
+    }
+    if let Some(name) = &folder {
+        let file = Change {
+            leave: None,
+            file: Filing::In(name),
+        };
+        subscriptions::change(user.id, &[(subscribed.feed_id, Retitle::Keep)], &file).await?;
     }
 
     Ok(Created(Subscribed {
         feed_id: subscribed.feed_id,
         title: subscribed.title,
     }))
-}
-
-async fn is_not_a_feed(user_id: i64, feed_id: i64) -> laravel::Result<bool> {
-    let listing = subscriptions::find(user_id, feed_id).await?;
-
-    Ok(listing.is_some_and(|listing| listing.failure_kind == Some(FailureKind::NotAFeed)))
 }
 
 pub async fn update(

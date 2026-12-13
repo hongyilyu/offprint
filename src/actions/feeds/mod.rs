@@ -160,11 +160,12 @@ impl From<FetchError> for Failure {
     }
 }
 
-/// What one refresh did: `Err` holds why it failed, which the feed also keeps as `last_error`.
+/// What one refresh did: `Err` holds why it failed, which the feed also keeps as its failure kind and
+/// `last_error`.
 #[derive(Debug)]
 pub struct Refreshed {
     pub url: String,
-    pub result: Result<(), String>,
+    pub result: Result<(), Failure>,
 }
 
 /// Refresh a batch of feeds that at least one account subscribes to and that are due or a reader asked
@@ -210,8 +211,8 @@ pub async fn refresh_feed(_lock: &PollerLock, feed_id: i64) -> laravel::Result<O
 pub enum InRequest {
     /// It stored what the feed holds now.
     Fetched,
-    /// It ran and failed, which the feed records.
-    Failed,
+    /// It ran and failed with this kind of failure, which the feed records.
+    Failed(FailureKind),
     /// Another refresh held the poller's lock, so none started.
     LockHeld,
     /// The account had its in-request fetch for the minute, so none started.
@@ -244,9 +245,10 @@ pub async fn refresh_in_request(user_id: i64, feed_id: i64) -> laravel::Result<I
         let refreshed = refresh_feed(&lock, feed_id).await;
         lock.release().await?;
 
-        Ok::<_, laravel::Error>(match refreshed? {
-            Some(Refreshed { result: Ok(()), .. }) => InRequest::Fetched,
-            _ => InRequest::Failed,
+        let refreshed = refreshed?.expect("feeds are never deleted");
+        Ok::<_, laravel::Error>(match refreshed.result {
+            Ok(()) => InRequest::Fetched,
+            Err(failure) => InRequest::Failed(failure.kind),
         })
     });
 
@@ -316,7 +318,10 @@ async fn refresh(feed: Feed) -> Refreshed {
         laravel::report(error);
         return Refreshed {
             url: feed.url,
-            result: Err("the refresh couldn't start".to_owned()),
+            result: Err(Failure {
+                kind: FailureKind::Unfinished,
+                reason: "the refresh couldn't start".to_owned(),
+            }),
         };
     }
 
@@ -336,10 +341,7 @@ async fn refresh(feed: Feed) -> Refreshed {
         }
     }
 
-    Refreshed {
-        url: feed.url,
-        result: result.map_err(|failure| failure.reason),
-    }
+    Refreshed { url: feed.url, result }
 }
 
 async fn fetch_and_store(feed: &Feed) -> Result<(), Failure> {

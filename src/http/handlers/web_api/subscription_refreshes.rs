@@ -20,7 +20,7 @@ pub async fn store(
     laravel::abort_unless(subscribed, 404)?;
 
     let status = match feeds::refresh_now(user.id, feed_id).await? {
-        RefreshNow::Ran(InRequest::Fetched | InRequest::Failed) => StatusCode::OK,
+        RefreshNow::Ran(InRequest::Fetched | InRequest::Failed(_)) => StatusCode::OK,
         RefreshNow::Ran(InRequest::TimedOut | InRequest::LockHeld | InRequest::OverBudget) => StatusCode::ACCEPTED,
         RefreshNow::TooSoon { seconds } => {
             let unit = if seconds == 1 { "second" } else { "seconds" };

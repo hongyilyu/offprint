@@ -103,24 +103,72 @@ async fn subscriptions_list_the_accounts_own_feeds_with_folders_and_unread_count
 }
 
 /// A site's page typed into the feed address box is the browser's ordinary mistake: its own first fetch
-/// finding no feed refuses the address and keeps no subscription, so no feed is left failing forever.
+/// finding no feed refuses the address and keeps no subscription, so no feed is left failing forever. The
+/// same address typed again, once the account may fetch during a request again, is fetched and refused
+/// again.
 #[laravel::test]
 async fn subscribing_in_the_browser_to_a_page_that_isnt_a_feed_is_refused(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
     let user = User::factory().create().await?;
     let _parser = parser();
-    let _http = client::fake().with("blog.example.org/*", "<!doctype html><html><body>A blog</body></html>");
+    let http = client::fake().with("blog.example.org/*", "<!doctype html><html><body>A blog</body></html>");
 
-    app.post("/web-api/subscriptions")
-        .acting_as(&user)
-        .json(json!({ "url": "https://blog.example.org/" }))
-        .await
-        .assert_invalid(&["url"]);
+    for _ in 0..2 {
+        app.post("/web-api/subscriptions")
+            .acting_as(&user)
+            .json(json!({ "url": "https://blog.example.org/" }))
+            .await
+            .assert_invalid(&["url"]);
+        app.travel(1.minutes());
+    }
 
+    http.assert_sent_count(2);
     app.assert_database_count("subscriptions", 0).await;
     let feed = Feed::first_where(Feed::url.eq("https://blog.example.org/"))
         .await?
         .unwrap();
     assert_eq!(feed.failure_kind, Some(FailureKind::NotAFeed));
+
+    Ok(())
+}
+
+/// A refused subscribe changes none of the account's folders: a folder it names that the account doesn't
+/// have isn't made, and one it has keeps what it holds.
+#[laravel::test]
+async fn a_refused_browser_subscribe_leaves_the_folders_as_they_were(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    let _parser = parser();
+    let http = client::fake().with("*.example.org/*", "<!doctype html><html><body>A blog</body></html>");
+
+    for (url, folder) in [
+        ("https://blog.example.org/", "News"),
+        ("https://shop.example.org/", "Tech"),
+    ] {
+        app.post("/web-api/subscriptions")
+            .acting_as(&library.alice)
+            .json(json!({ "url": url, "folder": folder }))
+            .await
+            .assert_invalid(&["url"]);
+        app.travel(1.minutes());
+    }
+
+    http.assert_sent_count(2);
+    let mut folders: Vec<String> = Folder::query()
+        .filter(Folder::user_id.eq(library.alice.id))
+        .get()
+        .await?
+        .into_iter()
+        .map(|folder| folder.name)
+        .collect();
+    folders.sort_unstable();
+    assert_eq!(folders, ["Empty", "Tech"]);
+    app.get("/web-api/subscriptions")
+        .acting_as(&library.alice)
+        .await
+        .assert_json_count_at("subscriptions", 1)
+        .assert_json_path("subscriptions.0.feed_id", library.blog.id)
+        .assert_json_path("subscriptions.0.folder", "Tech");
 
     Ok(())
 }
@@ -334,39 +382,6 @@ async fn subscribing_shares_one_feed_per_url_and_files_it_in_a_folder(app: Appli
     app.assert_database_has(
         "subscriptions",
         json!({ "user_id": library.bob.id, "feed_id": feed.id, "folder_id": null }),
-    )
-    .await;
-
-    Ok(())
-}
-
-/// Subscribing and filing commit together, so a subscription never exists without the folder it was
-/// asked for.
-#[laravel::test]
-async fn a_subscription_that_cannot_be_filed_is_not_made(app: Application) -> laravel::Result<()> {
-    let library = library().await;
-    db::query!(
-        "CREATE FUNCTION refuse_folders() RETURNS trigger LANGUAGE plpgsql AS
-         $$ BEGIN RAISE EXCEPTION 'no new folders'; END $$"
-    )
-    .statement()
-    .await?;
-    db::query!("CREATE TRIGGER refuse_folders BEFORE INSERT ON folders FOR EACH ROW EXECUTE FUNCTION refuse_folders()")
-        .statement()
-        .await?;
-
-    app.post("/web-api/subscriptions")
-        .acting_as(&library.alice)
-        .json(json!({ "url": "https://example.org/new.xml", "folder": "News" }))
-        .await
-        .assert_server_error();
-
-    let feed = Feed::first_where(Feed::url.eq("https://example.org/new.xml"))
-        .await?
-        .unwrap();
-    app.assert_database_missing(
-        "subscriptions",
-        json!({ "user_id": library.alice.id, "feed_id": feed.id }),
     )
     .await;
 
