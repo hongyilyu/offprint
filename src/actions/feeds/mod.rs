@@ -168,9 +168,14 @@ fn not_stored(error: laravel::Error) -> String {
 }
 
 /// A failure's reason as `last_error` keeps it. Part of it can be the publisher's text, such as a JSON
-/// Feed's `version`, so it loses any NUL, which PostgreSQL refuses, and is cut to a readable length.
+/// Feed's `version`, so it loses every control character, which could move an operator's terminal
+/// or be a NUL, which PostgreSQL refuses, and is cut to a readable length.
 fn last_error(reason: &str) -> String {
-    parse::without_nul(reason).chars().take(MAX_ERROR_CHARS).collect()
+    reason
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(MAX_ERROR_CHARS)
+        .collect()
 }
 
 /// The poller's advisory lock, held for as long as this value lives, so one process at a time fetches

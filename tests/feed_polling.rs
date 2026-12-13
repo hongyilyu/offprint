@@ -281,6 +281,25 @@ async fn failures_back_off_and_a_success_resets_them(app: Application) -> larave
 }
 
 #[laravel::test]
+async fn a_failure_reason_keeps_none_of_the_publishers_control_characters(_app: Application) -> laravel::Result<()> {
+    let (feed, _) = due_feed("https://escapes.example.org/feed.json").await;
+    let _parser = parser();
+    let _http = client::fake().with(
+        "*",
+        r#"{"version":"\u001b]0;pwned\u0007\u001b[2J\u001b[31mRED\nsecond line","title":"x","items":[]}"#,
+    );
+
+    assert_eq!(refresh().await, Some(1));
+
+    assert_eq!(
+        reload(&feed).await.last_error.as_deref(),
+        Some("the response isn't a feed: unsupported version: ]0;pwned[2J[31mREDsecond line")
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_feed_that_kills_the_process_mid_refresh_backs_off_instead_of_crashing_every_restart(
     app: Application,
 ) -> laravel::Result<()> {

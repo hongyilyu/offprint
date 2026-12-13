@@ -371,6 +371,6 @@ fn is_html(media_type: &impl fmt::Display) -> bool {
     media_type.to_string().contains("html")
 }
 
-pub(super) fn without_nul(text: &str) -> String {
+fn without_nul(text: &str) -> String {
     text.replace('\0', "")
 }
