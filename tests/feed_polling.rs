@@ -2,18 +2,20 @@ mod support;
 
 use std::ffi::OsStr;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use app::actions::feeds::parse::ParsedEntry;
 use app::actions::feeds::{self, POLLER_LOCK, backoff, child, parse};
 use app::actions::subscriptions;
 use app::models::{Entry, Feed, Subscription, User};
 use laravel::db;
-use laravel::http::client::{self, Request};
+use laravel::http::client::{self, HttpFake, Request};
 use laravel::model::create;
-use laravel::process::{self, Invocation};
+use laravel::process::{self, Invocation, ProcessFake};
 use laravel::task;
 use laravel::testing::prelude::*;
-use support::{ReaderRequest, binary_parser, fixture, item_refs, parser, set_state, sign_in};
+use support::{PARSER_ENV, ParserRun, ReaderRequest, binary_parser, fixture, item_refs, parser, set_state, sign_in};
 use url::Url;
 
 fn rss(items: &[(&str, &str)]) -> String {
@@ -62,10 +64,51 @@ async fn reload(feed: &Feed) -> Feed {
 
 /// The input the poller gives a parser child for `body`, fetched from the feed's own URL at the
 /// test's frozen time.
-fn parser_input(feed: &Feed, body: &str) -> Vec<u8> {
+fn parser_input(feed: &Feed, body: &[u8]) -> Vec<u8> {
     let url = Url::parse(&feed.url).unwrap();
 
-    child::request(&url, &url, laravel::now().timestamp(), body.as_bytes())
+    child::request(body, &url, &url, laravel::now().timestamp())
+}
+
+/// Fake each feed's URL answering with its body, and the parser child with runs of the real binary on
+/// the inputs the poller will send it.
+fn served_through_the_real_child(bodies: &[(Feed, impl AsRef<[u8]>)]) -> (HttpFake, ProcessFake, Arc<Vec<ParserRun>>) {
+    let mut http = client::fake();
+    for (feed, body) in bodies {
+        http = http.with(
+            &format!("{}*", feed.url),
+            client::response().body(body.as_ref().to_vec()),
+        );
+    }
+    let (parser, runs) = binary_parser(bodies.iter().map(|(feed, body)| parser_input(feed, body.as_ref())));
+
+    (http, parser, runs)
+}
+
+/// Assert the poller stored every parsed entry as it was parsed, in the same order.
+fn assert_stored_as_parsed(stored: &[Entry], parsed: &[ParsedEntry], source: &str) {
+    assert_eq!(stored.len(), parsed.len(), "{source}");
+    for (stored, parsed) in stored.iter().zip(parsed) {
+        assert_eq!(
+            (
+                &stored.source_item_key,
+                &stored.url,
+                &stored.title,
+                &stored.author,
+                &stored.content_html,
+                stored.published_at
+            ),
+            (
+                &parsed.source_item_key,
+                &parsed.url,
+                &parsed.title,
+                &parsed.author,
+                &parsed.content_html,
+                parsed.published_at
+            ),
+            "{source}"
+        );
+    }
 }
 
 async fn refresh() -> Option<usize> {
@@ -348,20 +391,19 @@ async fn a_feed_the_parser_chokes_on_backs_off_without_stopping_the_batch(app: A
     let (healthy, _) = due_feed("https://healthy.example.org/feed.xml").await;
     let version = format!("\\u0000{}", "v".repeat(5_000));
     let bodies = [
-        (&nul_version, format!(r#"{{"version":"{version}","title":"x","items":[]}}"#)),
         (
-            &overflowing,
+            nul_version.clone(),
+            format!(r#"{{"version":"{version}","title":"x","items":[]}}"#),
+        ),
+        (
+            overflowing.clone(),
             r#"<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>p</title>
             <item><guid>1</guid><title>t</title><itunes:duration>99999999999999999999</itunes:duration></item></channel></rss>"#
                 .to_owned(),
         ),
-        (&healthy, rss(&[("a", "A")])),
+        (healthy.clone(), rss(&[("a", "A")])),
     ];
-    let (_parser, _) = binary_parser(bodies.iter().map(|(feed, body)| parser_input(feed, body)));
-    let mut http = client::fake();
-    for (feed, body) in &bodies {
-        http = http.with(&format!("{}*", feed.url), body.clone());
-    }
+    let (_http, _parser, _) = served_through_the_real_child(&bodies);
 
     assert_eq!(refresh().await, Some(3));
 
@@ -405,17 +447,17 @@ fn nested_categories(title: &str, depth: usize) -> String {
 /// Bodies that each cost a parser far more than their size when parsing ran inside the server.
 fn hostile_bodies() -> Vec<(&'static str, String)> {
     let post = "https://poison.example.org/post";
-    // S2-R3-1: 3,000 distinct <b> that html5ever rebuilds after each of 3,000 <p>; 2.0 GB in process.
+    // 3,000 distinct <b> that html5ever rebuilds after each of 3,000 <p>; 2.0 GB in process...
     let opened: String = (0..3_000).map(|i| format!("<b id={i}>")).collect();
     let rebuilt = format!("<p>{opened}{}", "<p>x".repeat(3_000));
-    // B1: 200 rebuilt <b> carrying 20 KB titles each; 805 MB of HTML from 4 MB.
+    // 200 rebuilt <b> carrying 20 KB titles each; 805 MB of HTML from 4 MB...
     let fill = "A".repeat(20_000);
     let titled: String = (0..200).map(|i| format!(r#"<b title="{i}{fill}">"#)).collect();
     let titled = format!("<p>{titled}{}", "<p>x".repeat(200));
-    // Shape A: a 100 KB link that ammonia joins to each of 2,000 relative images; 200 MB of HTML.
+    // A 100 KB link that ammonia joins to each of 2,000 relative images; 200 MB of HTML...
     let images: String = (0..2_000).map(|i| format!("<img src={i}>")).collect();
     let long_link = format!("https://poison.example.org/{}/", "a".repeat(100_000));
-    // Shape B: 1.65 million prefixed names, each looked up through 31,250 namespace bindings; 87 s.
+    // 1.65 million prefixed names, each looked up through 31,250 namespace bindings; 87 s...
     let mut namespaces =
         String::from(r#"<rss version="2.0"><channel><title>t</title><item><guid>1</guid><title>a</title></item>"#);
     for level in 0..125 {
@@ -438,7 +480,7 @@ fn hostile_bodies() -> Vec<(&'static str, String)> {
         ("titled", rss_item(post, &titled)),
         ("long-link", rss_item(&long_link, &images)),
         ("namespaces", namespaces),
-        // S2-R1-30 and S2-R2-1's dangling `&`, deep enough to overflow any thread's stack.
+        // A dangling `&` in levels deep enough to overflow any thread's stack...
         ("nested", nested_categories("AT&T", 20_000)),
     ]
 }
@@ -457,11 +499,7 @@ async fn hostile_feeds_end_only_their_parser_child_and_back_off(app: Application
     let (shallow, _) = due_feed("https://shallow.example.org/feed.xml").await;
     bodies.push((healthy.clone(), rss(&[("a", "A")])));
     bodies.push((shallow.clone(), nested_categories("AT&T", 1_000)));
-    let mut http = client::fake();
-    for (feed, body) in &bodies {
-        http = http.with(&format!("{}*", feed.url), body.clone());
-    }
-    let (_parser, runs) = binary_parser(bodies.iter().map(|(feed, body)| parser_input(feed, body)));
+    let (_http, _parser, runs) = served_through_the_real_child(&bodies);
 
     assert_eq!(refresh().await, Some(7));
 
@@ -476,7 +514,7 @@ async fn hostile_feeds_end_only_their_parser_child_and_back_off(app: Application
             "{}",
             feed.url
         );
-        let error = feed.last_error.as_deref().unwrap_or_default();
+        let error = feed.last_error.as_deref().unwrap();
         assert!(error.starts_with("the feed parser stopped"), "{}: {error}", feed.url);
         assert!(entries_of(&feed).await.is_empty(), "{}", feed.url);
     }
@@ -574,8 +612,9 @@ async fn the_parser_child_gets_the_body_on_stdin_and_none_of_the_servers_environ
             && child.arguments() == ["feeds:parse"]
             && child.path() == Path::new("/")
             && !child.inherits_env()
-            && child.env("MIMALLOC_ARENA_RESERVE") == Some(OsStr::new("0"))
-            && child.env("LOG_LEVEL") == Some(OsStr::new("off"))
+            && PARSER_ENV
+                .iter()
+                .all(|(name, value)| child.env(name) == Some(OsStr::new(value)))
             && child.env("DATABASE_URL").is_none()
             && child.timeout() == Some(10.seconds().into())
             && child.input().is_some_and(|input| {
@@ -612,8 +651,8 @@ async fn an_ordinary_large_feed_parses_through_the_real_child_unchanged(app: App
     app.freeze_second();
     let (feed, _) = due_feed("https://large.example.org/feed.xml").await;
     let body = large_feed();
-    let _http = client::fake().with("large.example.org/*", body.clone());
-    let (_parser, runs) = binary_parser([parser_input(&feed, &body)]);
+    assert!(body.len() > 5_000_000, "{}", body.len());
+    let (_http, _parser, runs) = served_through_the_real_child(&[(feed.clone(), body.as_bytes())]);
 
     assert_eq!(refresh().await, Some(1));
 
@@ -621,34 +660,13 @@ async fn an_ordinary_large_feed_parses_through_the_real_child_unchanged(app: App
     let parsed = parse::parse(body.as_bytes(), &url, &url, laravel::now().timestamp()).unwrap();
     let stored = entries_of(&feed).await;
     assert_eq!(stored.len(), 2_000);
-    assert_eq!(stored.len(), parsed.entries.len());
-    for (stored, parsed) in stored.iter().zip(&parsed.entries) {
-        assert_eq!(
-            (
-                &stored.source_item_key,
-                &stored.url,
-                &stored.title,
-                &stored.author,
-                &stored.content_html,
-                stored.published_at
-            ),
-            (
-                &parsed.source_item_key,
-                &parsed.url,
-                &parsed.title,
-                &parsed.author,
-                &parsed.content_html,
-                parsed.published_at
-            )
-        );
-    }
+    assert_stored_as_parsed(&stored, &parsed.entries, &feed.url);
     assert!(
         runs[0].status.success(),
         "{:?}",
         String::from_utf8_lossy(&runs[0].errors)
     );
     assert!(runs[0].peak_rss_bytes < CHILD_PEAK_BOUND);
-    assert!(body.len() > 5_000_000, "{}", body.len());
 
     Ok(())
 }
@@ -990,48 +1008,14 @@ async fn real_feeds_parse_through_the_real_child_unchanged(app: Application) -> 
         let (feed, _) = due_feed(&format!("https://corpus-{index}.example.org/feed")).await;
         bodies.push((feed, std::fs::read(path)?));
     }
-    let mut http = client::fake();
-    for (feed, body) in &bodies {
-        http = http.with(&format!("{}*", feed.url), client::response().body(body.clone()));
-    }
-    let inputs = bodies.iter().map(|(feed, body)| {
-        let url = Url::parse(&feed.url).unwrap();
-        child::request(&url, &url, laravel::now().timestamp(), body)
-    });
-    let (_parser, runs) = binary_parser(inputs);
+    let (_http, _parser, runs) = served_through_the_real_child(&bodies);
 
     assert_eq!(refresh().await, Some(bodies.len()));
 
     for ((feed, body), path) in bodies.iter().zip(&paths) {
         let url = Url::parse(&feed.url).unwrap();
         let parsed = parse::parse(body, &url, &url, laravel::now().timestamp()).unwrap();
-        let stored = entries_of(feed).await;
-        let stored: Vec<_> = stored
-            .iter()
-            .map(|entry| {
-                (
-                    &entry.source_item_key,
-                    &entry.url,
-                    &entry.title,
-                    &entry.content_html,
-                    entry.published_at,
-                )
-            })
-            .collect();
-        let expected: Vec<_> = parsed
-            .entries
-            .iter()
-            .map(|entry| {
-                (
-                    &entry.source_item_key,
-                    &entry.url,
-                    &entry.title,
-                    &entry.content_html,
-                    entry.published_at,
-                )
-            })
-            .collect();
-        assert_eq!(stored, expected, "{}", path.display());
+        assert_stored_as_parsed(&entries_of(feed).await, &parsed.entries, &path.display().to_string());
     }
     let peak = runs.iter().map(|run| run.peak_rss_bytes).max().unwrap_or_default();
     println!(

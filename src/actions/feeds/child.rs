@@ -30,8 +30,8 @@ const MEMORY_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 2 * MAX_BODY_BYTES;
 const MAX_ERROR_BYTES: usize = 4 * 1024;
 
-/// How many children parse at once. A child at its limit holds about 280 MiB, so two keep the worst
-/// case near 560 MiB, and a real feed parses in about 30 ms, so a batch rarely waits for a slot.
+/// How many children parse at once, so parsing holds at most two children's limits. A real feed
+/// parses in about 30 ms, so a batch rarely waits for a slot.
 static PARSING: Semaphore = Semaphore::const_new(2);
 
 /// Parse a body fetched for the feed stored as `feed_url` from `fetched_from`, the URL that answered,
@@ -42,14 +42,14 @@ static PARSING: Semaphore = Semaphore::const_new(2);
 /// variables: mimalloc's arena reserve of 0, since mimalloc otherwise reserves a GiB up front that a
 /// limit relative to what the child maps once started would let it fill, and no logging, so its
 /// standard error holds only why it stopped.
-pub async fn parse(feed_url: &Url, fetched_from: &Url, body: &[u8], now: Timestamp) -> Result<ParsedFeed, String> {
+pub async fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) -> Result<ParsedFeed, String> {
     let _slot = PARSING.acquire().await.expect("the parse semaphore is never closed");
     let mut child = Process::new(["/proc/self/exe", "feeds:parse"])
         .path("/")
         .without_inheriting_env()
         .env("MIMALLOC_ARENA_RESERVE", "0")
         .env("LOG_LEVEL", "off")
-        .input(request(feed_url, fetched_from, now, body))
+        .input(request(body, feed_url, fetched_from, now))
         .timeout((PARSE_SECONDS as i64).seconds())
         .quietly()
         .start()
@@ -74,7 +74,7 @@ pub async fn parse(feed_url: &Url, fetched_from: &Url, body: &[u8], now: Timesta
 
     match child.wait().await {
         Ok(finished) if finished.successful() => serde_json::from_slice(&output).unwrap_or_else(|error| {
-            laravel::report(laravel::Error::from(error));
+            laravel::report(error);
             Err("the feed parser's answer isn't JSON".to_owned())
         }),
         Ok(_) => Err(stopped(&errors)),
@@ -89,7 +89,6 @@ pub async fn parse(feed_url: &Url, fetched_from: &Url, body: &[u8], now: Timesta
 }
 
 /// Limit this process, read a request on standard input, and write its answer on standard output.
-/// `feeds:parse` runs this.
 pub fn run() -> Result<(), String> {
     limit_self()?;
 
@@ -109,12 +108,10 @@ pub fn run() -> Result<(), String> {
 /// The answer to a request: the parsed feed, or why the body isn't a feed, as JSON. `Err` says why
 /// there's no answer, such as one longer than the poller reads.
 pub fn answer(input: &[u8]) -> Result<Vec<u8>, String> {
-    let (feed_url, fetched_from, now, body) =
-        read_request(input).ok_or_else(|| "the feed parser's input isn't a request".to_owned())?;
+    let request = read_request(input).ok_or_else(|| "the feed parser's input isn't a request".to_owned())?;
 
-    let parsed = parse::parse(body, &feed_url, &fetched_from, now);
-    let output =
-        serde_json::to_vec(&parsed).map_err(|error| format!("the feed parser couldn't write JSON: {error}"))?;
+    let parsed = parse::parse(request.body, &request.feed_url, &request.fetched_from, request.now);
+    let output = serde_json::to_vec(&parsed).expect("a parsed feed serializes to JSON");
     if output.len() > MAX_OUTPUT_BYTES {
         return Err(too_large());
     }
@@ -124,14 +121,21 @@ pub fn answer(input: &[u8]) -> Result<Vec<u8>, String> {
 
 /// A request as the child reads it: the stored URL, the answering URL and the time in microseconds,
 /// a line each, then the body. A serialized URL never holds a line break.
-pub fn request(feed_url: &Url, fetched_from: &Url, now: Timestamp, body: &[u8]) -> Vec<u8> {
+pub fn request(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) -> Vec<u8> {
     let mut request = format!("{feed_url}\n{fetched_from}\n{}\n", now.as_microsecond()).into_bytes();
     request.extend_from_slice(body);
 
     request
 }
 
-fn read_request(input: &[u8]) -> Option<(Url, Url, Timestamp, &[u8])> {
+struct Request<'a> {
+    body: &'a [u8],
+    feed_url: Url,
+    fetched_from: Url,
+    now: Timestamp,
+}
+
+fn read_request(input: &[u8]) -> Option<Request<'_>> {
     let mut parts = input.splitn(4, |byte| *byte == b'\n');
     let mut line = || std::str::from_utf8(parts.next()?).ok();
 
@@ -139,7 +143,12 @@ fn read_request(input: &[u8]) -> Option<(Url, Url, Timestamp, &[u8])> {
     let fetched_from = Url::parse(line()?).ok()?;
     let now = Timestamp::from_microsecond(line()?.parse().ok()?).ok()?;
 
-    Some((feed_url, fetched_from, now, parts.next()?))
+    Some(Request {
+        body: parts.next()?,
+        feed_url,
+        fetched_from,
+        now,
+    })
 }
 
 /// Let this process map at most `MEMORY_BUDGET_BYTES` more than it maps now and run for at most
@@ -147,35 +156,32 @@ fn read_request(input: &[u8]) -> Option<(Url, Url, Timestamp, &[u8])> {
 /// dump takes, and be the first process the kernel's out-of-memory killer picks.
 fn limit_self() -> Result<(), String> {
     let mapped = mapped_data().ok_or_else(|| "the feed parser can't read how much memory it maps".to_owned())?;
+    let data = mapped + MEMORY_BUDGET_BYTES;
     let limits = [
-        (
-            Resource::Data,
-            mapped + MEMORY_BUDGET_BYTES,
-            mapped + MEMORY_BUDGET_BYTES,
-        ),
+        (Resource::Data, data, data),
         (Resource::Cpu, PARSE_SECONDS, PARSE_SECONDS + 1),
         (Resource::Core, 0, 0),
     ];
     for (resource, soft, hard) in limits {
         lower(resource, soft, hard).map_err(|error| format!("the feed parser couldn't limit itself: {error}"))?;
     }
-    // Raising its own score needs no privilege. A child that can't is still bounded by its limits.
+    // A child that can't raise its score is still bounded by its limits...
     let _ = std::fs::write("/proc/self/oom_score_adj", "1000");
 
     Ok(())
 }
 
-/// Lower a limit, never past the hard limit the process already has, which it couldn't raise.
-fn lower(resource: Resource, soft: u64, hard: u64) -> io::Result<()> {
+/// Lower a limit, capped at the existing hard limit, which the process couldn't raise.
+fn lower(resource: Resource, soft: u64, hard: u64) -> rustix::io::Result<()> {
     let cap = getrlimit(resource).maximum.unwrap_or(u64::MAX);
 
-    Ok(setrlimit(
+    setrlimit(
         resource,
         Rlimit {
             current: Some(soft.min(cap)),
             maximum: Some(hard.min(cap)),
         },
-    )?)
+    )
 }
 
 /// The private writable memory this process maps, in bytes, which is what `RLIMIT_DATA` limits.

@@ -134,16 +134,16 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
 
     let url = page_link(&entry.links, fetched_from);
     let content_base = url.clone().unwrap_or_else(|| site.clone());
-    let content_html = match body(&entry, rss) {
-        Some((html, true)) => sanitize(&html, &content_base),
-        Some((text, _)) => sanitize(&paragraphs(&text), &content_base),
-        None => String::new(),
-    };
-    let content_html = if content_html.len() > MAX_CONTENT_BYTES {
-        String::new()
-    } else {
-        content_html
-    };
+    let content_html = body(&entry, rss)
+        .map(|(body, is_html)| {
+            if is_html {
+                sanitize(&body, &content_base)
+            } else {
+                sanitize(&paragraphs(&body), &content_base)
+            }
+        })
+        .filter(|html| html.len() <= MAX_CONTENT_BYTES)
+        .unwrap_or_default();
     // A date more than a day ahead is dropped rather than capped, so it can't move with the clock.
     let published_at = entry
         .published

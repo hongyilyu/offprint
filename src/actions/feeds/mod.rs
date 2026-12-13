@@ -112,10 +112,10 @@ async fn fetch_and_store(feed: &Feed) -> Result<(), String> {
         .map_err(|error| error.to_string())?
     {
         Fetched::NotModified(validators) => (ParsedFeed::default(), validators),
-        Fetched::Feed { body, url, validators } => {
-            let now = laravel::now().timestamp();
-            (child::parse(&feed_url, &url, &body, now).await?, validators)
-        }
+        Fetched::Feed { body, url, validators } => (
+            child::parse(&body, &feed_url, &url, laravel::now().timestamp()).await?,
+            validators,
+        ),
     };
 
     store(feed.id, &parsed, &validators).await.map_err(not_stored)

@@ -350,17 +350,16 @@ impl ParserRun {
 /// The environment the poller gives a parser child, and nothing else.
 pub const PARSER_ENV: [(&str, &str); 2] = [("MIMALLOC_ARENA_RESERVE", "0"), ("LOG_LEVEL", "off")];
 
-/// Fake the feed parser child with runs of the real `offprint` binary, made from `/` with
-/// `PARSER_ENV` on each input before the poll: a run can take seconds, longer than the test
-/// database's one connection lets a query wait (5 s), so it can't happen inside the poll. The fake
-/// answers the poller with the run made on exactly the input it sent, to a child started as the runs
-/// were.
+/// Fake the feed parser child with runs of the real `offprint` binary, made by `run_parser` on each
+/// input before the poll: a run can take seconds, longer than the test database's one connection lets
+/// a query wait (5 s), so it can't happen inside the poll. The fake answers the poller with the run
+/// made on exactly the input it sent, to a child started as the runs were.
 pub fn binary_parser(inputs: impl IntoIterator<Item = Vec<u8>>) -> (ProcessFake, Arc<Vec<ParserRun>>) {
     let inputs: Vec<Vec<u8>> = inputs.into_iter().collect();
     let runs: Arc<Vec<ParserRun>> = Arc::new(std::thread::scope(|scope| {
         let running: Vec<_> = inputs
             .into_iter()
-            .map(|input| scope.spawn(|| run_parser(Path::new("/"), &PARSER_ENV, input)))
+            .map(|input| scope.spawn(|| run_parser(input)))
             .collect();
         running.into_iter().map(|run| run.join().unwrap()).collect()
     }));
@@ -386,13 +385,13 @@ pub fn binary_parser(inputs: impl IntoIterator<Item = Vec<u8>>) -> (ProcessFake,
     (fake, runs)
 }
 
-/// Run the real binary's `feeds:parse` in `dir` with only `env`, writing `input` to it.
-pub fn run_parser(dir: &Path, env: &[(&str, &str)], input: Vec<u8>) -> ParserRun {
+/// Run the real binary's `feeds:parse` from `/` with only `PARSER_ENV`, writing `input` to it.
+fn run_parser(input: Vec<u8>) -> ParserRun {
     let mut child = Command::new(env!("CARGO_BIN_EXE_offprint"))
         .arg("feeds:parse")
-        .current_dir(dir)
+        .current_dir("/")
         .env_clear()
-        .envs(env.iter().copied())
+        .envs(PARSER_ENV)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -443,7 +442,7 @@ fn faked(run: &ParserRun) -> FakeResult {
     let code = run
         .status
         .code()
-        .unwrap_or_else(|| 128 + run.status.signal().unwrap_or_default());
+        .unwrap_or_else(|| 128 + run.status.signal().expect("a run with no exit code ended by a signal"));
 
     process::result()
         .output(run.output.clone())
