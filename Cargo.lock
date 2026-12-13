@@ -2627,6 +2627,7 @@ dependencies = [
  "hex",
  "laravel-rust",
  "mimalloc",
+ "percent-encoding",
  "quick-xml",
  "reqwest",
  "rustix",

@@ -1,0 +1,143 @@
+//! Signing the browser in and out with the account password, and the JSON-only boundary of `/web-api`.
+
+mod support;
+
+use app::actions::app_passwords;
+use app::models::User;
+use laravel::model::create;
+use laravel::testing::prelude::*;
+use support::{assert_json_error, browser_sign_in, xsrf_token};
+
+#[laravel::test]
+async fn the_account_password_signs_the_browser_in_and_out(app: Application) -> laravel::Result<()> {
+    let user =
+        create!(User::factory() { name: "Alice", email: "alice@example.org", password: "browser password" }).await?;
+
+    let signed_in = browser_sign_in(&app, "  Alice@Example.org ", "browser password").await;
+    signed_in.assert_authenticated_as(&user).assert_exact_json(json!({
+        "user": { "id": user.id, "name": "Alice", "email": "alice@example.org" }
+    }));
+
+    let session = app.get("/web-api/session").with_cookies_from(&signed_in).await;
+    session.assert_ok().assert_json_path("user.email", "alice@example.org");
+
+    let signed_out = app.delete("/web-api/session").with_cookies_from(&session).await;
+    signed_out.assert_no_content().assert_guest();
+
+    let after = app.get("/web-api/session").with_cookies_from(&signed_out).await;
+    assert_json_error(&after, 401, "after signing out");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_wrong_password_or_an_app_password_is_a_validation_error(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { email: "alice@example.org", password: "browser password" }).await?;
+    let app_password = app_passwords::issue(&user, "phone").await?;
+
+    for password in ["wrong", app_password.as_str()] {
+        let response = app
+            .post("/web-api/session")
+            .json(json!({ "email": "alice@example.org", "password": password }))
+            .await;
+
+        response.assert_unprocessable().assert_guest();
+        response.assert_invalid(&["email"]);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn sign_in_allows_five_failures_a_minute_then_answers_429(app: Application) -> laravel::Result<()> {
+    create!(User::factory() { email: "alice@example.org", password: "browser password" }).await?;
+    let attempt = async |password: &str| {
+        app.post("/web-api/session")
+            .json(json!({ "email": "alice@example.org", "password": password }))
+            .await
+    };
+
+    for _ in 0..5 {
+        attempt("wrong").await.assert_unprocessable();
+    }
+    let limited = attempt("browser password").await;
+
+    assert_json_error(&limited, 429, "sixth attempt");
+    limited.assert_header_present("retry-after").assert_guest();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nul_in_the_email_is_a_validation_error(app: Application) {
+    app.post("/web-api/session")
+        .json(json!({ "email": "alice\u{0}@example.org", "password": "password" }))
+        .await
+        .assert_invalid(&["email"]);
+}
+
+#[laravel::test]
+async fn a_cross_site_write_needs_the_xsrf_token_from_the_cookie(app: Application) -> laravel::Result<()> {
+    create!(User::factory() { email: "alice@example.org", password: "browser password" }).await?;
+    let guest = app.get("/web-api/session").await;
+    let credentials = json!({ "email": "alice@example.org", "password": "browser password" });
+
+    let forged = app
+        .post("/web-api/session")
+        .with_cookies_from(&guest)
+        .header("sec-fetch-site", "cross-site")
+        .json(&credentials)
+        .await;
+    assert_json_error(&forged, 403, "without X-XSRF-TOKEN");
+    forged.assert_guest();
+
+    let signed_in = app
+        .post("/web-api/session")
+        .with_cookies_from(&guest)
+        .header("sec-fetch-site", "cross-site")
+        .header("x-xsrf-token", xsrf_token(&guest))
+        .json(&credentials)
+        .await;
+    signed_in.assert_ok();
+
+    let stale = app
+        .delete("/web-api/session")
+        .with_cookies_from(&signed_in)
+        .header("sec-fetch-site", "cross-site")
+        .header("x-xsrf-token", xsrf_token(&guest))
+        .await;
+    assert_json_error(&stale, 403, "with the token from before signing in");
+
+    app.delete("/web-api/session")
+        .with_cookies_from(&signed_in)
+        .header("sec-fetch-site", "cross-site")
+        .header("x-xsrf-token", xsrf_token(&signed_in))
+        .await
+        .assert_no_content();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_browser_api_answers_in_json_whatever_the_client_accepts(app: Application) {
+    for path in ["/web-api/nope", "//web-api/nope", "/web-api/nope/", "/web-api"] {
+        for accept in [None, Some("text/html")] {
+            let request = app.get(path);
+            let request = match accept {
+                Some(accept) => request.header("accept", accept),
+                None => request,
+            };
+
+            assert_json_error(&request.await, 404, &format!("GET {path} accepting {accept:?}"));
+        }
+    }
+
+    for path in ["/web-api/session", "/web-api/session/"] {
+        let guest = app.get(path).header("accept", "text/html").await;
+        assert_json_error(&guest, 401, &format!("guest GET {path}"));
+
+        let wrong_method = app.put(path).await;
+        assert_json_error(&wrong_method, 405, &format!("PUT {path}"));
+        wrong_method.assert_header_contains("allow", "GET");
+    }
+}

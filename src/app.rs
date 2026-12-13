@@ -5,7 +5,7 @@ use laravel::{Application, model};
 
 use crate::actions::feeds;
 use crate::http::handlers::reader;
-use crate::http::middleware::{collapse_slash_runs, reader_api_errors, reader_api_responses};
+use crate::http::middleware::{collapse_slash_runs, reader_api_errors, reader_api_responses, web_api_json};
 use crate::http::reader_api::MAX_FORM_FIELDS;
 use crate::models::User;
 use crate::routes;
@@ -46,7 +46,8 @@ pub fn configure() -> ApplicationBuilder {
                 .remove::<HandleCors>()
                 .remove::<SpoofMethods>()
                 .append(collapse_slash_runs)
-                .append(reader_api_responses);
+                .append(reader_api_responses)
+                .append(web_api_json);
         })
 }
 
