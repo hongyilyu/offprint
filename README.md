@@ -4,7 +4,7 @@ offprint is a self-hosted, multi-user feed reader. NetNewsWire and Newsboat sync
 
 It ships as one binary, or one container image, with the web reader and the database migrations compiled in. Its only dependency is PostgreSQL 15 or later. The server polls feeds itself, so it needs no queue, cron job or cache server. It parses each fetched feed in a short-lived child process of the same binary, under operating-system limits on memory and CPU time. The server starts that child through `/proc`, so polling works only on Linux. The Docker image polls on any host, Docker Desktop on macOS and Windows included, because its containers run on Linux.
 
-Give offprint 512 MiB for ordinary feeds and 1 GiB to be safe from hostile ones. The server idles near 40 MiB; polling the 41-feed test corpus it settles near 135 MiB and peaks near 220 MiB, while its two parse children add up to about 130 MiB during a poll. Feeds at the 10 MiB body cap raise its peak to about 320 MiB, and each parse child can reach about 300 MiB before its own limit stops it.
+Give offprint 512 MiB for ordinary feeds and 1 GiB to be safe from hostile ones. In the image the server starts near 26 MiB. Polling 39 public feeds once a minute, in RSS, Atom, RDF and JSON Feed and up to 6.7 MB each, it held 126 MiB after 15 polls and kept that while idle, and peaked at 149 MiB, while its two parse children added up to at most 96 MiB. Feeds at the 10 MiB body cap raise its peak to about 320 MiB, and each parse child can reach about 300 MiB before its own limit stops it.
 
 ## Quick start with Docker
 
@@ -127,6 +127,7 @@ offprint reads its settings from environment variables, or from a `.env` file in
 | `SESSION_LIFETIME` | Minutes an idle browser session lasts. "Keep me signed in" outlasts it. | `120` | |
 | `LOG_LEVEL`, `LOG_FORMAT` | Log level, such as `info` or `info,app=debug`, and `text` or `json`. Logs go to standard error. | `info`, `text` | |
 | `SERVER_SHUTDOWN_TIMEOUT` | Seconds in-flight requests get to finish after `SIGTERM`. | `20` | |
+| `MIMALLOC_ALLOW_THP`, `MIMALLOC_ARENA_RESERVE` | The memory allocator's transparent huge pages and the 1 GiB of address space it reserves up front. At `0` a polled server holds no huge pages, and after five polls it held about a third less memory. The parse children get `MIMALLOC_ARENA_RESERVE=0` whatever these say. | on, 1 GiB | `0`, `0` |
 
 ## Deploying to Railway
 
