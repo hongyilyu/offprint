@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use super::wire::{StreamId, feed_url};
+use super::wire::{StreamId, feed_url, label};
 use crate::actions::subscriptions::{self, Change};
 use crate::http::reader_api::{Form, bad_request, ok, sql_text};
 use crate::models::User;
@@ -27,8 +27,8 @@ async fn edit(user: &User, streams: &[&str], form: &Form) -> laravel::Result<Res
     let (Some(feed_ids), Some(titles)) = (feeds(streams, user.id), titles(form)) else {
         return Ok(bad_request());
     };
-    let leave = folder(form.first("r"), user.id);
-    let file = folder(form.first("a"), user.id);
+    let leave = label(form.first("r"), user.id);
+    let file = label(form.first("a"), user.id);
 
     for (index, feed_id) in feed_ids.into_iter().enumerate() {
         let change = Change {
@@ -61,7 +61,7 @@ async fn subscribe(user: &User, streams: &[&str], form: &Form) -> laravel::Resul
     let Some(titles) = titles(form) else {
         return Ok(bad_request());
     };
-    let file = folder(form.first("a"), user.id);
+    let file = label(form.first("a"), user.id);
 
     for (index, stream) in streams.iter().enumerate() {
         let target = stream.strip_prefix("feed/").unwrap_or(stream);
@@ -98,12 +98,4 @@ fn feeds(streams: &[&str], user_id: i64) -> Option<Vec<i64>> {
 /// Every `t`, trimmed, or `None` when one can't be stored.
 fn titles(form: &Form) -> Option<Vec<&str>> {
     form.all("t").map(|title| sql_text(title.trim())).collect()
-}
-
-/// The folder a label stream names. Any other stream names no folder and is ignored.
-fn folder(stream: Option<&str>, user_id: i64) -> Option<String> {
-    match StreamId::parse(stream?, user_id)? {
-        StreamId::Label(name) => Some(name),
-        _ => None,
-    }
 }

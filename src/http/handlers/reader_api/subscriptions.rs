@@ -29,16 +29,19 @@ pub struct Category {
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct QuickAdd {
-    num_results: u8,
-    query: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    stream_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    stream_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<&'static str>,
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub enum QuickAdd {
+    Found {
+        num_results: u8,
+        query: String,
+        stream_id: String,
+        stream_name: String,
+    },
+    NotFound {
+        num_results: u8,
+        query: String,
+        error: &'static str,
+    },
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Subscriptions>> {
@@ -74,24 +77,21 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
         return Ok(bad_request());
     };
     let Some(url) = feed_url(query.strip_prefix("feed/").unwrap_or(query)) else {
-        return Ok(Json(QuickAdd {
+        return Ok(Json(QuickAdd::NotFound {
             num_results: 0,
             query: query.to_owned(),
-            stream_id: None,
-            stream_name: None,
-            error: Some("not a public http or https feed URL"),
+            error: "not a public http or https feed URL",
         })
         .into_response());
     };
 
     let subscribed = subscriptions::subscribe(user.id, url).await?;
 
-    Ok(Json(QuickAdd {
+    Ok(Json(QuickAdd::Found {
         num_results: 1,
         query: query.to_owned(),
-        stream_id: Some(feed_stream(subscribed.feed_id)),
-        stream_name: Some(subscribed.title),
-        error: None,
+        stream_id: feed_stream(subscribed.feed_id),
+        stream_name: subscribed.title,
     })
     .into_response())
 }

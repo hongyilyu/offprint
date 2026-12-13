@@ -4,7 +4,6 @@ use std::num::IntErrorKind;
 
 use laravel::time::Timestamp;
 use serde::Serialize;
-
 use url::Url;
 
 use crate::actions::entry_states::StateChange;
@@ -72,6 +71,14 @@ impl StreamId {
             Self::Starred => Some(all.starred(true)),
             Self::KeptUnread => None,
         }
+    }
+}
+
+/// The folder a label stream names, or `None` for any other stream.
+pub fn label(raw: Option<&str>, user_id: i64) -> Option<String> {
+    match StreamId::parse(raw?, user_id)? {
+        StreamId::Label(name) => Some(name),
+        _ => None,
     }
 }
 
