@@ -32,7 +32,7 @@ pub async fn list(user_id: i64) -> laravel::Result<Vec<Listing>> {
 /// A URL an account may subscribe to: a public `http` or `https` URL with no NUL, short enough for the
 /// unique index on `feeds.url`. Only trimming normalizes it, so the full URL, query string included,
 /// names the shared feed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct FeedUrl(String);
 
 impl FeedUrl {

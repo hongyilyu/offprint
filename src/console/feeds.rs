@@ -58,15 +58,16 @@ async fn refresh_due_feeds(console: &mut Console) -> laravel::Result<u8> {
         }
     }
 
+    if refreshed.is_empty() {
+        console.success("No feeds are due.");
+        return Ok(0);
+    }
+
     let failed: Vec<(&str, &str)> = refreshed
         .iter()
         .filter_map(|feed| Some((feed.url.as_str(), feed.result.as_ref().err()?.as_str())))
         .collect();
     let count = match refreshed.len() {
-        0 => {
-            console.success("No feeds are due.");
-            return Ok(0);
-        }
         1 => "1 due feed".to_owned(),
         count => format!("{count} due feeds"),
     };

@@ -62,7 +62,7 @@ pub async fn update(Authenticated(user): Authenticated<User>, request: Request) 
 /// with `&`, `+` or `%`: `News & Politics` decodes as `News `. The raw rest of the body is tried first,
 /// and decoded names are only trimmed of a line break, so a misread never matches another folder.
 pub async fn destroy(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
-    if let Ok(Some(name)) = label(unencoded_last_stream(&request), user.id)
+    if let Ok(Some(name)) = label(unencoded_stream(&request), user.id)
         && folders::delete(user.id, &[&name]).await? > 0
     {
         return Ok(ok());
@@ -87,8 +87,9 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, request: Request)
     Ok(ok())
 }
 
-/// Everything after the body's first `s=`, as sent.
-fn unencoded_last_stream(request: &Request) -> Option<&str> {
+/// The raw rest of the body from the value of its first `s` field, which is exactly `s` as NetNewsWire
+/// sends it, last and undecoded.
+fn unencoded_stream(request: &Request) -> Option<&str> {
     let body = std::str::from_utf8(request.content()?).ok()?;
     let start = if body.starts_with("s=") {
         0

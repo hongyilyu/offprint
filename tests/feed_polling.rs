@@ -56,7 +56,6 @@ async fn reload(feed: &Feed) -> Feed {
     Feed::find(feed.id).await.unwrap().unwrap()
 }
 
-/// Run one poll, returning how many feeds it refreshed, or `None` when another process polls.
 async fn refresh() -> Option<usize> {
     feeds::refresh_due_feeds()
         .await

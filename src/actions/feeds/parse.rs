@@ -65,8 +65,8 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
         fetched_from,
         site,
         now,
-        feed_type: feed.feed_type.clone(),
-        authors: feed.authors.clone(),
+        feed_type: feed.feed_type,
+        authors: feed.authors,
     };
 
     // One multi-row upsert can't touch the same row twice, so a feed that repeats an id would fail
@@ -112,6 +112,7 @@ impl Source<'_> {
 }
 
 fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
+    let rss = source.is_rss();
     let Source {
         feed_url,
         fetched_from,
@@ -126,9 +127,9 @@ fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
         .or_else(|| {
             entry
                 .summary
-                .map(|summary| (summary.content, source.is_rss() || is_html(&summary.content_type)))
+                .map(|summary| (summary.content, rss || is_html(&summary.content_type)))
         })
-        .or_else(|| media_body(&entry.media));
+        .or_else(|| media_body(&entry.media).map(|html| (html, true)));
     let dated = entry.published.or(entry.updated);
     let source_item_key = key(
         &entry.id,
@@ -162,10 +163,7 @@ fn entry(entry: model::Entry, source: &Source) -> ParsedEntry {
         .iter()
         .find_map(|person| byline(person, feed_type)),
         url,
-        title: entry
-            .title
-            .map(|title| plain_text(&title, source.is_rss()))
-            .unwrap_or_default(),
+        title: entry.title.map(|title| plain_text(&title, rss)).unwrap_or_default(),
         content_html,
         published_at,
     }
@@ -265,7 +263,7 @@ fn sanitize(html: &str, base: &Url) -> String {
 
 /// A body for an entry with neither content nor summary, such as a YouTube video's: its first media
 /// object's thumbnail and description, as HTML.
-fn media_body(media: &[MediaObject]) -> Option<(String, bool)> {
+fn media_body(media: &[MediaObject]) -> Option<String> {
     let object = media
         .iter()
         .find(|object| object.description.is_some() || !object.thumbnails.is_empty())?;
@@ -280,7 +278,7 @@ fn media_body(media: &[MediaObject]) -> Option<(String, bool)> {
         }
     });
 
-    Some((thumbnail + &description, true))
+    Some(thumbnail + &description)
 }
 
 /// Plain text as HTML: a blank line ends a paragraph, and a single line break stays one.
@@ -324,6 +322,6 @@ fn is_html(media_type: &impl fmt::Display) -> bool {
     media_type.to_string().contains("html")
 }
 
-fn without_nul(text: &str) -> String {
+pub(super) fn without_nul(text: &str) -> String {
     text.replace('\0', "")
 }

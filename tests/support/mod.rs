@@ -235,9 +235,9 @@ pub fn item_refs(response: &TestResponse) -> Vec<String> {
 
 /// A signed-in native client that sends its write token `T` with every write.
 pub struct Client<'a> {
-    pub app: &'a Application,
+    app: &'a Application,
     pub auth: String,
-    pub t: String,
+    t: String,
 }
 
 impl<'a> Client<'a> {

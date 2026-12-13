@@ -80,7 +80,11 @@ pub async fn refresh_feed(_lock: &PollerLock, feed_id: i64) -> laravel::Result<O
 /// crashing the immediate tick of every restart.
 async fn refresh(feed: Feed) -> Refreshed {
     let failures = feed.failure_count.saturating_add(1);
-    let result = match update(&feed, failures).await {
+    let result = match failed(feed.id, failures, INTERRUPTED).await {
+        Ok(()) => fetch_and_store(&feed).await,
+        Err(error) => Err(not_stored(error)),
+    };
+    let result = match result {
         Ok(()) => Ok(()),
         Err(reason) => {
             let reason = last_error(&reason);
@@ -94,12 +98,7 @@ async fn refresh(feed: Feed) -> Refreshed {
     Refreshed { url: feed.url, result }
 }
 
-async fn update(feed: &Feed, failures: i32) -> Result<(), String> {
-    failed(feed.id, failures, INTERRUPTED).await.map_err(|error| {
-        laravel::report(error);
-        "the feed couldn't be stored".to_owned()
-    })?;
-
+async fn fetch_and_store(feed: &Feed) -> Result<(), String> {
     let feed_url = Url::parse(&feed.url).map_err(|_| FetchError::InvalidUrl.to_string())?;
     let validators = Validators {
         etag: feed.etag.clone(),
@@ -120,16 +119,18 @@ async fn update(feed: &Feed, failures: i32) -> Result<(), String> {
         }
     };
 
-    store(feed.id, &parsed, &validators).await.map_err(|error| {
-        laravel::report(error);
-        "the feed couldn't be stored".to_owned()
-    })
+    store(feed.id, &parsed, &validators).await.map_err(not_stored)
+}
+
+fn not_stored(error: laravel::Error) -> String {
+    laravel::report(error);
+    "the feed couldn't be stored".to_owned()
 }
 
 /// A failure's reason as `last_error` keeps it. Part of it can be the publisher's text, such as a JSON
 /// Feed's `version`, so it loses any NUL, which PostgreSQL refuses, and is cut to a readable length.
 fn last_error(reason: &str) -> String {
-    reason.replace('\0', "").chars().take(MAX_ERROR_CHARS).collect()
+    parse::without_nul(reason).chars().take(MAX_ERROR_CHARS).collect()
 }
 
 /// The poller's advisory lock, held for as long as this value lives, so one process at a time fetches

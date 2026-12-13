@@ -210,7 +210,7 @@ async fn feeds_refresh_polls_due_feeds_or_one_feed_on_demand(app: Application) -
 }
 
 #[laravel::test]
-async fn refreshing_one_feed_waits_its_turn_behind_the_poller(app: Application) -> laravel::Result<()> {
+async fn refreshing_one_feed_refuses_while_another_process_polls(app: Application) -> laravel::Result<()> {
     let feed = create!(Feed::factory() { url: "https://busy.example.org/feed.xml" }).await?;
     let http = client::fake().with("*", 404);
 
