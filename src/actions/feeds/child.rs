@@ -28,7 +28,6 @@ const MEMORY_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
 /// The most JSON a child may answer with: twice the biggest body a fetch keeps. The biggest real
 /// feed on record answers with 6 MB.
 const MAX_OUTPUT_BYTES: usize = 2 * MAX_BODY_BYTES;
-/// How much of a child's error output the poller keeps.
 const MAX_ERROR_BYTES: usize = 4 * 1024;
 
 /// How many children parse at once. A child at its limit holds about 280 MiB, so two keep the worst
@@ -67,8 +66,8 @@ pub async fn parse(feed_url: &Url, fetched_from: &Url, body: &[u8], now: Timesta
             OutputKind::Stdout if output.len() + bytes.len() > MAX_OUTPUT_BYTES => return Err(too_large()),
             OutputKind::Stdout => output.extend_from_slice(bytes),
             OutputKind::Stderr => {
-                let room = MAX_ERROR_BYTES.saturating_sub(errors.len()).min(bytes.len());
-                errors.extend_from_slice(&bytes[..room]);
+                errors.extend_from_slice(bytes);
+                errors.drain(..errors.len().saturating_sub(MAX_ERROR_BYTES));
             }
         }
     }
