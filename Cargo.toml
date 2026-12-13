@@ -15,6 +15,7 @@ feed-rs = "2"
 hex = "0.4"
 laravel-rust = { version = "0.3", features = ["database-postgres"] }
 mimalloc = "0.1"
+quick-xml = "0.41"
 # Only enables gzip and brotli decoding in laravel-rust's HTTP client, through feature unification.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "gzip", "brotli"] }
 rustix = { version = "1", features = ["process"] }
