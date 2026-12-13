@@ -1,8 +1,7 @@
 use laravel::prelude::*;
 
 use super::wire::{StreamId, label};
-use crate::actions::sql_text;
-use crate::actions::subscriptions::{self, Change};
+use crate::actions::subscriptions::{self, Change, SubscriptionTitle};
 use crate::http::reader_api::{Form, bad_request, ok};
 use crate::models::User;
 
@@ -33,10 +32,10 @@ async fn edit(user: &User, streams: &[&str], form: &Form) -> laravel::Result<Res
     ) else {
         return Ok(bad_request());
     };
-    let titled: Vec<(i64, Option<&str>)> = feed_ids
+    let titled: Vec<(i64, Option<&SubscriptionTitle>)> = feed_ids
         .into_iter()
         .enumerate()
-        .map(|(index, feed_id)| (feed_id, titles.get(index).copied()))
+        .map(|(index, feed_id)| (feed_id, titles.get(index)))
         .collect();
     let change = Change {
         leave: leave.as_ref(),
@@ -72,7 +71,7 @@ fn feeds(streams: &[&str], user_id: i64) -> Option<Vec<i64>> {
         .collect()
 }
 
-/// Every `t`, trimmed, or `None` when one can't be stored.
-fn titles(form: &Form) -> Option<Vec<&str>> {
-    form.all("t").map(|title| sql_text(title.trim())).collect()
+/// Every `t`, or `None` when one can't be stored.
+fn titles(form: &Form) -> Option<Vec<SubscriptionTitle>> {
+    form.all("t").map(SubscriptionTitle::parse).collect()
 }

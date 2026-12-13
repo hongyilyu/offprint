@@ -6,7 +6,7 @@ use url::Url;
 use crate::actions::feeds::outbound;
 use crate::actions::folders::{self, FolderName};
 use crate::actions::{DEADLOCK_ATTEMPTS, sql_text};
-use crate::models::Feed;
+use crate::models::{Feed, Subscription};
 
 #[derive(Debug, db::FromRow)]
 pub struct Listing {
@@ -124,6 +124,23 @@ async fn shared_feed(url: &str) -> laravel::Result<i64> {
     Ok(existing.expect("a feed with this URL exists after the conflicting insert"))
 }
 
+/// A title an account gives its subscription: trimmed, at most 255 characters, and without a NUL,
+/// which PostgreSQL refuses. An empty title leaves the subscription's title as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubscriptionTitle(String);
+
+impl SubscriptionTitle {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let title = sql_text(raw.trim()).filter(|title| title.chars().count() <= Subscription::MAX_TITLE_CHARS)?;
+
+        Some(Self(title.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// A change to subscriptions, applied in Google Reader's order: leave a folder, file them in a folder,
 /// then rename each. A subscription is in at most one folder, so filing it replaces its folder.
 #[derive(Debug)]
@@ -138,7 +155,11 @@ pub struct Change<'a> {
 ///
 /// It locks the subscriptions and then the folder, the reverse of deleting a folder, so the two can
 /// deadlock; PostgreSQL then aborts one, and it runs again.
-pub async fn change(user_id: i64, titled: &[(i64, Option<&str>)], change: &Change<'_>) -> laravel::Result<bool> {
+pub async fn change(
+    user_id: i64,
+    titled: &[(i64, Option<&SubscriptionTitle>)],
+    change: &Change<'_>,
+) -> laravel::Result<bool> {
     let feed_ids: Vec<i64> = titled.iter().map(|(feed_id, _)| *feed_id).collect();
     let distinct = feed_ids.iter().collect::<HashSet<_>>().len();
 
@@ -173,7 +194,7 @@ pub async fn change(user_id: i64, titled: &[(i64, Option<&str>)], change: &Chang
             .await?;
         }
         for (feed_id, title) in titled {
-            if let Some(title) = title.filter(|title| !title.is_empty()) {
+            if let Some(title) = title.map(SubscriptionTitle::as_str).filter(|title| !title.is_empty()) {
                 db::query!(
                     "UPDATE subscriptions SET title = {title}, updated_at = {now}
                      WHERE user_id = {user_id} AND feed_id = {feed_id}"

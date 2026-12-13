@@ -265,6 +265,7 @@ async fn subscription_edit_rejects_bad_requests_and_other_accounts_feeds(app: Ap
     let alice = Client::new(&app, &lib.alice).await;
     let blog = format!("feed/{}", lib.blog.id);
     let bobs = format!("feed/{}", lib.bob_feed.id);
+    let too_long = "é".repeat(256);
 
     for body in [
         format!("s={bobs}&ac=edit&t=Stolen"),
@@ -275,6 +276,7 @@ async fn subscription_edit_rejects_bad_requests_and_other_accounts_feeds(app: Ap
         "ac=edit&t=x".to_owned(),
         "s=user/-/label/Tech&ac=edit&t=x".to_owned(),
         format!("s={blog}&ac=edit&t=Bad%00Title"),
+        format!("s={blog}&ac=edit&t={too_long}"),
         format!("s={blog}&ac=edit&a=user/-/label/Te%00ch"),
         format!("s={blog}&ac=edit&r=user/-/label/Te%00ch"),
         format!("s={blog}&ac=edit&a=user/-/label/"),

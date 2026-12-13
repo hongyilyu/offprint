@@ -20,3 +20,8 @@ pub struct Subscription {
     #[belongs_to]
     pub folder: BelongsTo<Option<Folder>>,
 }
+
+impl Subscription {
+    /// The longest title an account may give a subscription, the same as a folder's longest name.
+    pub const MAX_TITLE_CHARS: usize = Folder::MAX_NAME_CHARS;
+}
