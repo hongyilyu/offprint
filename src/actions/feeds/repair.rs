@@ -254,7 +254,7 @@ pub(super) fn is_reference(rest: &[u8]) -> bool {
 /// A JSON Feed whose numeric item ids are strings, as the spec asks a reader to coerce them, or `None`
 /// when it has none. feed-rs refuses the whole feed over one.
 fn json_ids_as_text(body: &[u8]) -> Option<Vec<u8>> {
-    // Reading the whole document twice costs memory, so only one that may hold a numeric id is...
+    // Reading a document twice costs memory, so only one that may hold a numeric id is read twice...
     if !has_numeric_id(body) {
         return None;
     }
