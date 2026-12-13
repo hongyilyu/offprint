@@ -22,18 +22,20 @@ use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use tokio::sync::Semaphore;
 use url::Url;
 
+use super::Failure;
 use super::outbound::MAX_BODY_BYTES;
 use super::parse::{self, ParsedFeed};
+use crate::models::FailureKind;
 
 /// How long a body may take to parse: CPU seconds in the child, and wall-clock seconds the poller waits.
-const PARSE_SECONDS: u64 = 10;
+pub const PARSE_SECONDS: u64 = 10;
 /// How much more memory than it maps once started a child may map. The limit is relative because what
 /// a child maps at start varies by build and machine. The biggest real feed on record, danluu.com's
 /// 6.7 MB, peaks at 53 MiB.
 const MEMORY_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
 /// The most JSON a child may answer with: twice the biggest body a fetch keeps. The biggest real
 /// feed on record answers with 6 MB.
-const MAX_OUTPUT_BYTES: usize = 2 * MAX_BODY_BYTES;
+pub const MAX_OUTPUT_BYTES: usize = 2 * MAX_BODY_BYTES;
 const MAX_ERROR_BYTES: usize = 4 * 1024;
 
 /// How many children parse at once, so parsing holds at most two children's limits. A real feed
@@ -42,7 +44,8 @@ pub const MAX_CHILDREN: usize = 2;
 static PARSING: Semaphore = Semaphore::const_new(MAX_CHILDREN);
 
 /// Parse a body fetched for the feed stored as `feed_url` from `fetched_from`, the URL that answered,
-/// with the `charset` its response named, in a child process.
+/// with the `charset` its response named, in a child process. The parser's only refusal is a body
+/// that isn't a feed; every other failure is the child's.
 ///
 /// The child's own environment holds no secret: it gets none of this process's environment, so not
 /// `DATABASE_URL` or `APP_KEY`, and it runs from `/`, so it reads no `.env`. That isn't isolation, since
@@ -56,7 +59,7 @@ pub async fn parse(
     feed_url: &Url,
     fetched_from: &Url,
     now: Timestamp,
-) -> Result<ParsedFeed, String> {
+) -> Result<ParsedFeed, Failure> {
     let _slot = PARSING.acquire().await.expect("the parse semaphore is never closed");
     let mut child = Process::new(["/proc/self/exe", "feeds:parse"])
         .path("/")
@@ -69,7 +72,7 @@ pub async fn parse(
         .start()
         .map_err(|error| {
             laravel::report(error);
-            "the feed parser couldn't start; it needs Linux's /proc/self/exe".to_owned()
+            no_answer("the feed parser couldn't start; it needs Linux's /proc/self/exe")
         })?;
 
     let (mut output, mut errors) = (Vec::new(), Vec::new());
@@ -78,10 +81,7 @@ pub async fn parse(
         let bytes = chunk.bytes();
         match chunk.kind() {
             OutputKind::Stdout if output.len() + bytes.len() > MAX_OUTPUT_BYTES => {
-                return Err(format!(
-                    "the parsed feed is larger than {} MiB",
-                    MAX_OUTPUT_BYTES / 1024 / 1024
-                ));
+                return Err(Failure::of(FailureKind::ParsedTooLarge));
             }
             OutputKind::Stdout => output.extend_from_slice(bytes),
             OutputKind::Stderr => {
@@ -92,18 +92,30 @@ pub async fn parse(
     }
 
     match child.wait().await {
-        Ok(finished) if finished.successful() => serde_json::from_slice(&output).unwrap_or_else(|error| {
-            laravel::report(error);
-            Err("the feed parser's answer isn't JSON".to_owned())
-        }),
-        Ok(_) => Err(stopped(&errors)),
-        Err(error) if error.is::<ProcessTimedOut>() => {
-            Err(format!("the feed took more than {PARSE_SECONDS} seconds to parse"))
-        }
+        Ok(finished) if finished.successful() => match serde_json::from_slice::<Result<ParsedFeed, String>>(&output) {
+            Ok(parsed) => parsed.map_err(|reason| Failure {
+                kind: FailureKind::NotAFeed,
+                reason,
+            }),
+            Err(error) => {
+                laravel::report(error);
+                Err(no_answer("the feed parser's answer isn't JSON"))
+            }
+        },
+        Ok(_) => Err(no_answer(&stopped(&errors))),
+        Err(error) if error.is::<ProcessTimedOut>() => Err(Failure::of(FailureKind::ParseTimedOut)),
         Err(error) => {
             laravel::report(error);
-            Err("the feed parser failed".to_owned())
+            Err(no_answer("the feed parser failed"))
         }
+    }
+}
+
+/// A child that gave no answer, for `reason`.
+fn no_answer(reason: &str) -> Failure {
+    Failure {
+        kind: FailureKind::ParseFailed,
+        reason: reason.to_owned(),
     }
 }
 

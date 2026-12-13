@@ -16,9 +16,9 @@ use laravel::time::{Span, Timestamp};
 use serde::Serialize;
 use url::Url;
 
-use self::outbound::{Blocked, FetchError, Fetched, Validators};
+use self::outbound::{FetchError, Fetched, MAX_BODY_BYTES, MAX_REDIRECTS, Validators};
 use self::parse::{ParsedEntry, ParsedFeed};
-use crate::models::{Enclosure, Feed};
+use crate::models::{Enclosure, FailureKind, Feed};
 
 /// The most feeds one poll refreshes.
 pub const BATCH_SIZE: usize = 50;
@@ -34,9 +34,6 @@ const ENTRIES_PER_INSERT: usize = 1_000;
 /// keeps buffers as large as the largest statement it has sent for as long as it stays open.
 const INSERT_BYTES: usize = 256 * 1024;
 const MAX_ERROR_CHARS: usize = 500;
-/// The `last_error` a refresh claims its feed with, which reads true both while the refresh runs and
-/// after a crash cut it off.
-const UNFINISHED: &str = "the last refresh didn't finish";
 
 /// Where a feed's polling stands, as a reader shows it beside the feed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -46,56 +43,86 @@ pub enum Status {
     Waiting,
     /// A refresh claimed the feed and hasn't said how it went: it's running, or its process stopped.
     Refreshing,
-    /// The last refresh failed, for a reason in words fit to show any subscriber, and the poller tries again
-    /// from `retry_at`.
-    Failing { error: String, retry_at: Timestamp },
+    /// The last refresh failed, for a reason in words fit to show any subscriber, as every refresh has
+    /// since `since`. The poller tries again from `retry_at`, and `fetched_at` is the last success, if any.
+    Failing {
+        error: String,
+        retry_at: Timestamp,
+        since: Timestamp,
+        fetched_at: Option<Timestamp>,
+    },
     /// The last refresh succeeded.
     Fetched { at: Timestamp },
 }
 
 impl Status {
-    pub fn of(last_fetched_at: Option<Timestamp>, next_fetch_at: Timestamp, last_error: Option<String>) -> Self {
-        match (last_error, last_fetched_at) {
-            (Some(error), _) if error == UNFINISHED => Self::Refreshing,
-            (Some(error), _) => Self::Failing {
-                error: shown(&error),
+    pub fn of(
+        last_fetched_at: Option<Timestamp>,
+        next_fetch_at: Timestamp,
+        failure_kind: Option<FailureKind>,
+        failing_since: Option<Timestamp>,
+    ) -> Self {
+        match (failure_kind, failing_since, last_fetched_at) {
+            (Some(FailureKind::Unfinished), ..) => Self::Refreshing,
+            (Some(kind), Some(since), fetched_at) => Self::Failing {
+                error: sentence(kind),
                 retry_at: next_fetch_at,
+                since,
+                fetched_at,
             },
-            (None, Some(at)) => Self::Fetched { at },
-            (None, None) => Self::Waiting,
+            (_, _, Some(at)) => Self::Fetched { at },
+            _ => Self::Waiting,
         }
     }
 }
 
-/// A failure as a reader is told it: the poller's own sentences as they are, and one fixed sentence per kind for
-/// text in the network's or the publisher's words, such as a resolver naming a host only the server can see.
-/// `last_error` keeps the original for the operator.
-fn shown(error: &str) -> String {
-    let own = [
-        FetchError::InvalidUrl,
-        FetchError::Blocked(Blocked::Scheme),
-        FetchError::Blocked(Blocked::PrivateHost),
-        FetchError::TooManyRedirects,
-        FetchError::TooLarge,
-        FetchError::TimedOut,
-    ]
-    .map(|failure| failure.to_string());
-    let answered = error
-        .strip_prefix("the server answered ")
-        .and_then(|code| code.parse().ok())
-        .is_some_and(|code| FetchError::Status(code).to_string() == error);
+/// A kind of failure in the fixed words a reader is told, which never repeat the network's or the
+/// publisher's, such as a resolver naming a host only the server can see.
+fn sentence(kind: FailureKind) -> String {
+    const MIB: usize = 1024 * 1024;
 
-    let shown = if answered || error == NOT_STORED || own.iter().any(|sentence| sentence == error) {
-        error
-    } else if error.starts_with("the response isn't a feed") {
-        "the response isn't a feed"
-    } else if error.starts_with("the feed") || error.starts_with("the parsed feed") {
-        "the feed couldn't be parsed"
-    } else {
-        "the server couldn't be reached"
-    };
+    match kind {
+        FailureKind::Unfinished => "the last refresh didn't finish".to_owned(),
+        FailureKind::InvalidUrl => "the feed URL isn't a valid URL".to_owned(),
+        FailureKind::NotHttp => "only http and https URLs are fetched".to_owned(),
+        FailureKind::PrivateHost => "the host isn't a public address".to_owned(),
+        FailureKind::TooManyRedirects => format!("more than {MAX_REDIRECTS} redirects"),
+        FailureKind::Status(status) => format!("the server answered {status}"),
+        FailureKind::TooLarge => format!("the response is larger than {} MiB", MAX_BODY_BYTES / MIB),
+        FailureKind::TimedOut => "the server took too long to answer".to_owned(),
+        FailureKind::Unreachable => "the server couldn't be reached".to_owned(),
+        FailureKind::NotAFeed => "the response isn't a feed".to_owned(),
+        FailureKind::ParseTimedOut => format!("the feed took more than {} seconds to parse", child::PARSE_SECONDS),
+        FailureKind::ParsedTooLarge => format!("the parsed feed is larger than {} MiB", child::MAX_OUTPUT_BYTES / MIB),
+        FailureKind::ParseFailed => "the feed couldn't be parsed".to_owned(),
+        FailureKind::NotStored => "the feed couldn't be stored".to_owned(),
+    }
+}
 
-    shown.to_owned()
+/// Why a refresh failed: the kind a reader is told, and the reason `last_error` keeps for the operator.
+#[derive(Debug)]
+pub struct Failure {
+    pub kind: FailureKind,
+    pub reason: String,
+}
+
+impl Failure {
+    /// A failure whose reason is the reader's sentence for its kind, with nothing more to say.
+    fn of(kind: FailureKind) -> Self {
+        Self {
+            kind,
+            reason: sentence(kind),
+        }
+    }
+}
+
+impl From<FetchError> for Failure {
+    fn from(error: FetchError) -> Self {
+        Self {
+            kind: error.kind(),
+            reason: error.to_string(),
+        }
+    }
 }
 
 /// What one refresh did: `Err` holds why it failed, which the feed also keeps as `last_error`.
@@ -183,7 +210,7 @@ pub async fn refresh_new_feed(feed_id: i64) -> bool {
 /// the immediate tick of every restart.
 async fn refresh(feed: Feed) -> Refreshed {
     let failures = feed.failure_count.saturating_add(1);
-    if let Err(error) = failed(feed.id, failures, UNFINISHED).await {
+    if let Err(error) = failed(feed.id, failures, &Failure::of(FailureKind::Unfinished)).await {
         laravel::report(error);
         return Refreshed {
             url: feed.url,
@@ -191,29 +218,36 @@ async fn refresh(feed: Feed) -> Refreshed {
         };
     }
 
-    let result = fetch_and_store(&feed).await.map_err(|reason| last_error(&reason));
-    if let Err(reason) = &result {
+    let result = fetch_and_store(&feed).await.map_err(|failure| Failure {
+        reason: last_error(&failure.reason),
+        ..failure
+    });
+    if let Err(failure) = &result {
         // The id, not the URL, which can hold a password...
-        tracing::warn!(feed.id = feed.id, reason = reason.as_str(), "Feed refresh failed");
-        if let Err(error) = failed(feed.id, failures, reason).await {
+        tracing::warn!(
+            feed.id = feed.id,
+            reason = failure.reason.as_str(),
+            "Feed refresh failed"
+        );
+        if let Err(error) = failed(feed.id, failures, failure).await {
             laravel::report(error);
         }
     }
 
-    Refreshed { url: feed.url, result }
+    Refreshed {
+        url: feed.url,
+        result: result.map_err(|failure| failure.reason),
+    }
 }
 
-async fn fetch_and_store(feed: &Feed) -> Result<(), String> {
-    let feed_url = Url::parse(&feed.url).map_err(|_| FetchError::InvalidUrl.to_string())?;
+async fn fetch_and_store(feed: &Feed) -> Result<(), Failure> {
+    let feed_url = Url::parse(&feed.url).map_err(|_| FetchError::InvalidUrl)?;
     let validators = Validators {
         etag: feed.etag.clone(),
         last_modified: feed.last_modified.clone(),
     };
 
-    let (parsed, validators) = match outbound::fetch(&feed_url, &validators)
-        .await
-        .map_err(|error| error.to_string())?
-    {
+    let (parsed, validators) = match outbound::fetch(&feed_url, &validators).await? {
         Fetched::NotModified(validators) => (ParsedFeed::default(), validators),
         Fetched::Feed {
             body,
@@ -236,11 +270,9 @@ async fn fetch_and_store(feed: &Feed) -> Result<(), String> {
     store(feed.id, &parsed, &validators).await.map_err(not_stored)
 }
 
-const NOT_STORED: &str = "the feed couldn't be stored";
-
-fn not_stored(error: laravel::Error) -> String {
+fn not_stored(error: laravel::Error) -> Failure {
     laravel::report(error);
-    NOT_STORED.to_owned()
+    Failure::of(FailureKind::NotStored)
 }
 
 /// A failure's reason as `last_error` keeps it. Part of it can be the publisher's text, such as a JSON
@@ -315,7 +347,7 @@ async fn store(feed_id: i64, parsed: &ParsedFeed, validators: &Validators) -> la
             "UPDATE feeds SET title = COALESCE({parsed.title}, title), site_url = COALESCE({parsed.site_url}, site_url),
                  etag = {validators.etag}, last_modified = {validators.last_modified},
                  last_fetched_at = {now}, next_fetch_at = {next_fetch_at}, failure_count = 0, last_error = NULL,
-                 updated_at = {now}
+                 failure_kind = NULL, failing_since = NULL, updated_at = {now}
              WHERE id = {feed_id}"
         )
         .update()
@@ -383,14 +415,15 @@ async fn insert(tx: &mut Transaction<'_>, rows: &[EntryRow<'_>]) -> laravel::Res
     Ok(())
 }
 
-/// Record a feed's `failures`-th failure in a row and back it off.
-async fn failed(feed_id: i64, failures: i32, reason: &str) -> laravel::Result<()> {
+/// Record a feed's `failures`-th failure in a row and back it off. The first failure of a run says since
+/// when the feed has been failing, which later ones keep.
+async fn failed(feed_id: i64, failures: i32, failure: &Failure) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
     let next_fetch_at = now + backoff(failures);
 
     db::query!(
-        "UPDATE feeds SET failure_count = {failures}, next_fetch_at = {next_fetch_at}, last_error = {reason},
-             updated_at = {now}
+        "UPDATE feeds SET failure_count = {failures}, next_fetch_at = {next_fetch_at}, last_error = {failure.reason},
+             failure_kind = {failure.kind}, failing_since = COALESCE(failing_since, {now}), updated_at = {now}
          WHERE id = {feed_id}"
     )
     .update()

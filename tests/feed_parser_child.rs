@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use app::actions::feeds::parse::ParsedEntry;
 use app::actions::feeds::{backoff, child, parse};
-use app::models::{Entry, Feed};
+use app::models::{Entry, FailureKind, Feed};
 use laravel::http::client::{self, HttpFake};
 use laravel::process::{self, FakeResult, Invocation, ProcessFake};
 use laravel::testing::prelude::*;
@@ -399,22 +399,37 @@ async fn a_parser_child_that_cant_start_answers_too_much_runs_too_long_or_stops_
     assert_eq!(refresh().await, Some(6));
 
     assert_eq!(entries_of(&healthy).await.len(), 1);
-    for (feed, reason) in [
+    for (feed, reason, kind) in [
         (
             unstartable,
             "the feed parser couldn't start; it needs Linux's /proc/self/exe",
+            FailureKind::ParseFailed,
         ),
-        (verbose, "the parsed feed is larger than 20 MiB"),
-        (slow, "the feed took more than 10 seconds to parse"),
+        (
+            verbose,
+            "the parsed feed is larger than 20 MiB",
+            FailureKind::ParsedTooLarge,
+        ),
+        (
+            slow,
+            "the feed took more than 10 seconds to parse",
+            FailureKind::ParseTimedOut,
+        ),
         (
             stopped,
             "the feed parser stopped: memory allocation of 136 bytes failed",
+            FailureKind::ParseFailed,
         ),
-        (chatty, "the feed parser stopped: memory allocation of 136 bytes failed"),
+        (
+            chatty,
+            "the feed parser stopped: memory allocation of 136 bytes failed",
+            FailureKind::ParseFailed,
+        ),
     ] {
         let feed = reload(&feed).await;
         assert_eq!(feed.failure_count, 1, "{}", feed.url);
         assert_eq!(feed.last_error.as_deref(), Some(reason));
+        assert_eq!(feed.failure_kind, Some(kind), "{}", feed.url);
         assert!(entries_of(&feed).await.is_empty(), "{}", feed.url);
     }
 

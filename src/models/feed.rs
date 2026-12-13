@@ -1,5 +1,7 @@
+use laravel::db;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
 
 #[model]
 pub struct Feed {
@@ -15,6 +17,8 @@ pub struct Feed {
     #[default]
     pub failure_count: i32,
     pub last_error: Option<String>,
+    pub failure_kind: Option<FailureKind>,
+    pub failing_since: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -23,6 +27,28 @@ impl Feed {
     /// The longest URL a feed may have, since the unique btree index on `feeds.url` refuses a value of
     /// more than about 2.7 KB.
     pub const MAX_URL_BYTES: usize = 2_048;
+}
+
+/// What kind of failure a feed's last refresh had, which a reader is told in fixed words, while
+/// `last_error` keeps the full reason, in the network's or the publisher's words, for the operator. A
+/// refresh that's running, or whose process stopped, is `Unfinished`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, db::Json)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureKind {
+    Unfinished,
+    InvalidUrl,
+    NotHttp,
+    PrivateHost,
+    TooManyRedirects,
+    Status(u16),
+    TooLarge,
+    TimedOut,
+    Unreachable,
+    NotAFeed,
+    ParseTimedOut,
+    ParsedTooLarge,
+    ParseFailed,
+    NotStored,
 }
 
 #[factory(Feed)]

@@ -9,7 +9,7 @@ use url::Url;
 use crate::actions::feeds::{self, outbound};
 use crate::actions::folders::{self, FolderName};
 use crate::actions::{DEADLOCK_ATTEMPTS, sql_text};
-use crate::models::{Feed, Subscription};
+use crate::models::{FailureKind, Feed, Subscription};
 
 /// One of the account's subscriptions, with its feed's polling state.
 #[derive(Debug, db::FromRow)]
@@ -21,13 +21,14 @@ pub struct Listing {
     pub folder: Option<String>,
     pub last_fetched_at: Option<Timestamp>,
     pub next_fetch_at: Timestamp,
-    pub last_error: Option<String>,
+    pub failure_kind: Option<FailureKind>,
+    pub failing_since: Option<Timestamp>,
 }
 
 pub async fn list(user_id: i64) -> laravel::Result<Vec<Listing>> {
     db::query!(
         "SELECT s.feed_id, COALESCE(s.title, f.title) AS title, f.url, f.site_url, fo.name AS folder,
-                f.last_fetched_at, f.next_fetch_at, f.last_error
+                f.last_fetched_at, f.next_fetch_at, f.failure_kind, f.failing_since
          FROM subscriptions s
          JOIN feeds f ON f.id = s.feed_id
          LEFT JOIN folders fo ON fo.id = s.folder_id

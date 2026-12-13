@@ -5,7 +5,7 @@ mod support;
 
 use app::actions::feeds;
 use app::actions::subscriptions::{self, FeedUrl};
-use app::models::{Feed, Folder, Subscription, User};
+use app::models::{FailureKind, Feed, Folder, Subscription, User};
 use laravel::db;
 use laravel::http::client::{self, Request};
 use laravel::model::create;
@@ -103,8 +103,9 @@ async fn subscriptions_list_the_accounts_own_feeds_with_folders_and_unread_count
         .assert_json_path("subscriptions.0.folder", json!(null));
 }
 
-/// The poller's claim on a feed reads as an error in the database, so the browser API says what each
-/// state means rather than handing the reader the raw text.
+/// The poller's claim on a feed reads as a failure in the database, so the browser API says what each
+/// state means rather than handing the reader the raw text, and a failing feed says since when it has
+/// failed and when it last succeeded.
 #[laravel::test]
 async fn each_subscription_says_where_its_feeds_polling_stands(app: Application) -> laravel::Result<()> {
     app.freeze_second();
@@ -123,72 +124,132 @@ async fn each_subscription_says_where_its_feeds_polling_stands(app: Application)
     assert!(task::spawn(feeds::refresh_due_feeds()).await.is_err());
     drop(crashing);
     assert_eq!(status().await, json!({ "state": "refreshing" }));
+    let crashed_at = laravel::now().timestamp();
+
+    for _ in 0..2 {
+        app.travel_to(feed().await.next_fetch_at);
+        let failing = client::fake().with("flaky.example.org/*", client::response().status(503));
+        feeds::refresh_due_feeds().await?;
+        drop(failing);
+        let failed = feed().await;
+        assert!(failed.next_fetch_at > laravel::now().timestamp());
+        assert_eq!(
+            status().await,
+            json!({
+                "state": "failing",
+                "error": "the server answered 503",
+                "retry_at": failed.next_fetch_at,
+                "since": crashed_at,
+                "fetched_at": null,
+            }),
+            "the refresh that crashed was the first failure, and later ones keep its time"
+        );
+    }
 
     app.travel_to(feed().await.next_fetch_at);
-    let failing = client::fake().with("flaky.example.org/*", client::response().status(503));
-    feeds::refresh_due_feeds().await?;
-    drop(failing);
-    let failed = feed().await;
-    assert!(failed.next_fetch_at > laravel::now().timestamp());
-    assert_eq!(
-        status().await,
-        json!({ "state": "failing", "error": failed.last_error, "retry_at": failed.next_fetch_at })
-    );
-
-    app.travel_to(failed.next_fetch_at);
-    let _http = client::fake().with(
+    let healthy = client::fake().with(
         "flaky.example.org/*",
         r#"<rss version="2.0"><channel><title>Flaky</title></channel></rss>"#,
     );
     feeds::refresh_due_feeds().await?;
+    drop(healthy);
+    let fetched_at = laravel::now().timestamp();
+    assert_eq!(status().await, json!({ "state": "fetched", "at": fetched_at }));
+    let fetched = feed().await;
+    assert_eq!((fetched.failure_kind, fetched.failing_since), (None, None));
+
+    app.travel_to(fetched.next_fetch_at);
+    let _unreachable = client::fake().with("flaky.example.org/*", client::failed_connection());
+    feeds::refresh_due_feeds().await?;
     assert_eq!(
         status().await,
-        json!({ "state": "fetched", "at": laravel::now().timestamp() })
+        json!({
+            "state": "failing",
+            "error": "the server couldn't be reached",
+            "retry_at": feed().await.next_fetch_at,
+            "since": laravel::now().timestamp(),
+            "fetched_at": fetched_at,
+        })
     );
 
     Ok(())
 }
 
-/// A failure's own text can name hosts the server resolved, so the reader gets one fixed sentence per kind
-/// and the feed keeps the original for the operator.
+/// The reader is told a failure by its kind alone, in one fixed sentence each, and the feed keeps the
+/// full reason for the operator.
 #[laravel::test]
-async fn a_failure_reaches_the_reader_as_a_fixed_sentence_for_its_kind(app: Application) -> laravel::Result<()> {
+async fn each_kind_of_failure_reaches_the_reader_as_its_fixed_sentence(app: Application) -> laravel::Result<()> {
     let library = library().await;
-    let unreachable = "the server couldn't be reached";
-    for (raw, shown) in [
+    let raw = "error sending request for url (http://db.corp/feed): connection refused";
+    for (kind, shown) in [
+        (FailureKind::InvalidUrl, "the feed URL isn't a valid URL"),
+        (FailureKind::NotHttp, "only http and https URLs are fetched"),
+        (FailureKind::PrivateHost, "the host isn't a public address"),
+        (FailureKind::TooManyRedirects, "more than 5 redirects"),
+        (FailureKind::Status(404), "the server answered 404"),
+        (FailureKind::TooLarge, "the response is larger than 10 MiB"),
+        (FailureKind::TimedOut, "the server took too long to answer"),
+        (FailureKind::Unreachable, "the server couldn't be reached"),
+        (FailureKind::NotAFeed, "the response isn't a feed"),
         (
-            "error sending request for url (http://postgres.railway.internal/x): `postgres.railway.internal` has no public address",
-            unreachable,
+            FailureKind::ParseTimedOut,
+            "the feed took more than 10 seconds to parse",
         ),
-        (
-            "error sending request for url (http://intranet.corp/feed): dns error: failed to lookup address information: Name or service not known",
-            unreachable,
-        ),
-        ("the server answered 503", "the server answered 503"),
-        (
-            "the server took too long to answer",
-            "the server took too long to answer",
-        ),
-        ("the host isn't a public address", "the host isn't a public address"),
-        (
-            "the response isn't a feed: unable to parse feed: no root element",
-            "the response isn't a feed",
-        ),
-        (
-            "the feed parser stopped: thread 'main' panicked at src/x.rs:1:1",
-            "the feed couldn't be parsed",
-        ),
+        (FailureKind::ParsedTooLarge, "the parsed feed is larger than 20 MiB"),
+        (FailureKind::ParseFailed, "the feed couldn't be parsed"),
+        (FailureKind::NotStored, "the feed couldn't be stored"),
     ] {
-        db::query!("UPDATE feeds SET last_error = {raw} WHERE id = {library.blog.id}")
-            .update()
-            .await?;
+        let since = laravel::now().timestamp() - 1.hour();
+        db::query!(
+            "UPDATE feeds SET last_error = {raw}, failure_kind = {kind}, failing_since = {since}
+             WHERE id = {library.blog.id}"
+        )
+        .update()
+        .await?;
 
-        let listed = app.get("/web-api/subscriptions").acting_as(&library.alice).await.json();
+        let listed = app.get("/web-api/subscriptions").acting_as(&library.alice).await;
 
-        assert_eq!(listed["subscriptions"][0]["status"]["error"], shown, "{raw}");
+        listed.assert_json_path("subscriptions.0.status.state", "failing");
+        listed.assert_json_path("subscriptions.0.status.error", shown);
+        assert!(!listed.text().contains("db.corp"), "{kind:?}: {}", listed.text());
         let feed = Feed::find(library.blog.id).await?.unwrap();
         assert_eq!(feed.last_error.as_deref(), Some(raw));
     }
+
+    Ok(())
+}
+
+/// A redirect can point the poller at a host only the server's network knows, and the network's error
+/// names it; the reader learns only that the server couldn't be reached.
+#[laravel::test]
+async fn a_network_error_naming_an_internal_host_never_reaches_the_browser(app: Application) -> laravel::Result<()> {
+    let library = library().await;
+    let now = laravel::now().timestamp();
+    db::query!("UPDATE feeds SET next_fetch_at = {now} WHERE id = {library.blog.id}")
+        .update()
+        .await?;
+    let _parser = parser();
+    let _http = client::fake()
+        .with(
+            "example.org/feed.xml",
+            client::response()
+                .status(302)
+                .header("location", "http://db.corp/feed.xml"),
+        )
+        .with("db.corp/*", client::failed_connection());
+
+    feeds::refresh_due_feeds().await?;
+
+    let feed = Feed::find(library.blog.id).await?.unwrap();
+    assert!(
+        feed.last_error.as_deref().unwrap().contains("db.corp"),
+        "{:?}",
+        feed.last_error
+    );
+    assert_eq!(feed.failure_kind, Some(FailureKind::Unreachable));
+    let listed = app.get("/web-api/subscriptions").acting_as(&library.alice).await;
+    listed.assert_json_path("subscriptions.0.status.error", "the server couldn't be reached");
+    assert!(!listed.text().contains("db.corp"), "{}", listed.text());
 
     Ok(())
 }

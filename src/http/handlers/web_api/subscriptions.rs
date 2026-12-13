@@ -65,7 +65,12 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .into_iter()
         .map(|listing| Subscription {
             unread: unread.get(&listing.feed_id).copied().unwrap_or_default(),
-            status: Status::of(listing.last_fetched_at, listing.next_fetch_at, listing.last_error),
+            status: Status::of(
+                listing.last_fetched_at,
+                listing.next_fetch_at,
+                listing.failure_kind,
+                listing.failing_since,
+            ),
             feed_id: listing.feed_id,
             title: listing.title,
             url: listing.url,
