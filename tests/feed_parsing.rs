@@ -209,43 +209,6 @@ fn entries_without_guids_get_the_same_keys_every_time() {
 }
 
 #[test]
-fn entries_without_guids_that_share_a_link_are_keyed_by_what_they_say() {
-    let body = |deploys: &[u32]| {
-        let items: String = deploys
-            .iter()
-            .map(|n| {
-                format!("<item><title>Deploy {n}</title><link>https://status.example.org/</link><description>Deploy {n} is done.</description></item>")
-            })
-            .collect();
-        format!(
-            r#"<rss version="2.0"><channel><title>Status</title><item><title>Own page</title><link>https://status.example.org/incidents/1</link></item>{items}</channel></rss>"#
-        )
-    };
-    let keys = |deploys: &[u32]| -> Vec<(String, String)> {
-        parsed_body(&body(deploys), "https://status.example.org/feed.xml")
-            .entries
-            .into_iter()
-            .map(|entry| (entry.title, entry.source_item_key))
-            .collect()
-    };
-
-    let first = keys(&[3, 2, 1]);
-    let later = keys(&[4, 3, 2, 1]);
-
-    assert_eq!(first.len(), 4);
-    let own = first.iter().find(|(title, _)| title == "Own page").unwrap();
-    assert_eq!(own.1, "https://status.example.org/incidents/1");
-    let deploys: Vec<&(String, String)> = first.iter().filter(|(title, _)| title.starts_with("Deploy")).collect();
-    assert!(deploys.iter().all(|(_, key)| key.starts_with("sha256:")), "{first:?}");
-    assert_ne!(deploys[0].1, deploys[1].1);
-    assert_ne!(deploys[1].1, deploys[2].1);
-    for entry in &first {
-        assert!(later.contains(entry), "{entry:?} keeps its key once Deploy 4 arrives");
-    }
-    assert_eq!(later.len(), 5);
-}
-
-#[test]
 fn fallback_keys_ignore_the_clock_the_channel_link_and_redirects() {
     let body = |site: &str| {
         format!(

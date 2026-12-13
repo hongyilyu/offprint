@@ -156,6 +156,69 @@ async fn replaying_a_future_dated_entry_without_a_guid_or_link_keeps_one_unchang
 }
 
 #[laravel::test]
+async fn guid_less_updates_sharing_a_link_stay_one_entry_as_they_come_and_go(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let (feed, alice) = due_feed("https://status.example.org/feed.xml").await;
+    let status = |updates: &[&str]| {
+        let items: String = updates
+            .iter()
+            .map(|update| {
+                format!("<item><title>{update} API errors</title><link>https://status.example.org/incidents/42</link><description>{update}</description></item>")
+            })
+            .collect();
+        format!(r#"<rss version="2.0"><channel><title>Status</title>{items}</channel></rss>"#)
+    };
+    let _parser = parser();
+    let _http = client::fake().with(
+        "status.example.org/*",
+        client::sequence()
+            .push(status(&["Investigating"]))
+            .push(status(&["Resolved", "Investigating"]))
+            .push(status(&["Resolved"])),
+    );
+    let stored = async || -> Vec<(i64, String, String)> {
+        entries_of(&feed)
+            .await
+            .into_iter()
+            .map(|entry| (entry.id, entry.source_item_key, entry.title))
+            .collect()
+    };
+
+    refresh().await;
+    let first = entries_of(&feed).await;
+    set_state(&alice, &first[0], Some(true), Some(true)).await;
+    let mut seen = vec![stored().await];
+    for _ in 0..2 {
+        app.travel(31.minutes());
+        refresh().await;
+        seen.push(stored().await);
+    }
+
+    let incident = (first[0].id, "https://status.example.org/incidents/42".to_owned());
+    let titles: Vec<&str> = seen
+        .iter()
+        .map(|entries| {
+            let [(id, key, title)] = &entries[..] else {
+                panic!("{seen:?}")
+            };
+            assert_eq!((*id, key.clone()), incident, "{seen:?}");
+            title.as_str()
+        })
+        .collect();
+    assert_eq!(
+        titles,
+        ["Investigating API errors", "Resolved API errors", "Resolved API errors"]
+    );
+    let entry_id = first[0].id;
+    let state = db::query!("SELECT is_read AND is_starred FROM entry_states WHERE entry_id = {entry_id}")
+        .scalar::<bool>()
+        .await?;
+    assert_eq!(state, Some(true));
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn an_episodes_enclosures_are_stored_and_a_moved_file_updates_them_in_place(
     app: Application,
 ) -> laravel::Result<()> {
