@@ -749,6 +749,29 @@ async fn fetch_now_is_not_found_for_a_feed_the_account_doesnt_subscribe_to(app: 
     Ok(())
 }
 
+/// A site's page typed into the feed address box is the browser's ordinary mistake: its own first fetch
+/// finding no feed refuses the address and keeps no subscription, so no feed is left failing forever.
+#[laravel::test]
+async fn subscribing_in_the_browser_to_a_page_that_isnt_a_feed_is_refused(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let _parser = parser();
+    let _http = client::fake().with("blog.example.org/*", "<!doctype html><html><body>A blog</body></html>");
+
+    app.post("/web-api/subscriptions")
+        .acting_as(&user)
+        .json(json!({ "url": "https://blog.example.org/" }))
+        .await
+        .assert_invalid(&["url"]);
+
+    app.assert_database_count("subscriptions", 0).await;
+    let feed = Feed::first_where(Feed::url.eq("https://blog.example.org/"))
+        .await?
+        .unwrap();
+    assert_eq!(feed.failure_kind, Some(FailureKind::NotAFeed));
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn subscribing_to_a_failing_shared_feed_makes_it_due_at_once(app: Application) -> laravel::Result<()> {
     app.freeze_second();

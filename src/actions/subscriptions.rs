@@ -83,12 +83,14 @@ impl FeedUrl {
 }
 
 /// The account's subscription to a feed, as quickadd reports it. `new_feed` says the subscribe created
-/// the feed: no account had subscribed to its URL before.
+/// the feed: no account had subscribed to its URL before. `first_fetch` is how [`quickadd`]'s fetch of
+/// such a feed during the request went.
 #[derive(Debug)]
 pub struct Subscribed {
     pub feed_id: i64,
     pub title: String,
     new_feed: bool,
+    pub first_fetch: Option<InRequest>,
 }
 
 /// Subscribe the account to the feed at `url`, filed in `folder`, for a person adding one feed, and
@@ -100,8 +102,12 @@ pub async fn quickadd(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) 
     let mut subscribed = subscribe(user_id, url, folder).await?;
     if subscribed.new_feed {
         match feeds::refresh_in_request(user_id, subscribed.feed_id).await {
-            Ok(InRequest::Fetched) => subscribed.title = title(user_id, subscribed.feed_id).await?,
-            Ok(_) => {}
+            Ok(fetched) => {
+                if fetched == InRequest::Fetched {
+                    subscribed.title = title(user_id, subscribed.feed_id).await?;
+                }
+                subscribed.first_fetch = Some(fetched);
+            }
             Err(error) => laravel::report(error),
         }
     }
@@ -167,6 +173,7 @@ pub async fn subscribe(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>)
         feed_id,
         title,
         new_feed,
+        first_fetch: None,
     })
 }
 

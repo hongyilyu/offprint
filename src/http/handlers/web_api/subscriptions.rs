@@ -3,14 +3,14 @@ use std::collections::HashMap;
 use laravel::http::{Created, NoContent};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use laravel::validation::Sometimes;
+use laravel::validation::{Sometimes, invalid};
 use serde::Serialize;
 
 use super::{feed_url, folder_name, subscription_title};
-use crate::actions::feeds::Status;
+use crate::actions::feeds::{InRequest, Status};
 use crate::actions::subscriptions::{self, Change, Filing, Listing};
 use crate::actions::unread_counts;
-use crate::models::User;
+use crate::models::{FailureKind, User};
 
 #[derive(Serialize)]
 pub struct Subscriptions {
@@ -104,7 +104,8 @@ impl SubscriptionRow {
 
 /// Subscribe to a feed URL as quickadd does, sharing the feed with every account that subscribes to it and
 /// fetching a feed no account had subscribed to during the request when it can be, so the answer names it
-/// by its own title. Otherwise its title is its URL until the next poll fetches it.
+/// by its own title. Otherwise its title is its URL until the next poll fetches it. A site's page typed in
+/// as the address, which that fetch finds isn't a feed, is refused, and the subscription it made goes.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<NewSubscription>,
@@ -117,11 +118,21 @@ pub async fn store(
         .transpose()?;
 
     let subscribed = subscriptions::quickadd(user.id, &url, folder.as_ref()).await?;
+    if subscribed.first_fetch == Some(InRequest::Failed) && is_not_a_feed(user.id, subscribed.feed_id).await? {
+        subscriptions::unsubscribe(user.id, &[subscribed.feed_id]).await?;
+        invalid!(url => "That address isn't a feed. Enter the address of the site's RSS or Atom feed.");
+    }
 
     Ok(Created(Subscribed {
         feed_id: subscribed.feed_id,
         title: subscribed.title,
     }))
+}
+
+async fn is_not_a_feed(user_id: i64, feed_id: i64) -> laravel::Result<bool> {
+    let listing = subscriptions::find(user_id, feed_id).await?;
+
+    Ok(listing.is_some_and(|listing| listing.failure_kind == Some(FailureKind::NotAFeed)))
 }
 
 pub async fn update(
