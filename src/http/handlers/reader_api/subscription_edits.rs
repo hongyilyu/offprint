@@ -35,7 +35,7 @@ async fn edit(user: &User, streams: &[&str], form: &Form) -> laravel::Result<Res
     let titled: Vec<(i64, Option<&SubscriptionTitle>)> = feed_ids
         .into_iter()
         .enumerate()
-        .map(|(index, feed_id)| (feed_id, titles.get(index)))
+        .map(|(index, feed_id)| (feed_id, titles.get(index).and_then(Option::as_ref)))
         .collect();
     let change = Change {
         leave: leave.as_ref(),
@@ -71,7 +71,13 @@ fn feeds(streams: &[&str], user_id: i64) -> Option<Vec<i64>> {
         .collect()
 }
 
-/// Every `t`, or `None` when one can't be stored.
-fn titles(form: &Form) -> Option<Vec<SubscriptionTitle>> {
-    form.all("t").map(SubscriptionTitle::parse).collect()
+/// Every `t`, an empty one leaving its subscription's title as it is, or `None` when one can't be
+/// stored.
+fn titles(form: &Form) -> Option<Vec<Option<SubscriptionTitle>>> {
+    form.all("t")
+        .map(|raw| match raw.trim() {
+            "" => Some(None),
+            title => SubscriptionTitle::parse(title).map(Some),
+        })
+        .collect()
 }

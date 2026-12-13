@@ -100,18 +100,14 @@ fn folder_names_are_never_empty_fit_the_folders_index_and_hold_no_nul() {
 }
 
 #[test]
-fn subscription_titles_are_trimmed_fit_255_characters_and_hold_no_nul() {
+fn subscription_titles_are_trimmed_never_empty_fit_255_characters_and_hold_no_nul() {
     let longest = "é".repeat(Subscription::MAX_TITLE_CHARS);
-    for (raw, stored) in [
-        (" My Feed \n", "My Feed"),
-        (longest.as_str(), longest.as_str()),
-        ("", ""),
-    ] {
+    for (raw, stored) in [(" My Feed \n", "My Feed"), (longest.as_str(), longest.as_str())] {
         assert_eq!(SubscriptionTitle::parse(raw).unwrap().as_str(), stored, "{raw:?}");
     }
 
     let too_long = format!("{longest}a");
-    for refused in ["Bad\0Title", too_long.as_str()] {
+    for refused in ["", " \n", "Bad\0Title", too_long.as_str()] {
         assert_eq!(SubscriptionTitle::parse(refused), None, "{refused:?}");
     }
 }

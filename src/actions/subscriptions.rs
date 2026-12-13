@@ -124,14 +124,15 @@ async fn shared_feed(url: &str) -> laravel::Result<i64> {
     Ok(existing.expect("a feed with this URL exists after the conflicting insert"))
 }
 
-/// A title an account gives its subscription: trimmed, at most 255 characters, and without a NUL,
-/// which PostgreSQL refuses. An empty title leaves the subscription's title as it is.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A title an account gives its subscription: trimmed, never empty, at most 255 characters, and
+/// without a NUL, which PostgreSQL refuses.
+#[derive(Debug, PartialEq, Eq)]
 pub struct SubscriptionTitle(String);
 
 impl SubscriptionTitle {
     pub fn parse(raw: &str) -> Option<Self> {
-        let title = sql_text(raw.trim()).filter(|title| title.chars().count() <= Subscription::MAX_TITLE_CHARS)?;
+        let title = sql_text(raw.trim())
+            .filter(|title| !title.is_empty() && title.chars().count() <= Subscription::MAX_TITLE_CHARS)?;
 
         Some(Self(title.to_owned()))
     }
@@ -194,7 +195,7 @@ pub async fn change(
             .await?;
         }
         for (feed_id, title) in titled {
-            if let Some(title) = title.map(SubscriptionTitle::as_str).filter(|title| !title.is_empty()) {
+            if let Some(title) = title.map(SubscriptionTitle::as_str) {
                 db::query!(
                     "UPDATE subscriptions SET title = {title}, updated_at = {now}
                      WHERE user_id = {user_id} AND feed_id = {feed_id}"

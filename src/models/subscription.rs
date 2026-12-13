@@ -22,6 +22,7 @@ pub struct Subscription {
 }
 
 impl Subscription {
-    /// The longest title an account may give a subscription, the same as a folder's longest name.
-    pub const MAX_TITLE_CHARS: usize = Folder::MAX_NAME_CHARS;
+    /// The longest title an account may give a subscription. `title` is unbounded `text`, so this
+    /// bounds what one rename stores.
+    pub const MAX_TITLE_CHARS: usize = 255;
 }
