@@ -95,11 +95,13 @@ pub fn feeds(document: &[u8]) -> Option<Vec<Listed>> {
     in_opml.then_some(feeds)
 }
 
-/// An element's attribute, matched without regard to case as readers write `xmlUrl` both ways. A value
-/// that doesn't decode, such as one holding an entity the document declares, reads as empty, which no
-/// URL or folder name parses from.
+/// An element's attribute, matched without regard to case as readers write `xmlUrl` both ways, the
+/// first one when a name repeats. A value that doesn't decode, such as one holding an entity the
+/// document declares, reads as empty, which no URL or folder name parses from.
 fn attribute(element: &BytesStart<'_>, name: &str, decoder: Decoder) -> Option<String> {
-    let attribute = element.attributes().flatten().find(|attribute| {
+    // quick-xml compares each repeat of a name with every name before it, so checking a tag of
+    // tens of thousands of repeats would take minutes...
+    let attribute = element.attributes().with_checks(false).flatten().find(|attribute| {
         attribute
             .key
             .local_name()

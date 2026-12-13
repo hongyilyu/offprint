@@ -1,5 +1,7 @@
 mod support;
 
+use std::time::{Duration, Instant};
+
 use app::models::{Feed, Subscription, User};
 use laravel::http::client;
 use laravel::model::create;
@@ -217,6 +219,31 @@ async fn import_refuses_what_isnt_an_opml_document_of_at_most_1000_feeds_and_10_
     let too_large = import(&app, &auth, padded(10 * 1024 * 1024 + 1)).await;
     assert_eq!(too_large.status(), StatusCode::PAYLOAD_TOO_LARGE);
     app.assert_database_count("subscriptions", 1_001).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn import_reads_an_outline_with_tens_of_thousands_of_repeated_attribute_names_at_once(
+    app: Application,
+) -> laravel::Result<()> {
+    let auth = sign_in(&app, &User::factory().create().await?).await;
+    let names: String = (0..40_000).map(|n| format!(r#" a{n}="""#)).collect();
+    let repeats = r#" a39999="""#.repeat(40_000);
+    let document = opml(&format!(
+        r#"<outline{names}{repeats}><outline xmlUrl="https://crowded.example.org/feed"/></outline>"#
+    ));
+
+    let started = Instant::now();
+    let imported = import(&app, &auth, document).await;
+
+    // A debug build answers in about 0.1 s; reading the names quadratically took minutes...
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    assert_ok_body(&imported);
+    assert_eq!(
+        filed(&app, &auth).await,
+        [("https://crowded.example.org/feed".to_owned(), None)]
+    );
 
     Ok(())
 }
