@@ -1,5 +1,7 @@
 //! Google Reader identifiers and JSON shapes, as NetNewsWire and Newsboat read and send them.
 
+use std::num::IntErrorKind;
+
 use laravel::time::Timestamp;
 use serde::Serialize;
 
@@ -135,8 +137,11 @@ pub fn cutoff(ts: Option<&str>) -> Option<Timestamp> {
 /// The page a stream request asks for with `n`, `r`, `ot`, `nt` and `c`.
 pub fn window(form: &Form, max_items: usize) -> Window {
     let limit = match form.first("n").map(str::parse::<i64>) {
-        Some(Ok(n)) if n <= 0 => max_items,
-        Some(Ok(n)) => usize::try_from(n).map_or(max_items, |n| n.min(max_items)),
+        Some(Ok(n)) => usize::try_from(n)
+            .ok()
+            .filter(|n| *n > 0)
+            .map_or(max_items, |n| n.min(max_items)),
+        Some(Err(error)) if matches!(error.kind(), IntErrorKind::PosOverflow | IntErrorKind::NegOverflow) => max_items,
         _ => 20,
     };
 
@@ -144,7 +149,7 @@ pub fn window(form: &Form, max_items: usize) -> Window {
         order: order(form),
         since: form.first("ot").and_then(seconds),
         until: form.first("nt").and_then(seconds),
-        after: form.first("c").and_then(positive_decimal),
+        after: form.first("c").and_then(continuation),
         limit,
     }
 }
@@ -263,6 +268,15 @@ fn truncate(mut content: String) -> String {
 
 fn seconds(raw: &str) -> Option<Timestamp> {
     Timestamp::from_second(raw.parse().ok()?).ok()
+}
+
+/// The entry id a continuation names: any run of digits, saturating beyond the largest id.
+fn continuation(raw: &str) -> Option<i64> {
+    if raw.is_empty() || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+
+    Some(raw.parse().unwrap_or(i64::MAX))
 }
 
 fn positive_decimal(raw: &str) -> Option<i64> {

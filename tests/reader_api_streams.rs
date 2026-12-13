@@ -60,6 +60,33 @@ async fn item_ids_page_oldest_first_and_omit_the_continuation_on_a_full_last_pag
 }
 
 #[laravel::test]
+async fn any_all_digit_continuation_is_a_bound(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let auth = sign_in(&app, &lib.alice).await;
+    let [one, two, three, four, five] = ids(&lib.items).try_into().unwrap();
+    let refs = async |query: String| {
+        item_refs(
+            &app.get(format!("/reader/api/0/stream/items/ids?s=feed/{}&{query}", lib.blog.id))
+                .reader(&auth)
+                .await,
+        )
+    };
+    let huge = "99999999999999999999";
+
+    let all = vec![five, four.clone(), three, two, one];
+    let oldest_first: Vec<String> = all.iter().rev().cloned().collect();
+
+    assert_eq!(refs(format!("c=000{four}")).await, all[2..]);
+    assert_eq!(refs("c=0".to_owned()).await, Vec::<String>::new());
+    assert_eq!(refs("c=0&r=o".to_owned()).await, oldest_first);
+    assert_eq!(refs(format!("c={huge}")).await, all);
+    assert_eq!(refs(format!("c={huge}&r=o")).await, Vec::<String>::new());
+    assert_eq!(refs("c=-1".to_owned()).await.len(), 5);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_read_between_pages_neither_skips_nor_repeats_unread_items(app: Application) -> laravel::Result<()> {
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;
