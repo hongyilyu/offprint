@@ -6,7 +6,8 @@ mod support;
 
 use std::sync::Arc;
 
-use app::actions::feeds;
+use app::actions::feeds::{self, InRequest};
+use app::actions::subscriptions::{self, FeedUrl};
 use app::models::{FailureKind, Feed, Folder, Subscription, User};
 use laravel::db;
 use laravel::http::client;
@@ -109,23 +110,32 @@ async fn subscriptions_list_the_accounts_own_feeds_with_folders_and_unread_count
 
 /// A site's page typed into the feed address box is the browser's ordinary mistake: its own first fetch
 /// finding no feed refuses the address and keeps no subscription, so no feed is left failing forever. The
-/// same address typed again, once the account may fetch during a request again, is fetched and refused
-/// again.
+/// same address typed again before the poller would try the page again is refused for what that fetch
+/// found, and once the poller would, it's fetched and refused again.
 #[laravel::test]
 async fn subscribing_in_the_browser_to_a_page_that_isnt_a_feed_is_refused(app: Application) -> laravel::Result<()> {
     app.freeze_second();
     let user = User::factory().create().await?;
     let _parser = parser();
     let http = client::fake().with("blog.example.org/*", "<!doctype html><html><body>A blog</body></html>");
-
-    for _ in 0..2 {
+    let refused = async || {
         app.post("/web-api/subscriptions")
             .acting_as(&user)
             .json(json!({ "url": "https://blog.example.org/" }))
             .await
             .assert_invalid(&["url"]);
-        app.travel(1.minutes());
-    }
+    };
+
+    refused().await;
+    app.travel(1.minutes());
+    refused().await;
+    http.assert_sent_count(1);
+
+    let page = Feed::first_where(Feed::url.eq("https://blog.example.org/"))
+        .await?
+        .unwrap();
+    app.travel_to(page.next_fetch_at);
+    refused().await;
 
     http.assert_sent_count(2);
     app.assert_database_count("subscriptions", 0).await;
@@ -133,6 +143,59 @@ async fn subscribing_in_the_browser_to_a_page_that_isnt_a_feed_is_refused(app: A
         .await?
         .unwrap();
     assert_eq!(feed.failure_kind, Some(FailureKind::NotAFeed));
+
+    Ok(())
+}
+
+/// Two accounts add one new feed at once. The second's add found that no account reads the feed before the
+/// first's fetch stored it, and reaches the poller's lock only after that fetch: it finds the feed
+/// fetched, sends nothing, and answers with the feed's own title.
+#[laravel::test]
+async fn a_second_account_adding_a_feed_the_first_just_fetched_sends_no_second_request(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let (alice, bob) = (User::factory().create().await?, User::factory().create().await?);
+    let url = "https://news.example.org/feed.xml";
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+
+    app.post("/web-api/subscriptions")
+        .acting_as(&alice)
+        .json(json!({ "url": url }))
+        .await
+        .assert_created()
+        .assert_json_path("title", "Fixture");
+    http.assert_sent_count(1);
+    let feed = Feed::first_where(Feed::url.eq(url)).await?.unwrap();
+    // Bob's add goes on as `subscriptions::add` does once it found the feed new.
+    let first_fetch = feeds::refresh_in_request(bob.id, feed.id).await?;
+    let subscribed = subscriptions::subscribe(bob.id, &FeedUrl::parse(url).unwrap(), None).await?;
+
+    assert_eq!(first_fetch, InRequest::Fetched);
+    http.assert_sent_count(1);
+    assert_eq!(subscribed.title, "Fixture");
+
+    Ok(())
+}
+
+/// No refresh has answered a feed's first fetch yet, so it runs whatever the feed's schedule says, such as
+/// a time a little ahead of this process's clock, written by another process's.
+#[laravel::test]
+async fn a_first_fetch_runs_before_the_feed_is_due(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let user = User::factory().create().await?;
+    let feed = create!(Feed::factory() {
+        next_fetch_at: laravel::now().timestamp() + 1.second(),
+    })
+    .await?;
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+
+    let first_fetch = feeds::refresh_in_request(user.id, feed.id).await?;
+
+    assert_eq!(first_fetch, InRequest::Fetched);
+    http.assert_sent_count(1);
 
     Ok(())
 }

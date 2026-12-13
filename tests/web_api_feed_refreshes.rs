@@ -3,7 +3,7 @@
 
 mod support;
 
-use app::actions::feeds::{self, POLLER_LOCK};
+use app::actions::feeds::{self, InRequest, POLLER_LOCK};
 use app::actions::subscriptions::{self, FeedUrl};
 use app::models::{FailureKind, Feed, Subscription, User};
 use laravel::db;
@@ -725,6 +725,65 @@ async fn the_tick_runs_a_requested_refresh_without_counting_it_as_another_failur
         listed_row(&app, &library.alice, library.blog.id).await["status"],
         json!({ "state": "fetched", "at": now })
     );
+
+    Ok(())
+}
+
+/// A press at a feed fetched an hour ago, admitted as "Fetch now" admits one, whose refresh a tick runs
+/// before the press's request reaches the poller's lock. Answers how the request's own try went.
+async fn press_after_a_tick_ran_it(url: &str) -> laravel::Result<InRequest> {
+    let user = User::factory().create().await?;
+    let (earlier, now, later) = (
+        laravel::now().timestamp() - 1.hour(),
+        laravel::now().timestamp(),
+        laravel::now().timestamp() + 1.hour(),
+    );
+    let feed = create!(Feed::factory() {
+        url: url,
+        last_fetched_at: earlier,
+        last_refresh_at: earlier,
+        next_fetch_at: later,
+    })
+    .await?;
+    create!(Subscription {
+        user: &user,
+        feed: &feed
+    })
+    .await?;
+    db::query!("UPDATE feeds SET refresh_requested_at = {now} WHERE id = {feed.id}")
+        .update()
+        .await?;
+
+    feeds::refresh_due_feeds().await?;
+    feeds::refresh_in_request(user.id, feed.id).await
+}
+
+/// The tick runs the press because it was asked for, and its refresh answers the press, which sends
+/// nothing more.
+#[laravel::test]
+async fn a_press_a_tick_ran_first_answers_with_the_ticks_fetch(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+
+    let answered = press_after_a_tick_ran_it("https://news.example.org/feed.xml").await?;
+
+    assert_eq!(answered, InRequest::Fetched);
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_press_a_tick_ran_first_answers_with_the_ticks_failure(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let _parser = parser();
+    let http = client::fake().with("*", client::response().status(503));
+
+    let answered = press_after_a_tick_ran_it("https://news.example.org/feed.xml").await?;
+
+    assert_eq!(answered, InRequest::Failed(FailureKind::Status(503)));
+    http.assert_sent_count(1);
 
     Ok(())
 }

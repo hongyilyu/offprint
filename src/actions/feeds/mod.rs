@@ -179,7 +179,7 @@ pub async fn refresh_due_feeds() -> laravel::Result<Option<Vec<Refreshed>>> {
     let now = laravel::now().timestamp();
     let subscribed = db::exists(db::table("subscriptions").filter(col("subscriptions.feed_id").eq(col("feeds.id"))));
     let due = Feed::query()
-        .filter(Feed::next_fetch_at.le(now) | Feed::refresh_requested_at.is_not_null())
+        .filter(wanted(now))
         .filter(subscribed)
         .order_by(db::raw!("LEAST(next_fetch_at, refresh_requested_at)"))
         .order_by(Feed::id)
@@ -196,6 +196,12 @@ pub async fn refresh_due_feeds() -> laravel::Result<Option<Vec<Refreshed>>> {
     Ok(Some(refreshed))
 }
 
+/// Which feeds a tick refreshes, of those an account subscribes to: due ones, and ones a reader asked to
+/// refresh.
+fn wanted(now: Timestamp) -> db::Condition {
+    Feed::next_fetch_at.le(now) | Feed::refresh_requested_at.is_not_null()
+}
+
 /// Refresh one feed whether or not it's due or anyone subscribes to it, or `None` when no feed has the
 /// id. Holding the poller's lock keeps a tick from refreshing the same feed at the same time.
 pub async fn refresh_feed(_lock: &PollerLock, feed_id: i64) -> laravel::Result<Option<Refreshed>> {
@@ -209,9 +215,10 @@ pub async fn refresh_feed(_lock: &PollerLock, feed_id: i64) -> laravel::Result<O
 /// How a refresh a request asked for went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InRequest {
-    /// It stored what the feed holds now.
+    /// It stored what the feed holds now, or a refresh that ran since the request asked did.
     Fetched,
-    /// It ran and failed with this kind of failure, which the feed records.
+    /// It, or a refresh that ran since the request asked, failed with this kind of failure, which the feed
+    /// records.
     Failed(FailureKind),
     /// Another refresh held the poller's lock, so none started.
     LockHeld,
@@ -228,6 +235,11 @@ pub enum InRequest {
 /// lock, and a tick that finds it held skips its turn, so a burst of them would hold up every account's
 /// feeds. When another refresh holds the lock none starts, and while this one holds it a tick skips its
 /// turn.
+///
+/// A refresh can run between the request's asking and its taking the lock: a tick's, for a press, or
+/// another account's first fetch of the same new feed. That one answered the request, so under the lock
+/// the request refreshes only a feed a tick would refresh then, or one no refresh has run for, and
+/// otherwise answers with how the last refresh went and sends nothing.
 pub async fn refresh_in_request(user_id: i64, feed_id: i64) -> laravel::Result<InRequest> {
     if rate_limit::attempt(&format!("in-request-fetch:{user_id}"), Limit::per_minute(1))
         .await?
@@ -242,20 +254,34 @@ pub async fn refresh_in_request(user_id: i64, feed_id: i64) -> laravel::Result<I
         let Some(lock) = PollerLock::take().await? else {
             return Ok(InRequest::LockHeld);
         };
-        let refreshed = refresh_feed(&lock, feed_id).await;
+        let refreshed = refresh_unanswered(&lock, feed_id).await;
         lock.release().await?;
 
-        let refreshed = refreshed?.expect("feeds are never deleted");
-        Ok::<_, laravel::Error>(match refreshed.result {
-            Ok(()) => InRequest::Fetched,
-            Err(failure) => InRequest::Failed(failure.kind),
-        })
+        refreshed
     });
 
     match task::timeout(REQUEST_REFRESH_SECONDS.seconds(), refresh).await {
         Ok(finished) => finished.map_err(laravel::Error::from)?,
         Err(_) => Ok(InRequest::TimedOut),
     }
+}
+
+/// Refresh the feed unless a refresh already answered the request, which the lock keeps from changing.
+async fn refresh_unanswered(_lock: &PollerLock, feed_id: i64) -> laravel::Result<InRequest> {
+    let unanswered = Feed::query()
+        .filter(Feed::id.eq(feed_id))
+        .filter(wanted(laravel::now().timestamp()) | Feed::last_refresh_at.is_null())
+        .first()
+        .await?;
+    let Some(feed) = unanswered else {
+        let feed = Feed::find(feed_id).await?.expect("feeds are never deleted");
+        return Ok(feed.failure_kind.map_or(InRequest::Fetched, InRequest::Failed));
+    };
+
+    Ok(match refresh(feed).await.result {
+        Ok(()) => InRequest::Fetched,
+        Err(failure) => InRequest::Failed(failure.kind),
+    })
 }
 
 /// What a reader's "Fetch now" did.
