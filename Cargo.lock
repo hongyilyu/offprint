@@ -2662,6 +2662,7 @@ dependencies = [
  "hex",
  "laravel-rust",
  "mimalloc",
+ "quick-xml",
  "reqwest",
  "serde",
  "serde_json",

@@ -7,12 +7,17 @@ use ammonia::UrlRelative;
 use feed_rs::model::{self, FeedType, Link, MediaObject, Person, Text};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
+use quick_xml::events::Event;
 use sha2::{Digest, Sha256};
 use url::Url;
 
 /// The longest publisher id kept as is. Longer ones are hashed so they fit the unique btree index on
 /// `(feed_id, source_item_key)`, which refuses keys of more than about 2.7 KB.
 const MAX_KEY_BYTES: usize = 512;
+
+/// The deepest element nesting parsed. feed-rs recurses once per level, and 1,000 nested
+/// `<itunes:category>` overflow a 2 MiB stack and abort the process; real feeds nest about 10 deep.
+const MAX_XML_DEPTH: usize = 128;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedFeed {
@@ -36,6 +41,11 @@ pub struct ParsedEntry {
 /// redirects, keying each entry by its publisher's id, its link, or a hash of what it says, and
 /// sanitizing its HTML.
 pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) -> Result<ParsedFeed, String> {
+    if nests_deeper_than(body, MAX_XML_DEPTH) {
+        return Err(format!(
+            "the response isn't a feed: its XML nests more than {MAX_XML_DEPTH} elements deep"
+        ));
+    }
     // feed-rs fills a missing id with a random UUID by default, which would store a replayed entry twice...
     // With no base URI it leaves relative links as sent, so keys resolve them against the stored URL.
     let feed = feed_rs::parser::Builder::new()
@@ -183,6 +193,26 @@ fn key(id: &str, link: Option<&str>, title: &str, published_micros: Option<i64>,
         .finalize();
 
     format!("sha256:{}", hex::encode(digest))
+}
+
+/// Whether an XML document opens more than `max` elements inside one another, read without recursion.
+/// Anything the reader can't read is left for feed-rs to refuse.
+fn nests_deeper_than(body: &[u8], max: usize) -> bool {
+    let mut reader = quick_xml::Reader::from_reader(body);
+    let mut depth = 0_usize;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(_)) => {
+                depth += 1;
+                if depth > max {
+                    return true;
+                }
+            }
+            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
+            Ok(Event::Eof) | Err(_) => return false,
+            Ok(_) => {}
+        }
+    }
 }
 
 fn capped(key: String) -> String {

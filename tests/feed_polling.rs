@@ -357,6 +357,34 @@ async fn a_feed_the_parser_chokes_on_backs_off_without_stopping_the_batch(app: A
     Ok(())
 }
 
+#[laravel::test]
+async fn a_feed_nested_deep_enough_to_overflow_the_parser_backs_off_instead(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let (nested, _) = due_feed("https://nested.example.org/feed.xml").await;
+    let (healthy, _) = due_feed("https://healthy.example.org/feed.xml").await;
+    let body = format!(
+        r#"<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>n</title>{}{}</channel></rss>"#,
+        r#"<itunes:category text="a">"#.repeat(1_000),
+        "</itunes:category>".repeat(1_000)
+    );
+    let _http = client::fake()
+        .with("nested.example.org/*", body)
+        .with("healthy.example.org/*", rss(&[("a", "A")]));
+
+    assert_eq!(refresh().await, Some(2));
+
+    assert_eq!(entries_of(&healthy).await.len(), 1);
+    let nested = reload(&nested).await;
+    assert_eq!(nested.failure_count, 1);
+    assert_eq!(nested.next_fetch_at, laravel::now().timestamp() + backoff(1));
+    assert_eq!(
+        nested.last_error.as_deref(),
+        Some("the response isn't a feed: its XML nests more than 128 elements deep")
+    );
+
+    Ok(())
+}
+
 #[test]
 fn backoff_doubles_from_ten_minutes_up_to_a_day() {
     let minutes = |failures| backoff(failures).get_minutes();
