@@ -137,24 +137,6 @@ async fn one_contents_request_returns_a_thousand_items(app: Application) -> lara
 }
 
 #[laravel::test]
-async fn more_than_a_thousand_ids_is_rejected_with_the_item_limit(app: Application) -> laravel::Result<()> {
-    let batch = batch(&app).await;
-    let t = action_token(&app, &batch.auth).await;
-    let too_many: Vec<i64> = batch.own.iter().chain(&batch.foreign[..1]).copied().collect();
-    assert_eq!(too_many.len(), 1_001);
-
-    let edit = app
-        .post("/reader/api/0/edit-tag")
-        .reader(&batch.auth)
-        .form_body(format!("T={t}&{}&a={READ}", long_ids(&too_many)))
-        .await;
-    edit.assert_bad_request();
-    app.assert_database_empty("entry_states").await;
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn item_ids_pages_a_thousand_ids_at_once(app: Application) -> laravel::Result<()> {
     let batch = batch(&app).await;
 

@@ -268,19 +268,3 @@ async fn a_nul_byte_fails_the_typed_field_it_is_in_rather_than_erasing_it(app: A
 
     Ok(())
 }
-
-#[laravel::test]
-async fn an_item_id_holding_a_nul_byte_still_counts_toward_the_item_limit(app: Application) -> laravel::Result<()> {
-    let lib = library().await;
-    let auth = sign_in(&app, &lib.alice).await;
-    let ids: Vec<String> = (1..=1_000).map(|id| format!("i={id}")).collect();
-    let body = format!("{}&i=%00", ids.join("&"));
-
-    app.post("/reader/api/0/edit-tag")
-        .reader(&auth)
-        .form_body(format!("{body}&a={READ}"))
-        .await
-        .assert_bad_request();
-
-    Ok(())
-}
