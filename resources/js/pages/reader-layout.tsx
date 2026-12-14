@@ -12,7 +12,7 @@ import { LoadedLibrary, sessionQuery, useFailedChange, useLibrary, useSignOut } 
 import { useStartedOver, useStartOver } from '../starting-over';
 import { signInAddress } from '../router';
 import { ALL, STARRED, type Stream } from '../stream';
-import { Button, BUTTON, Notice, PRIMARY, QUIET } from '../ui';
+import { Button, BUTTON, Notice, Notices, PRIMARY, QUIET } from '../ui';
 
 type Dialog = 'subscribe' | 'setup' | null;
 
@@ -106,28 +106,18 @@ export function ReaderLayout() {
                 tabIndex={-1}
                 className="min-w-0 bg-surface focus:outline-none max-md:flex-1 md:overflow-y-auto"
             >
-                {started.startedOver && (
-                    <Notice
-                        role="status"
-                        onDismiss={() => {
-                            started.dismiss();
-                            focusArticles();
-                        }}
-                    >
-                        Another account signed in from another tab, so this page started over. It now shows {email}.
-                    </Notice>
-                )}
-                {failed.message && (
-                    <Notice
-                        role="alert"
-                        onDismiss={() => {
-                            failed.dismiss();
-                            focusArticles();
-                        }}
-                    >
-                        {failed.message}
-                    </Notice>
-                )}
+                <Notices>
+                    {started.startedOver && (
+                        <Notice role="status" onDismiss={started.dismiss}>
+                            Another account signed in from another tab, so this page started over. It now shows {email}.
+                        </Notice>
+                    )}
+                    {failed.message && (
+                        <Notice role="alert" onDismiss={failed.dismiss}>
+                            {failed.message}
+                        </Notice>
+                    )}
+                </Notices>
                 {library ? (
                     <LoadedLibrary value={library}>
                         <Outlet />

@@ -152,7 +152,8 @@ test('a change made after another account signed in is refused, and the page sta
 
     await user.click(await star());
 
-    const notice = (await screen.findByText(/Another account signed in from another tab/)).closest('div');
+    // The notice takes the keyboard, and a screen reader says what it holds by its name.
+    const notice = await screen.findByRole('status', { name: /Another account signed in from another tab/ });
     expect(notice?.textContent).toContain('It now shows bob@example.org.');
     // The notice was there when the page loaded, so it takes the keyboard to be read out.
     await waitFor(() => expect(document.activeElement).toBe(notice));
