@@ -24,8 +24,13 @@ export default defineConfig({
     },
     publicDir: false,
     plugins: lazyPlugins(() => [react(), tailwindcss(), readerPages(), shellApart()]),
-    build: { outDir: 'dist', assetsDir: 'reader/assets' },
-    test: { include: ['resources/js/**/*.test.{ts,tsx}'], passWithNoTests: true },
+    // The page's policy has no `data:` source for fonts or images, so nothing is inlined.
+    build: { outDir: 'dist', assetsDir: 'reader/assets', assetsInlineLimit: 0 },
+    test: {
+        include: ['resources/js/**/*.test.{ts,tsx}'],
+        environment: 'jsdom',
+        setupFiles: ['resources/js/testing/setup.ts'],
+    },
     server: {
         host: '127.0.0.1',
         strictPort: true,

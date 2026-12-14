@@ -1,25 +1,16 @@
 import '../css/app.css';
+import '@fontsource/old-standard-tt/latin-400-italic.css';
+import '@fontsource-variable/hanken-grotesk/wght.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
-function Placeholder() {
-    return (
-        <main>
-            <h1>offprint</h1>
-            <p>
-                The web interface is being rebuilt. Native clients such as NetNewsWire and Newsboat sign in with an app
-                password.
-            </p>
-        </main>
-    );
-}
+import { applyStoredAccent } from './accent';
+import { createApp } from './root';
+import { reloadWhenRestored } from './starting-over';
+
+applyStoredAccent();
+reloadWhenRestored();
 
 const root = document.getElementById('app');
 
-if (root) {
-    createRoot(root).render(
-        <StrictMode>
-            <Placeholder />
-        </StrictMode>,
-    );
-}
+if (root) createRoot(root).render(<StrictMode>{createApp()}</StrictMode>);
