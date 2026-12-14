@@ -3,7 +3,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use super::optional_folder_name;
-use crate::actions::streams::{self, EntrySummary, Order, Scope, Selection, Window};
+use crate::actions::streams::{self, EntrySummary, Scope, Selection, Window};
 use crate::models::User;
 
 const PAGE_SIZE: usize = 50;
@@ -41,17 +41,13 @@ pub async fn index(
         (None, Some(name)) => Scope::Folder(name),
         (None, None) => Scope::All,
     };
-    let mut selection = Selection::of(scope);
-    if filters.starred {
-        selection = selection.starred(true);
-    }
-    if filters.unread {
-        selection = selection.read(false);
-    }
+    let selection = Selection {
+        scope,
+        unread: filters.unread,
+        starred: filters.starred,
+    };
     let window = Window {
-        order: Order::NewestFirst,
         since: None,
-        until: None,
         after: filters.after,
         limit: PAGE_SIZE,
     };

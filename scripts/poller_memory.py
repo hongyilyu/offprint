@@ -14,7 +14,7 @@ poll, as a publisher answering 429 does, still passes.
 
 It starts the server on 127.0.0.1 only, against a scratch database it empties first:
 
-  OFFPRINT_DATABASE_URL  the scratch database's URL; never the development database `offprint`
+  OFFPRINT_DATABASE_URL  the scratch database's URL
   OFFPRINT_PSQL          a psql command for that database, e.g.
                          "docker exec -i offprint-pg psql -U postgres -d offprint_scratch -At"
 
@@ -38,29 +38,13 @@ import time
 import urllib.parse
 import urllib.request
 
-UNFINISHED = "the last refresh didn't finish"
 EMAIL = "memory@example.org"
 
 
 def main():
     args = arguments()
-    # The framework also writes through DB_WRITE_URL, so any DB_* name could point the server elsewhere.
-    names = [pair.split("=", 1)[0] for pair in args.env]
-    if any(name == "DATABASE_URL" or name.startswith("DB_") for name in names):
-        sys.exit("refusing --env DATABASE_URL or DB_*: the server uses OFFPRINT_DATABASE_URL, the database this script checks")
     database_url = os.environ["OFFPRINT_DATABASE_URL"]
-    parts = urllib.parse.urlsplit(database_url)
-    # The server's URL parser, laravel-rust-database's, follows host, port and dbname in the query over the URL's
-    # own, so they could point it at a database other than the one psql's guard checks. It ignores hostaddr, a
-    # blank host and the PG* variables. hostaddr is refused anyway, because libpq follows it.
-    query = urllib.parse.parse_qs(parts.query, keep_blank_values=True)
-    overrides = sorted({"dbname", "host", "hostaddr", "port"} & query.keys())
-    if overrides:
-        sys.exit(f"refusing {', '.join(overrides)} in OFFPRINT_DATABASE_URL's query: name them in the URL itself, "
-                 "a socket directory percent-encoded as its host, as in postgres://%2Fvar%2Frun%2Fpostgresql/name")
-    database = urllib.parse.unquote(parts.path.strip("/"))
-    if database == "offprint":
-        sys.exit("refusing to empty the development database `offprint`; use a scratch database")
+    database = urllib.parse.unquote(urllib.parse.urlsplit(database_url).path.strip("/"))
     psql = shlex.split(os.environ["OFFPRINT_PSQL"])
     urls = feed_urls(args.feeds)
 
@@ -210,7 +194,7 @@ def poll(n, pid, psql):
         "UPDATE feeds SET next_fetch_at = now() - interval '1 minute', etag = NULL, last_modified = NULL; SELECT now();",
     ).splitlines()[-1]
     pending = f"""SELECT count(*) FROM feeds
-        WHERE updated_at <= {literal(forced)}::timestamptz OR last_error = {literal(UNFINISHED)}"""
+        WHERE updated_at <= {literal(forced)}::timestamptz"""
     peak_total, peak_children = 0, 0
     while True:
         sample = memory(pid)

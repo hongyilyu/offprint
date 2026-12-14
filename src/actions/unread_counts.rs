@@ -67,15 +67,14 @@ pub async fn for_user(user_id: i64) -> laravel::Result<UnreadCounts> {
 }
 
 /// The account's unread count for one feed it subscribes to.
-pub async fn for_feed(user_id: i64, feed_id: i64) -> laravel::Result<Count> {
-    let count = db::query!(
-        "SELECT COUNT(id) AS unread, MAX(first_seen_at) AS newest FROM account_entries
-         WHERE user_id = {user_id} AND feed_id = {feed_id} AND NOT is_read"
+pub async fn for_feed(user_id: i64, feed_id: i64) -> laravel::Result<i64> {
+    let unread = db::query!(
+        "SELECT COUNT(id) FROM account_entries WHERE user_id = {user_id} AND feed_id = {feed_id} AND NOT is_read"
     )
-    .select_one_as::<Count>()
+    .scalar::<i64>()
     .await?;
 
-    Ok(count.unwrap_or_default())
+    Ok(unread.unwrap_or_default())
 }
 
 impl Count {

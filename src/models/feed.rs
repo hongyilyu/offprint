@@ -19,12 +19,10 @@ pub struct Feed {
     pub last_error: Option<String>,
     pub failure_kind: Option<FailureKind>,
     pub failing_since: Option<Timestamp>,
-    /// When the feed's last refresh started or ended, whichever is later. Only a refresh writes it.
+    /// When the feed's last refresh ended. Only a refresh writes it.
     pub last_refresh_at: Option<Timestamp>,
-    /// When someone asked for a refresh that hasn't started yet: a reader pressing "Fetch now", or a new
-    /// subscriber while a refresh of the feed is claimed or its last one failed, unless that failed refresh
-    /// was the subscriber's own first fetch. A refresh clears it as it starts and again as it ends, and
-    /// while it's set the next tick refreshes the feed.
+    /// When a reader pressed "Fetch now" for a refresh that hasn't ended yet. A refresh clears it as it ends,
+    /// and while it's set the next tick refreshes the feed.
     pub refresh_requested_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -37,23 +35,16 @@ impl Feed {
 }
 
 /// What kind of failure a feed's last refresh had, which a reader is told in fixed words, while
-/// `last_error` keeps the full reason, in the network's or the publisher's words, for the operator. A
-/// refresh that's running, or whose process stopped, is `Unfinished`.
+/// `last_error` keeps the full reason, in the network's or the publisher's words, for the operator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, db::Json)]
 #[serde(rename_all = "snake_case")]
 pub enum FailureKind {
-    Unfinished,
-    InvalidUrl,
-    NotHttp,
     PrivateHost,
-    TooManyRedirects,
     Status(u16),
     TooLarge,
     TimedOut,
     Unreachable,
     NotAFeed,
-    ParseTimedOut,
-    ParsedTooLarge,
     ParseFailed,
     NotStored,
     /// Any kind a newer build recorded while deployments overlap, whatever its shape.

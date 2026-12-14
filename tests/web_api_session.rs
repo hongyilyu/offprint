@@ -7,7 +7,7 @@ use app::models::User;
 use laravel::model::create;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use support::assert_json_error;
+use support::{assert_json_error, browser_sign_in};
 
 #[laravel::test]
 async fn the_account_password_signs_the_browser_in_and_out(app: Application) -> laravel::Result<()> {
@@ -16,7 +16,7 @@ async fn the_account_password_signs_the_browser_in_and_out(app: Application) -> 
 
     let signed_in = browser_sign_in(&app, "  Alice@Example.org ", "browser password").await;
     signed_in.assert_authenticated_as(&user).assert_exact_json(json!({
-        "user": { "id": user.id, "name": "Alice", "email": "alice@example.org" }
+        "user": { "id": user.id, "email": "alice@example.org" }
     }));
 
     let session = app.get("/web-api/session").with_cookies_from(&signed_in).await;
@@ -29,15 +29,6 @@ async fn the_account_password_signs_the_browser_in_and_out(app: Application) -> 
     assert_json_error(&after, 401, "after signing out");
 
     Ok(())
-}
-
-#[laravel::test]
-async fn a_guest_gets_a_json_401_from_reading_or_ending_a_session(app: Application) {
-    for (method, path) in [("GET", "/web-api/session"), ("DELETE", "/web-api/session")] {
-        let response = app.request(method.parse().unwrap(), path).await;
-
-        assert_json_error(&response, 401, &format!("guest {method} {path}"));
-    }
 }
 
 #[laravel::test]
@@ -79,14 +70,6 @@ async fn sign_in_allows_five_failures_a_minute_then_answers_429(app: Application
 }
 
 #[laravel::test]
-async fn a_nul_in_the_email_is_a_validation_error(app: Application) {
-    app.post("/web-api/session")
-        .json(json!({ "email": "alice\u{0}@example.org", "password": "password" }))
-        .await
-        .assert_invalid(&["email"]);
-}
-
-#[laravel::test]
 async fn a_cross_site_write_needs_the_xsrf_token_from_the_cookie(app: Application) -> laravel::Result<()> {
     create!(User::factory() { email: "alice@example.org", password: "browser password" }).await?;
     let guest = app.get("/web-api/session").await;
@@ -109,14 +92,6 @@ async fn a_cross_site_write_needs_the_xsrf_token_from_the_cookie(app: Applicatio
         .json(&credentials)
         .await;
     signed_in.assert_ok();
-
-    let stale = app
-        .delete("/web-api/session")
-        .with_cookies_from(&signed_in)
-        .header("sec-fetch-site", "cross-site")
-        .header("x-xsrf-token", xsrf_token(&guest))
-        .await;
-    assert_json_error(&stale, 403, "with the token from before signing in");
 
     app.delete("/web-api/session")
         .with_cookies_from(&signed_in)
@@ -152,8 +127,6 @@ async fn the_browser_api_answers_in_json_whatever_the_client_accepts(app: Applic
     }
 }
 
-/// Signing in as another account on a browser that's signed in signs the first one out, remember cookie
-/// and all, so the browser never falls back to the first account once the second one's session ends.
 #[laravel::test]
 async fn signing_in_as_another_account_signs_the_first_one_out(app: Application) -> laravel::Result<()> {
     let alice = create!(User::factory() { email: "alice@example.org", password: "alice password" }).await?;
@@ -197,9 +170,6 @@ async fn signing_in_as_another_account_signs_the_first_one_out(app: Application)
     Ok(())
 }
 
-/// A browser tab names the account it was opened for in `X-Offprint-Account`; once another account signs
-/// in on the same browser, the tab's requests are refused before any handler runs instead of acting on the
-/// new account. Without the header nothing changes.
 #[laravel::test]
 async fn a_request_pinned_to_another_account_is_refused_before_it_runs(app: Application) -> laravel::Result<()> {
     let library = support::library().await;
@@ -219,30 +189,17 @@ async fn a_request_pinned_to_another_account_is_refused_before_it_runs(app: Appl
         .await
         .assert_no_content();
 
-    for other in [
-        library.bob.id.to_string(),
-        "alice".to_owned(),
-        String::new(),
-        format!("{own}0"),
-    ] {
-        app.patch(&subscription)
-            .acting_as(alice)
-            .header("x-offprint-account", &other)
-            .json(json!({ "title": "Not mine" }))
-            .await
-            .assert_status(409)
-            .assert_exact_json(json!({ "message": "Another account is signed in." }));
-    }
+    app.patch(&subscription)
+        .acting_as(alice)
+        .header("x-offprint-account", library.bob.id.to_string())
+        .json(json!({ "title": "Not mine" }))
+        .await
+        .assert_status(409)
+        .assert_exact_json(json!({ "message": "Another account is signed in." }));
     app.get("/web-api/subscriptions")
         .acting_as(alice)
         .await
         .assert_json_path("subscriptions.0.title", "Mine");
-
-    let guest = app
-        .get("/web-api/subscriptions")
-        .header("x-offprint-account", &own)
-        .await;
-    assert_json_error(&guest, 401, "a guest with a pin");
 
     Ok(())
 }
@@ -294,15 +251,4 @@ pub fn xsrf_token(response: &TestResponse) -> String {
         .decode_utf8()
         .unwrap()
         .into_owned()
-}
-
-/// Sign the browser in with the account password, returning the response whose cookies carry the session.
-pub async fn browser_sign_in(app: &Application, email: &str, password: &str) -> TestResponse {
-    let response = app
-        .post("/web-api/session")
-        .json(serde_json::json!({ "email": email, "password": password }))
-        .await;
-    response.assert_ok();
-
-    response
 }

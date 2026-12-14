@@ -22,7 +22,6 @@ pub struct FolderCount {
 #[laravel::input]
 #[validate(authenticated)]
 pub struct FolderChange {
-    #[validate(required)]
     name: String,
 }
 
@@ -56,14 +55,14 @@ pub async fn update(
     }
 }
 
-/// Delete a folder, leaving its subscriptions unfiled.
+/// Delete a folder, leaving its subscriptions unfiled. One the account doesn't have is already gone.
 pub async fn destroy(
     Authenticated(user): Authenticated<User>,
     Params(name): Params<String>,
 ) -> laravel::Result<NoContent> {
-    let name = FolderName::parse(&name).or_abort(404)?;
-    let deleted = folders::delete(user.id, &[name]).await?;
-    laravel::abort_unless(deleted > 0, 404)?;
+    if let Some(name) = FolderName::parse(&name) {
+        folders::delete(user.id, &name).await?;
+    }
 
     Ok(NoContent)
 }

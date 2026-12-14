@@ -5,7 +5,7 @@ import { screen, within } from '@testing-library/react';
 export const PLANNER = 'Why the planner ignored your partial index';
 export const RYE = 'Week 41: a rye that finally rose';
 export const EXPLAIN = 'Reading EXPLAIN output without guessing';
-export const BOB = { id: 2, name: 'Bob', email: 'bob@example.org' };
+export const BOB = { id: 2, email: 'bob@example.org' };
 
 export const star = (title = PLANNER) => screen.findByRole('button', { name: `Star: ${title}` });
 export const starred = async (title = PLANNER) => (await star(title)).getAttribute('aria-pressed') === 'true';

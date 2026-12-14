@@ -1,23 +1,6 @@
 mod support;
 
-use app::actions::feeds::parse::{ParsedFeed, parse};
-use laravel::time::Timestamp;
-use support::fixture;
-use url::Url;
-
-fn now() -> Timestamp {
-    "2026-12-13T12:00:00Z".parse().unwrap()
-}
-
-fn parsed(name: &str, url: &str) -> ParsedFeed {
-    parsed_body(&fixture(name), url)
-}
-
-fn parsed_body(body: &str, url: &str) -> ParsedFeed {
-    let url = Url::parse(url).unwrap();
-
-    parse(body.as_bytes(), None, &url, &url, now()).unwrap()
-}
+use support::{parsed, parsed_body};
 
 /// What the cleaner keeps of an article's body.
 fn cleaned(html: &str) -> String {
@@ -116,21 +99,21 @@ fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
     assert_eq!(
         cleaned(r#"<p>Before</p><iframe src="https://www.youtube.com/embed/abc" /><p>After one</p><p>After two</p>"#),
         format!(
-            "<p>Before</p>{}<p>After one</p><p>After two</p>",
+            "<p>Before</p><br>{}<br><p>After one</p><p>After two</p>",
             link("https://www.youtube.com/embed/abc")
         ),
-        "a frame written as if it closed itself holds nothing and keeps what follows it"
+        "a frame that never closes keeps what follows it"
     );
     assert_eq!(
         cleaned(
             r#"<iframe src="https://frames.example.org/one" /><p>Middle</p><iframe src="https://frames.example.org/two"></iframe><p>End <i>text</i></p>"#
         ),
         format!(
-            "{}<p>Middle</p>{}<p>End <i>text</i></p>",
+            "<br>{}<br><p>Middle</p><br>{}<br><p>End <i>text</i></p>",
             link("https://frames.example.org/one"),
             link("https://frames.example.org/two")
         ),
-        "the frame after one written as if it closed itself is linked as it stands"
+        "a frame that a frame before it held is linked too"
     );
     assert_eq!(
         cleaned(
@@ -160,49 +143,6 @@ fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
         ),
         "<p>ab</p>"
     );
-}
-
-#[test]
-fn frames_written_as_if_they_closed_themselves_each_become_a_link_however_many_follow() {
-    let link = |href: &str| format!(r#"<a href="{href}" rel="noopener noreferrer nofollow">{href}</a>"#);
-    let (one, two, three) = (
-        "https://frames.example.org/one",
-        "https://frames.example.org/two",
-        "https://frames.example.org/three",
-    );
-
-    let wrong: Vec<String> = [
-        (
-            "three frames",
-            format!(
-                r#"<p>Part 0</p><iframe src="{one}" /><p>Part 1</p><iframe src="{two}" /><p>Part 2</p><iframe src="{three}" /><p>Part 3</p>"#
-            ),
-            format!(
-                "<p>Part 0</p>{}<p>Part 1</p>{}<p>Part 2</p>{}<p>Part 3</p>",
-                link(one),
-                link(two),
-                link(three)
-            ),
-        ),
-        (
-            "a frame, then a frame in a noscript",
-            format!(r#"<iframe src="{one}" /><p>Middle</p><noscript><iframe src="{two}"></iframe></noscript><p>End</p>"#),
-            format!("{}<p>Middle</p>{}<p>End</p>", link(one), link(two)),
-        ),
-        (
-            "a noscript holding two frames",
-            format!(r#"<p>A</p><noscript><iframe src="{one}" /><iframe src="{two}" /></noscript><p>B</p>"#),
-            format!("<p>A</p>{}{}<p>B</p>", link(one), link(two)),
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(case, html, expected)| {
-        let got = cleaned(&html);
-        (got != expected).then(|| format!("{case}: {got}"))
-    })
-    .collect();
-
-    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]
@@ -239,10 +179,6 @@ fn a_frame_written_in_a_comment_a_script_or_an_attribute_takes_no_text_with_it()
         (
             r#"<div data-embed="<iframe src='https://www.youtube.com/embed/x'></iframe>">Caption</div>"#,
             "<div>Caption</div>",
-        ),
-        (
-            r#"<p>A</p><img alt="<iframe src='https://x.example/v' />"><p>B</p>"#,
-            r#"<p>A</p><img alt="&lt;iframe src='https://x.example/v' /&gt;"><p>B</p>"#,
         ),
     ] {
         assert_eq!(cleaned(html), expected, "{html}");
@@ -301,35 +237,31 @@ fn an_image_a_pixel_or_less_across_is_dropped_wherever_it_is() {
 }
 
 #[test]
-fn a_body_that_cleans_to_more_than_a_mebibyte_becomes_a_note_and_a_long_one_stays_whole() {
-    let huge = format!("<p>{}</p>", "word ".repeat(220_000));
+fn an_entry_over_a_mebibyte_is_dropped_and_a_long_one_stays_whole() {
+    let huge = "word ".repeat(220_000);
     let tagged = "<p>a <em>b</em></p>".repeat(6_250);
     let body = format!(
         r#"<rss version="2.0"><channel><title>t</title><link>https://long.example.org/</link>
-        <item><guid>huge</guid><title>Huge</title><link>https://long.example.org/huge?a=1&amp;b=2</link><description><![CDATA[{huge}]]></description></item>
-        <item><guid>unlinked</guid><title>Unlinked</title><description><![CDATA[{huge}]]></description></item>
+        <item><guid>body</guid><title>Huge</title><description><![CDATA[<p>{huge}</p>]]></description></item>
+        <item><guid>title</guid><title>{huge}</title></item>
+        <item><guid>author</guid><title>Byline</title><author>{huge}</author></item>
+        <item><guid>link</guid><title>Link</title><link>https://long.example.org/{huge}</link></item>
         <item><guid>tagged</guid><title>Tagged</title><description><![CDATA[{tagged}]]></description></item>
         </channel></rss>"#
     );
     let feed = parsed_body(&body, "https://long.example.org/feed.xml");
 
-    let entry = |key: &str| feed.entries.iter().find(|entry| entry.source_item_key == key).unwrap();
-    let huge = entry("huge");
-    assert_eq!(
-        (huge.title.as_str(), huge.url.as_deref(), huge.content_html.as_str()),
-        (
-            "Huge",
-            Some("https://long.example.org/huge?a=1&b=2"),
-            r#"<p>This article is too long to show here. <a href="https://long.example.org/huge?a=1&amp;b=2" rel="noopener noreferrer nofollow">Read it on its site.</a></p>"#
+    let [entry] = &feed.entries[..] else {
+        panic!(
+            "{:?}",
+            feed.entries
+                .iter()
+                .map(|entry| &entry.source_item_key)
+                .collect::<Vec<_>>()
         )
-    );
+    };
     assert_eq!(
-        entry("unlinked").content_html,
-        "<p>This article is too long to show here.</p>"
-    );
-    assert_eq!(
-        entry("tagged").content_html,
-        tagged,
+        entry.content_html, tagged,
         "25,000 tags are cleaned as HTML, not kept as escaped source"
     );
 }

@@ -20,7 +20,6 @@ pub struct StreamRead {
     starred: bool,
     #[serde(default)]
     all: bool,
-    #[validate(required)]
     cutoff: Timestamp,
 }
 
@@ -32,7 +31,7 @@ pub async fn store(
     let selection = match (input.feed, folder, input.starred, input.all) {
         (Some(feed_id), None, false, false) => Selection::of(Scope::Feed(feed_id)),
         (None, Some(name), false, false) => Selection::of(Scope::Folder(name)),
-        (None, None, true, false) => Selection::of(Scope::All).starred(true),
+        (None, None, true, false) => Selection::of(Scope::All).starred(),
         (None, None, false, true) => Selection::of(Scope::All),
         _ => invalid!(all => "Name one stream to mark read: a feed, a folder, the starred page, or all."),
     };

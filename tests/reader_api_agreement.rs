@@ -96,7 +96,6 @@ async fn every_scope_counts_lists_and_marks_the_same_unread_entries(app: Applica
             .as_array()
             .unwrap()
             .iter()
-            .filter(|tag| tag["type"] == "folder")
             .map(|tag| tag["id"].as_str().unwrap().to_owned())
             .collect::<Vec<_>>();
         let mut scopes: Vec<(String, Option<i64>)> = feeds

@@ -14,7 +14,6 @@ use app::models::{Entry, FailureKind, Feed};
 use laravel::http::client::{self, HttpFake};
 use laravel::process::{self, FakeResult, Invocation, ProcessFake};
 use laravel::testing::prelude::*;
-use laravel::time::Timestamp;
 use support::{due_feed, entries_of, fixture, parser, refresh, reload, rss};
 use url::Url;
 
@@ -409,12 +408,12 @@ async fn a_parser_child_that_cant_start_answers_too_much_runs_too_long_or_stops_
         (
             verbose,
             "the parsed feed is larger than 20 MiB",
-            FailureKind::ParsedTooLarge,
+            FailureKind::ParseFailed,
         ),
         (
             slow,
             "the feed took more than 10 seconds to parse",
-            FailureKind::ParseTimedOut,
+            FailureKind::ParseFailed,
         ),
         (
             stopped,
@@ -466,19 +465,46 @@ async fn the_parser_child_gets_the_body_on_stdin_and_none_of_the_servers_environ
     Ok(())
 }
 
-/// The poller starts its parser child with none of its own environment, so the child starts as
-/// production with neither `APP_KEY` nor `APP_URL`, and must still parse.
-#[test]
-fn the_feed_parser_child_parses_in_production_without_the_servers_settings() {
-    let url = Url::parse("https://example.org/feed.xml").unwrap();
-    let body = r#"<rss version="2.0"><channel><title>Example</title>
-        <item><guid>hello</guid><title>Hello</title><link>https://example.org/hello</link></item></channel></rss>"#;
-    let run = run_parser(child::request(body.as_bytes(), None, &url, &url, Timestamp::now()));
+/// A soft and hard limit as `/proc/<pid>/limits` lists them, such as `["10", "11"]` for `Max cpu time`.
+fn limit(limits: &str, name: &str) -> Vec<String> {
+    limits
+        .lines()
+        .find_map(|line| line.strip_prefix(name))
+        .map_or_else(Vec::new, |values| {
+            values.split_whitespace().take(2).map(str::to_owned).collect()
+        })
+}
 
-    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.errors));
-    let parsed: Result<parse::ParsedFeed, String> = serde_json::from_slice(&run.output).unwrap();
-    let titles: Vec<String> = parsed.unwrap().entries.into_iter().map(|entry| entry.title).collect();
-    assert_eq!(titles, ["Hello"]);
+#[test]
+fn the_parser_child_limits_its_cpu_time_and_memory_and_dumps_no_core_before_it_reads_a_body() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_offprint"))
+        .arg("feeds:parse")
+        .current_dir("/")
+        .env_clear()
+        .envs(PARSER_ENV)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut limits = String::new();
+    while std::time::Instant::now() < deadline && limit(&limits, "Max cpu time")[..] != ["10", "11"] {
+        limits = std::fs::read_to_string(format!("/proc/{}/limits", child.id())).unwrap_or_default();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    drop(child.stdin.take());
+    let _ = child.kill();
+    child.wait().unwrap();
+
+    assert_eq!(limit(&limits, "Max cpu time"), ["10", "11"], "{limits}");
+    assert_eq!(limit(&limits, "Max core file size"), ["0", "0"], "{limits}");
+    let data = limit(&limits, "Max data size");
+    let bytes: u64 = data[0].parse().unwrap();
+    assert!(
+        data[0] == data[1] && (256 << 20..512 << 20).contains(&bytes),
+        "a child maps what it maps once started plus 256 MiB: {limits}"
+    );
 }
 
 /// A feed as large as the biggest real ones, with the markup real entries hold.
@@ -526,8 +552,8 @@ async fn an_ordinary_large_feed_parses_through_the_real_child_unchanged(app: App
     Ok(())
 }
 
-/// Every body in a directory of real feeds, such as the Stage 5 corpus, parses through the real child
-/// as it does in this process. The corpus isn't checked in, so this runs only when named:
+/// Every body in a directory of real feeds parses through the real child as it does in this process.
+/// The corpus isn't checked in, so this runs only when named:
 /// `OFFPRINT_FEED_CORPUS=<dir> cargo test --test feed_parser_child -- --ignored real_feeds`.
 #[laravel::test]
 #[ignore = "needs OFFPRINT_FEED_CORPUS, a directory of real feed bodies"]

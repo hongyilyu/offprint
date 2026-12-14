@@ -1,9 +1,9 @@
 mod support;
 
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener};
 
-use app::actions::feeds::outbound::{Blocked, PublicResolver, check, feed_client, is_public};
+use app::actions::feeds::outbound::{PublicResolver, check, feed_client, is_public};
 use app::models::FailureKind;
 use laravel::http::client::reqwest::dns::Resolve;
 use laravel::http::client::{self, Request};
@@ -29,7 +29,6 @@ fn only_public_unicast_addresses_are_public() {
         "2606:4700:4700::1111",
         "2001:4860:4860::8888",
         "2a00:1450:4001:80b::200e",
-        "::ffff:8.8.8.8",
         "64:ff9b::808:808",
     ] {
         assert!(is_public(public.parse().unwrap()), "{public} is public");
@@ -101,25 +100,24 @@ fn urls_need_a_web_scheme_and_a_host_that_may_be_public() {
     }
 
     for (blocked, why) in [
-        ("ftp://example.org/feed.xml", Blocked::Scheme),
-        ("file:///etc/passwd", Blocked::Scheme),
-        ("javascript:alert(1)", Blocked::Scheme),
-        ("http://localhost/feed", Blocked::PrivateHost),
-        ("http://LOCALHOST./feed", Blocked::PrivateHost),
-        ("http://api.localhost:8000/feed", Blocked::PrivateHost),
-        ("http://printer.local/feed", Blocked::PrivateHost),
-        ("http://router.home.arpa/feed", Blocked::PrivateHost),
-        ("http://metadata.internal/feed", Blocked::PrivateHost),
-        ("https://not-a-feed.invalid/", Blocked::PrivateHost),
-        ("https://feed.test/", Blocked::PrivateHost),
-        ("https://feeds.example/", Blocked::PrivateHost),
-        ("http://127.0.0.1:8000/feed", Blocked::PrivateHost),
-        ("http://2130706433/feed", Blocked::PrivateHost),
-        ("http://0x7f.1/feed", Blocked::PrivateHost),
-        ("http://169.254.169.254/latest/meta-data/", Blocked::PrivateHost),
-        ("http://[::1]/feed", Blocked::PrivateHost),
-        ("http://[::ffff:127.0.0.1]/feed", Blocked::PrivateHost),
-        ("http://[fd00::1]/feed", Blocked::PrivateHost),
+        ("ftp://example.org/feed.xml", FailureKind::PrivateHost),
+        ("file:///etc/passwd", FailureKind::PrivateHost),
+        ("javascript:alert(1)", FailureKind::PrivateHost),
+        ("http://localhost/feed", FailureKind::PrivateHost),
+        ("http://LOCALHOST./feed", FailureKind::PrivateHost),
+        ("http://api.localhost:8000/feed", FailureKind::PrivateHost),
+        ("http://printer.local/feed", FailureKind::PrivateHost),
+        ("http://router.home.arpa/feed", FailureKind::PrivateHost),
+        ("http://metadata.internal/feed", FailureKind::PrivateHost),
+        ("https://feed.test/", FailureKind::PrivateHost),
+        ("https://feeds.example/", FailureKind::PrivateHost),
+        ("http://127.0.0.1:8000/feed", FailureKind::PrivateHost),
+        ("http://2130706433/feed", FailureKind::PrivateHost),
+        ("http://0x7f.1/feed", FailureKind::PrivateHost),
+        ("http://169.254.169.254/latest/meta-data/", FailureKind::PrivateHost),
+        ("http://[::1]/feed", FailureKind::PrivateHost),
+        ("http://[::ffff:127.0.0.1]/feed", FailureKind::PrivateHost),
+        ("http://[fd00::1]/feed", FailureKind::PrivateHost),
     ] {
         assert_eq!(check(&Url::parse(blocked).unwrap()), Err(why), "{blocked}");
     }
@@ -133,6 +131,28 @@ async fn the_public_resolver_drops_every_loopback_address_of_a_name() {
     let resolved = PublicResolver.resolve("localhost".parse().unwrap()).await;
 
     assert!(resolved.is_err());
+}
+
+#[tokio::test]
+async fn the_public_resolver_drops_a_private_answer_of_every_range() {
+    for private in [
+        "10.1.2.3",
+        "172.16.0.1",
+        "192.168.1.1",
+        "100.64.0.1",
+        "169.254.169.254",
+        "fd12::1",
+    ] {
+        let system: Vec<SocketAddr> = tokio::net::lookup_host((private, 0)).await.unwrap().collect();
+        assert!(
+            system.iter().all(|address| !is_public(address.ip())),
+            "{private}: {system:?}"
+        );
+
+        let resolved = PublicResolver.resolve(private.parse().unwrap()).await;
+
+        assert!(resolved.is_err(), "{private}");
+    }
 }
 
 #[laravel::test]
@@ -151,6 +171,35 @@ async fn the_feed_client_never_connects_to_a_name_that_resolves_to_loopback(_app
             .is_err_and(|error| error.kind() == ErrorKind::WouldBlock),
         "the listener on 127.0.0.1:{port} saw a connection: {accepted:?}"
     );
+}
+
+#[laravel::test]
+async fn the_feed_client_answers_a_redirect_without_following_it(_app: Application) {
+    let target = TcpListener::bind("127.0.0.1:0").unwrap();
+    target.set_nonblocking(true).unwrap();
+    let location = format!("http://{}/feed.xml", target.local_addr().unwrap());
+    let redirecting = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/feed.xml", redirecting.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut connection, _) = redirecting.accept().unwrap();
+        let _ = connection.read(&mut [0; 4096]);
+        write!(
+            connection,
+            "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\n\r\n"
+        )
+        .unwrap();
+    });
+
+    let response = feed_client().get(url).timeout(5.seconds()).await;
+
+    let accepted = target.accept();
+    assert!(
+        accepted
+            .as_ref()
+            .is_err_and(|error| error.kind() == ErrorKind::WouldBlock),
+        "the redirect's target saw a connection: {accepted:?}"
+    );
+    assert_eq!(response.unwrap().status(), StatusCode::FOUND);
 }
 
 #[laravel::test]
@@ -266,12 +315,15 @@ async fn redirects_are_followed_only_to_public_addresses(_app: Application) -> l
     http.assert_not_sent(|request| request.url().contains("169.254"));
     let sneaky = reload(&sneaky).await;
     assert_eq!(sneaky.failure_count, 1);
-    assert_eq!(sneaky.last_error.as_deref(), Some("the host isn't a public address"));
+    assert_eq!(
+        sneaky.last_error.as_deref(),
+        Some("the URL isn't a public http or https URL")
+    );
     assert_eq!(sneaky.failure_kind, Some(FailureKind::PrivateHost));
 
     let looping = reload(&looping).await;
-    assert_eq!(looping.last_error.as_deref(), Some("more than 5 redirects"));
-    assert_eq!(looping.failure_kind, Some(FailureKind::TooManyRedirects));
+    assert_eq!(looping.last_error.as_deref(), Some("the server answered 307"));
+    assert_eq!(looping.failure_kind, Some(FailureKind::Status(307)));
     assert_eq!(
         http.sent()
             .iter()

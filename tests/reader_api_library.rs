@@ -6,29 +6,7 @@ use laravel::testing::prelude::*;
 use support::{ReaderRequest, set_state, sign_in};
 
 #[laravel::test]
-async fn user_info_describes_the_signed_in_account(app: Application) -> laravel::Result<()> {
-    let user = create!(User::factory() { name: "Alice", email: "alice@example.org" }).await?;
-    let auth = sign_in(&app, &user).await;
-
-    let id = user.id.to_string();
-    app.get("/reader/api/0/user-info?output=json")
-        .reader(&auth)
-        .await
-        .assert_ok()
-        .assert_exact_json(json!({
-            "userId": id,
-            "userName": "Alice",
-            "userProfileId": id,
-            "userEmail": "alice@example.org",
-        }));
-
-    app.get("/reader/api/0/user-info").await.assert_unauthorized();
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn tag_list_shows_the_states_and_every_folder_of_the_account(app: Application) -> laravel::Result<()> {
+async fn tag_list_shows_every_folder_of_the_account(app: Application) -> laravel::Result<()> {
     let alice = User::factory().create().await?;
     let bob = User::factory().create().await?;
     create!(Folder {
@@ -58,11 +36,9 @@ async fn tag_list_shows_the_states_and_every_folder_of_the_account(app: Applicat
         .await
         .assert_ok()
         .assert_exact_json(json!({ "tags": [
-            { "id": "user/-/state/com.google/starred" },
-            { "id": "user/-/state/com.google/reading-list" },
-            { "id": "user/-/label/Daily News", "type": "folder" },
-            { "id": "user/-/label/Empty", "type": "folder" },
-            { "id": "user/-/label/Tech", "type": "folder" },
+            { "id": "user/-/label/Daily News" },
+            { "id": "user/-/label/Empty" },
+            { "id": "user/-/label/Tech" },
         ]}));
 
     app.get("/reader/api/0/tag/list").await.assert_unauthorized();
@@ -116,7 +92,7 @@ async fn subscription_list_shows_the_accounts_own_titles_and_folders(app: Applic
         .reader(&auth)
         .await
         .assert_ok()
-        .assert_header("content-type", "application/json; charset=UTF-8")
+        .assert_header("content-type", "application/json")
         .assert_exact_json(json!({ "subscriptions": [
             {
                 "id": format!("feed/{}", news.id),
@@ -124,7 +100,6 @@ async fn subscription_list_shows_the_accounts_own_titles_and_folders(app: Applic
                 "categories": [],
                 "url": news.url,
                 "htmlUrl": "",
-                "iconUrl": "",
             },
             {
                 "id": format!("feed/{}", blog.id),
@@ -132,7 +107,6 @@ async fn subscription_list_shows_the_accounts_own_titles_and_folders(app: Applic
                 "categories": [{ "id": "user/-/label/Tech", "label": "Tech" }],
                 "url": "https://example.org/feed.xml?format=rss",
                 "htmlUrl": "https://example.org/",
-                "iconUrl": "",
             },
         ]}));
 

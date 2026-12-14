@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use app::actions::app_passwords;
+use app::actions::feeds::parse::{ParsedFeed, parse};
 use app::actions::feeds::{self, child};
 use app::models::{Entry, Feed, Folder, Subscription, User};
 use laravel::db;
@@ -8,18 +9,34 @@ use laravel::model::create;
 use laravel::process::{self, Invocation, ProcessFake};
 use laravel::testing::prelude::*;
 use laravel::testing::{TestRequest, TestResponse};
+use laravel::time::Timestamp;
 use serde_json::Value;
+use url::Url;
 
 pub const FORM: &str = "application/x-www-form-urlencoded";
 pub const READING_LIST: &str = "user/-/state/com.google/reading-list";
 pub const READ: &str = "user/-/state/com.google/read";
 pub const STARRED: &str = "user/-/state/com.google/starred";
-/// The content security policy on every Reader API answer.
-pub const POLICY: &str = "default-src 'none'; frame-ancestors 'none'; sandbox";
 
 /// A feed body from tests/fixtures/feeds.
 pub fn fixture(name: &str) -> String {
     std::fs::read_to_string(format!("{}/tests/fixtures/feeds/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+/// The parser's clock in the parse tests.
+pub fn now() -> Timestamp {
+    "2026-12-13T12:00:00Z".parse().unwrap()
+}
+
+/// A fixture feed as the parse child would read it from `url`.
+pub fn parsed(name: &str, url: &str) -> ParsedFeed {
+    parsed_body(&fixture(name), url)
+}
+
+pub fn parsed_body(body: &str, url: &str) -> ParsedFeed {
+    let url = Url::parse(url).unwrap();
+
+    parse(body.as_bytes(), None, &url, &url, now()).unwrap()
 }
 
 /// Assert the exact `OK` text body Newsboat needs.
@@ -30,13 +47,9 @@ pub fn assert_ok_body(response: &TestResponse) {
     assert_eq!(response.text().as_bytes(), b"OK");
 }
 
-/// Assert the Reader API's plain-text 400, with the policy every Reader API answer carries.
+/// Assert the Reader API's 400, naming the request that got another answer.
 pub fn assert_bad_request(response: &TestResponse, request: &str) {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{request}");
-    response
-        .assert_header("content-type", "text/plain; charset=UTF-8")
-        .assert_header("content-security-policy", POLICY);
-    assert_eq!(response.text(), "Bad Request!", "{request}");
 }
 
 /// Sign a native client in for the user through ClientLogin with a new app password, returning the `Auth` token.
@@ -59,20 +72,16 @@ pub async fn client_login(app: &Application, body: impl Into<String>) -> String 
     auth_of(&response)
 }
 
-/// The `Auth` token of a successful ClientLogin, whose body must be exactly `SID=<a>\nLSID=null\nAuth=<a>\n`.
+/// The `Auth` token of a successful ClientLogin, whose body must be exactly `Auth=<a>\n`.
 pub fn auth_of(response: &TestResponse) -> String {
     response.assert_ok();
     let body = response.text();
-    let auth = body
-        .strip_prefix("SID=")
-        .unwrap()
-        .split('\n')
-        .next()
-        .unwrap()
-        .to_owned();
-    assert_eq!(body, format!("SID={auth}\nLSID=null\nAuth={auth}\n"));
 
-    auth
+    body.strip_prefix("Auth=")
+        .unwrap()
+        .strip_suffix('\n')
+        .unwrap()
+        .to_owned()
 }
 
 /// Fetch the write token `T` for an auth token.
@@ -103,6 +112,20 @@ impl ReaderRequest for TestRequest {
     fn form_body(self, body: impl Into<String>) -> Self {
         self.header("content-type", FORM).body(body.into())
     }
+}
+
+#[derive(Debug, PartialEq, Eq, db::FromRow)]
+pub struct State {
+    pub is_read: bool,
+    pub is_starred: bool,
+}
+
+/// The read and starred state stored for the account's entry, if any.
+pub async fn state(user: &User, entry: &Entry) -> Option<State> {
+    db::query!("SELECT is_read, is_starred FROM entry_states WHERE user_id = {user.id} AND entry_id = {entry.id}")
+        .select_one_as()
+        .await
+        .unwrap()
 }
 
 /// Alice reads "Example Blog" in folder Tech, with items 1-5
@@ -262,9 +285,7 @@ impl<'a> Client<'a> {
         let response = self
             .post("subscription/quickadd", format!("quickadd={encoded_url}"))
             .await;
-        response
-            .assert_ok()
-            .assert_header("content-type", "application/json; charset=UTF-8");
+        response.assert_ok().assert_header("content-type", "application/json");
 
         response.json()
     }
@@ -291,7 +312,6 @@ impl<'a> Client<'a> {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|tag| tag["type"] == "folder")
             .map(|tag| tag["id"].as_str().unwrap().to_owned())
             .collect()
     }
@@ -378,4 +398,15 @@ pub fn assert_json_error(response: &TestResponse, status: u16, context: &str) {
     assert_eq!(response.status().as_u16(), status, "{context}: {}", response.text());
     assert_eq!(response.header("content-type"), Some("application/json"), "{context}");
     assert!(response.json()["message"].is_string(), "{context}: {}", response.text());
+}
+
+/// Sign the browser in with the account password, returning the response whose cookies carry the session.
+pub async fn browser_sign_in(app: &Application, email: &str, password: &str) -> TestResponse {
+    let response = app
+        .post("/web-api/session")
+        .json(json!({ "email": email, "password": password }))
+        .await;
+    response.assert_ok();
+
+    response
 }

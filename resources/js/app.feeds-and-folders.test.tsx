@@ -30,6 +30,22 @@ test("subscribing shows the server's refusal on the field it is about, then open
     expect(screen.getByText('Waiting for the first fetch.')).toBeTruthy();
 });
 
+test("All articles is read again after subscribing, so it lists the new feed's articles", async () => {
+    const server = fakeServer();
+    const { user } = openApp('/');
+    expect(await screen.findByText(PLANNER)).toBeTruthy();
+
+    await user.click(await screen.findByRole('button', { name: 'Subscribe to a feed' }));
+    const form = await dialog('Subscribe to a feed');
+    await user.type(form.getByLabelText('Feed address'), 'https://feeds.test/new.xml');
+    server.state.entries.push({ ...server.state.entries[0], id: 95, feed_id: 4, title: 'From the new feed' });
+    await user.click(form.getByRole('button', { name: 'Subscribe' }));
+    expect(await heading('https://feeds.test/new.xml')).toBeTruthy();
+    await user.click(sidebar().getByRole('link', { name: /^All articles/ }));
+
+    expect(await screen.findByText('From the new feed')).toBeTruthy();
+});
+
 test('a folder the account has can be picked from the list with the keyboard', async () => {
     const server = fakeServer();
     const { user } = openApp('/');

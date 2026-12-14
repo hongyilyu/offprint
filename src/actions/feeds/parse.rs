@@ -11,17 +11,17 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::Url;
 
-use super::html::{decoded, sanitize, too_long};
+use super::html::{decoded, sanitize};
 use super::repair;
-use crate::models::{Enclosure, Feed};
+use crate::models::{Enclosure, Feed, Subscription};
 
 /// The longest publisher id kept as is. Longer ones are hashed so they fit the unique btree index on
 /// `(feed_id, source_item_key)`, which refuses keys of more than about 2.7 KB.
 const MAX_KEY_BYTES: usize = 512;
 
-/// The most cleaned HTML an entry keeps: about twice the longest real entry on record, 562 KB on
-/// danluu.com. A body that cleans to more is replaced by a note that links to the entry.
-const MAX_CONTENT_BYTES: usize = 1024 * 1024;
+/// The most text an entry's link, title, author and cleaned HTML hold together, what one row costs to store
+/// and to serve: about twice the longest real entry on record, 562 KB on danluu.com. A longer entry is dropped.
+const MAX_ENTRY_BYTES: usize = 1024 * 1024;
 
 /// The most files an entry keeps. A real episode carries one, often listed twice, as an `<enclosure>`
 /// and as Media RSS content, and clients play the first.
@@ -108,6 +108,13 @@ pub fn parse(
         .zip(feed.entries)
         .filter(|(key, _)| seen.insert(key.clone()))
         .map(|(key, entry)| self::entry(key, entry, &source))
+        .filter(|entry| {
+            entry.url.as_ref().map_or(0, String::len)
+                + entry.title.len()
+                + entry.author.as_ref().map_or(0, String::len)
+                + entry.content_html.len()
+                <= MAX_ENTRY_BYTES
+        })
         .collect();
     // Feeds list newest first, so undated entries keep that order reversed...
     entries.reverse();
@@ -118,8 +125,10 @@ pub fn parse(
         title: feed
             .title
             .map(|title| plain_text(&title, rss))
-            .filter(|title| !title.is_empty()),
-        site_url: site_url.map(String::from),
+            .filter(|title| !title.is_empty() && title.chars().count() <= Subscription::MAX_TITLE_CHARS),
+        site_url: site_url
+            .map(String::from)
+            .filter(|url| url.len() <= Feed::MAX_URL_BYTES),
         entries,
     })
 }
@@ -195,10 +204,6 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
                 sanitize(&paragraphs(&body), &content_base)
             }
         })
-        .map(|html| match html.len() {
-            ..=MAX_CONTENT_BYTES => html,
-            _ => too_long(url.as_ref(), &content_base),
-        })
         .unwrap_or_default();
     // A date more than a day ahead is dropped rather than capped, so it can't move with the clock.
     let published_at = entry
@@ -260,7 +265,7 @@ fn enclosures(entry: &model::Entry, base: &Url, feed_type: &FeedType) -> Vec<Enc
             })
         })
         .collect();
-    enclosures.sort_by_cached_key(playback);
+    enclosures.sort_by_cached_key(|enclosure| !plays(enclosure));
     enclosures.truncate(MAX_ENCLOSURES);
 
     enclosures
@@ -272,44 +277,19 @@ fn is_attachment(link: &Link, feed_type: &FeedType) -> bool {
     matches!(feed_type, FeedType::JSON) && link.media_type.is_some()
 }
 
-/// How a file is known to be audio or video, as a podcast episode's is, best first. Newsboat keeps
-/// only an item's first file, and its auto-enqueue skips a file whose type is set and, compared
-/// case-sensitively, neither starts `audio/` or `video/` nor is exactly `application/ogg`. So a typed
-/// file comes before one known only by its address.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Playback {
-    /// By its media type: audio or video whatever its parameters, or exactly `application/ogg`. The type
-    /// is lowercased first, where Newsboat's check is case-sensitive, so a capitalised `AUDIO/MPEG` or
-    /// `Application/Ogg` ranks here but isn't queued there.
-    ByType,
-    /// By its address's extension, when it has no type, a generic one such as the
-    /// `application/octet-stream; charset=binary` that `file -i` writes, or `application/ogg` with
-    /// parameters. These keep the feed's order among them, though Newsboat queues an untyped file and
-    /// skips the others.
-    ByExtension,
-    Unplayable,
-}
-
-fn playback(enclosure: &Enclosure) -> Playback {
-    let media_type = enclosure.media_type.trim().to_ascii_lowercase();
-    let essence = media_type.split(';').next().unwrap_or_default().trim();
-    match essence {
-        "application/ogg" if media_type == essence => Playback::ByType,
-        "" | "application/octet-stream" | "binary/octet-stream" | "application/ogg" => {
-            let extensions = [".mp3", ".m4a", ".aac", ".ogg", ".opus", ".mp4", ".m4v", ".webm", ".mov"];
-            if Url::parse(&enclosure.href).is_ok_and(|url| ends_in(&url, &extensions)) {
-                Playback::ByExtension
-            } else {
-                Playback::Unplayable
-            }
-        }
-        _ if essence.starts_with("audio/") || essence.starts_with("video/") => Playback::ByType,
-        _ => Playback::Unplayable,
-    }
-}
-
+/// Whether a file is audio or video, as a podcast episode's is: by its media type, or by its address's
+/// extension when it has none, as feed-rs leaves a type it can't read. Newsboat keeps only an item's
+/// first file, and its auto-enqueue skips a file whose type is set and, compared case-sensitively,
+/// neither starts `audio/` or `video/` nor is exactly `application/ogg`. The type is compared in any
+/// letter case here, so a capitalised `AUDIO/MPEG` plays here but isn't queued there.
 fn plays(enclosure: &Enclosure) -> bool {
-    playback(enclosure) != Playback::Unplayable
+    let media_type = enclosure.media_type.to_ascii_lowercase();
+    if media_type.is_empty() {
+        let extensions = [".mp3", ".m4a", ".aac", ".ogg", ".opus", ".mp4", ".m4v", ".webm", ".mov"];
+        return Url::parse(&enclosure.href).is_ok_and(|url| ends_in(&url, &extensions));
+    }
+
+    media_type.starts_with("audio/") || media_type.starts_with("video/") || media_type == "application/ogg"
 }
 
 /// Whether a file's address ends in an image's extension. feed-rs keeps no Media RSS `medium`, so

@@ -15,9 +15,10 @@ use laravel::task;
 use laravel::time::SignedDuration;
 use url::{Host, Url};
 
+use super::Failure;
 use crate::models::FailureKind;
 
-pub const MAX_REDIRECTS: usize = 5;
+const MAX_REDIRECTS: usize = 5;
 pub const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
 const FETCH_TIMEOUT: SignedDuration = SignedDuration::from_secs(30);
 const ACCEPT: &str = "application/rss+xml, application/atom+xml, application/feed+json, application/json;q=0.9, \
@@ -25,15 +26,7 @@ const ACCEPT: &str = "application/rss+xml, application/atom+xml, application/fee
 
 /// Host names that never name a public host: loopback, link-local multicast DNS, private use, and
 /// names reserved for documentation and testing (RFC 6761, RFC 6762, RFC 8375).
-const PRIVATE_NAMES: [&str; 7] = [
-    "localhost",
-    "local",
-    "internal",
-    "home.arpa",
-    "invalid",
-    "test",
-    "example",
-];
+const PRIVATE_NAMES: [&str; 6] = ["localhost", "local", "internal", "home.arpa", "test", "example"];
 
 /// The validators of a stored response, sent back so an unchanged feed answers `304`.
 #[derive(Debug)]
@@ -56,39 +49,18 @@ pub enum Fetched {
     },
 }
 
-#[derive(Debug)]
-pub enum FetchError {
-    InvalidUrl,
-    Blocked(Blocked),
-    TooManyRedirects,
-    Status(u16),
-    TooLarge,
-    TimedOut,
-    Network(String),
-}
-
-/// Why a URL may not be fetched.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Blocked {
-    Scheme,
-    PrivateHost,
-}
-
 /// Check what can be known about a URL without resolving it: an `http` or `https` scheme, and a host
 /// that isn't a private name or a non-public IP literal.
-pub fn check(url: &Url) -> Result<(), Blocked> {
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err(Blocked::Scheme);
-    }
+pub fn check(url: &Url) -> Result<(), FailureKind> {
+    let public = matches!(url.scheme(), "http" | "https")
+        && match url.host() {
+            Some(Host::Domain(name)) => !is_private_name(name),
+            Some(Host::Ipv4(ip)) => is_public(IpAddr::V4(ip)),
+            Some(Host::Ipv6(ip)) => is_public(IpAddr::V6(ip)),
+            None => false,
+        };
 
-    let public = match url.host() {
-        Some(Host::Domain(name)) => !is_private_name(name),
-        Some(Host::Ipv4(ip)) => is_public(IpAddr::V4(ip)),
-        Some(Host::Ipv6(ip)) => is_public(IpAddr::V6(ip)),
-        None => false,
-    };
-
-    if public { Ok(()) } else { Err(Blocked::PrivateHost) }
+    if public { Ok(()) } else { Err(FailureKind::PrivateHost) }
 }
 
 /// Whether an address is public unicast, so a feed fetch may connect to it.
@@ -101,15 +73,16 @@ pub fn is_public(ip: IpAddr) -> bool {
 
 /// Fetch a feed, following redirects, with its body size limited after decompression and its time
 /// limited overall.
-pub async fn fetch(url: &Url, validators: &Validators) -> Result<Fetched, FetchError> {
+pub async fn fetch(url: &Url, validators: &Validators) -> Result<Fetched, Failure> {
     task::timeout(FETCH_TIMEOUT, follow(url.clone(), validators))
         .await
-        .unwrap_or(Err(FetchError::TimedOut))
+        .unwrap_or_else(|_| Err(Failure::of(FailureKind::TimedOut)))
 }
 
-async fn follow(mut url: Url, validators: &Validators) -> Result<Fetched, FetchError> {
-    for _ in 0..=MAX_REDIRECTS {
-        check(&url).map_err(FetchError::Blocked)?;
+async fn follow(mut url: Url, validators: &Validators) -> Result<Fetched, Failure> {
+    let mut redirects = 0;
+    loop {
+        check(&url).map_err(Failure::of)?;
 
         let mut request = feed_client().get(url.as_str()).accept(ACCEPT);
         if let Some(etag) = &validators.etag {
@@ -133,13 +106,16 @@ async fn follow(mut url: Url, validators: &Validators) -> Result<Fetched, FetchE
                     .or_else(|| validators.last_modified.clone()),
             }));
         }
-        if status.is_redirection() {
-            let location = response.header("location").ok_or(FetchError::Status(status.as_u16()))?;
-            url = url.join(location).map_err(|_| FetchError::InvalidUrl)?;
+        if status.is_redirection()
+            && redirects < MAX_REDIRECTS
+            && let Some(next) = response.header("location").and_then(|location| url.join(location).ok())
+        {
+            url = next;
+            redirects += 1;
             continue;
         }
         if !status.is_success() {
-            return Err(FetchError::Status(status.as_u16()));
+            return Err(Failure::of(FailureKind::Status(status.as_u16())));
         }
 
         let validators = Validators {
@@ -156,12 +132,9 @@ async fn follow(mut url: Url, validators: &Validators) -> Result<Fetched, FetchE
             validators,
         });
     }
-
-    Err(FetchError::TooManyRedirects)
 }
 
-/// The `charset` parameter of a `Content-Type`, such as `ISO-8859-1` in `text/xml; charset="ISO-8859-1"`,
-/// when it's a name of visible ASCII characters, as every charset's is.
+/// The `charset` parameter of a `Content-Type`, such as `ISO-8859-1` in `text/xml; charset="ISO-8859-1"`.
 fn charset(content_type: &str) -> Option<&str> {
     content_type
         .split(';')
@@ -169,22 +142,14 @@ fn charset(content_type: &str) -> Option<&str> {
         .filter_map(|parameter| parameter.split_once('='))
         .find(|(name, _)| name.trim().eq_ignore_ascii_case("charset"))
         .map(|(_, value)| value.trim().trim_matches('"'))
-        .filter(|name| !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_graphic()))
 }
 
-async fn read_capped(response: client::StreamedResponse) -> Result<Vec<u8>, FetchError> {
-    let declared = response
-        .header("content-length")
-        .and_then(|length| length.parse::<usize>().ok());
-    if declared.is_some_and(|length| length > MAX_BODY_BYTES) {
-        return Err(FetchError::TooLarge);
-    }
-
+async fn read_capped(response: client::StreamedResponse) -> Result<Vec<u8>, Failure> {
     let mut body = Vec::new();
     let mut chunks = response.chunks();
     while let Some(chunk) = chunks.try_next().await.map_err(network)? {
         if body.len() + chunk.len() > MAX_BODY_BYTES {
-            return Err(FetchError::TooLarge);
+            return Err(Failure::of(FailureKind::TooLarge));
         }
         body.extend_from_slice(&chunk);
     }
@@ -193,7 +158,7 @@ async fn read_capped(response: client::StreamedResponse) -> Result<Vec<u8>, Fetc
 }
 
 /// The client every feed fetch uses: no redirects of its own (each hop is checked here), no proxy
-/// from the environment, no transport retries, and only public addresses from DNS.
+/// from the environment, and only public addresses from DNS.
 pub fn feed_client() -> &'static Client {
     static CLIENT: LazyLock<Client> = LazyLock::new(|| {
         Client::new()
@@ -201,7 +166,6 @@ pub fn feed_client() -> &'static Client {
             .configure_transport(|transport| {
                 transport
                     .redirect(reqwest::redirect::Policy::none())
-                    .retry(reqwest::retry::never())
                     .no_proxy()
                     .dns_resolver(PublicResolver)
             })
@@ -265,7 +229,7 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
 }
 
 /// Global unicast (2000::/3) outside its special-purpose blocks, or an IPv4 address embedded by
-/// IPv4 mapping or NAT64 that is itself public.
+/// NAT64 that is itself public.
 fn is_public_v6(ip: Ipv6Addr) -> bool {
     const BLOCKED: [(u128, u8); 4] = [
         (0x2001_0000 << 96, 23), // IETF protocol assignments, Teredo, benchmarking
@@ -274,10 +238,6 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
         (0x3fff << 112, 20),     // documentation
     ];
     const NAT64: u128 = 0x0064_ff9b << 96;
-
-    if let Some(ip) = ip.to_ipv4_mapped() {
-        return is_public_v4(ip);
-    }
 
     let bits = u128::from(ip);
     if bits >> 32 == NAT64 >> 32 {
@@ -290,25 +250,14 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
             .any(|(network, prefix)| bits >> (128 - prefix) == network >> (128 - prefix))
 }
 
-fn network(error: client::Error) -> FetchError {
+/// A transport error, before the response or while its body arrives, kept in the network's own words
+/// unless it timed out.
+fn network(error: client::Error) -> Failure {
     match error {
-        client::Error::Connection(error) if error.is_timeout() => FetchError::TimedOut,
-        error => FetchError::Network(error.to_string()),
-    }
-}
-
-impl FetchError {
-    /// The kind of failure a reader is told about, which a new variant has to choose here.
-    pub fn kind(&self) -> FailureKind {
-        match self {
-            Self::InvalidUrl => FailureKind::InvalidUrl,
-            Self::Blocked(Blocked::Scheme) => FailureKind::NotHttp,
-            Self::Blocked(Blocked::PrivateHost) => FailureKind::PrivateHost,
-            Self::TooManyRedirects => FailureKind::TooManyRedirects,
-            Self::Status(status) => FailureKind::Status(*status),
-            Self::TooLarge => FailureKind::TooLarge,
-            Self::TimedOut => FailureKind::TimedOut,
-            Self::Network(_) => FailureKind::Unreachable,
-        }
+        client::Error::Connection(error) if error.is_timeout() => Failure::of(FailureKind::TimedOut),
+        error => Failure {
+            kind: FailureKind::Unreachable,
+            reason: error.to_string(),
+        },
     }
 }

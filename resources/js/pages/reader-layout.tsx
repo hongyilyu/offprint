@@ -12,7 +12,7 @@ import { LoadedLibrary, sessionQuery, useFailedChange, useLibrary, useSignOut } 
 import { useOtherAccountNote, useStartOver } from '../starting-over';
 import { signInAddress } from '../router';
 import { ALL, STARRED, type Stream } from '../stream';
-import { Button, BUTTON, Notice, Notices, PRIMARY, QUIET } from '../ui';
+import { Button, BUTTON, Notice, PRIMARY, QUIET } from '../ui';
 
 type Dialog = 'subscribe' | 'setup' | null;
 
@@ -106,7 +106,7 @@ export function ReaderLayout() {
                 tabIndex={-1}
                 className="min-w-0 bg-surface focus:outline-none max-md:flex-1 md:overflow-y-auto"
             >
-                <Notices>
+                <div className="sticky top-0 z-10">
                     {started.startedOver && (
                         <Notice role="status" onDismiss={started.dismiss}>
                             Another account signed in from another tab, so this page started over. It now shows {email}.
@@ -117,7 +117,7 @@ export function ReaderLayout() {
                             {failed.message}
                         </Notice>
                     )}
-                </Notices>
+                </div>
                 {library ? (
                     <LoadedLibrary value={library}>
                         <Outlet />

@@ -29,7 +29,6 @@ test('a failing feed says why, since when, and when it is tried again', () => {
         error: 'the address answered 404 Not Found',
         since: back(72),
         retry_at: back(-2),
-        fetched_at: null,
     } as const;
 
     expect(describeStatus(status, NOW)).toBe(

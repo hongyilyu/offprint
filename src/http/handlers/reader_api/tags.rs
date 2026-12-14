@@ -1,9 +1,9 @@
 use laravel::prelude::*;
 use serde::Serialize;
 
-use super::wire::{READING_LIST, STARRED, label, label_stream};
-use crate::actions::folders::{self, FolderName, Rename};
-use crate::http::reader_api::{Form, bad_request, ok};
+use super::wire::{label, label_stream};
+use crate::actions::folders::{self, Rename};
+use crate::http::reader_api::{Form, ok};
 use crate::models::{Folder, User};
 
 #[derive(Serialize)]
@@ -14,11 +14,9 @@ pub struct Tags {
 #[derive(Serialize)]
 pub struct Tag {
     id: String,
-    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
-    kind: Option<&'static str>,
 }
 
-/// List the starred and reading-list states and every folder the account owns, empty ones included.
+/// List every folder the account owns, empty ones included.
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Tags>> {
     let folders = Folder::query()
         .filter(Folder::user_id.eq(user.id))
@@ -26,52 +24,36 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .pluck(Folder::name)
         .await?;
 
-    let states = [STARRED, READING_LIST].map(|id| Tag {
-        id: id.to_owned(),
-        kind: None,
-    });
-    let folders = folders.iter().map(|name| Tag {
-        id: label_stream(name),
-        kind: Some("folder"),
-    });
+    let tags = folders.iter().map(|name| Tag { id: label_stream(name) }).collect();
 
-    Ok(Json(Tags {
-        tags: states.into_iter().chain(folders).collect(),
-    }))
+    Ok(Json(Tags { tags }))
 }
 
 /// Rename a folder, as NetNewsWire's rename-tag does. Renaming a folder the account doesn't have, or
 /// onto the name of another of its folders, is a bad request.
 pub async fn update(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let form = Form::of(&request);
-    let (Ok(Some(from)), Ok(Some(to))) = (label(form.first("s"), user.id), label(form.first("dest"), user.id)) else {
-        return Ok(bad_request());
+    let (Ok(Some(from)), Ok(Some(to))) = (label(form.first("s")), label(form.first("dest"))) else {
+        return Err(laravel::abort(400));
     };
 
-    if folders::rename(user.id, &from, &to).await? != Rename::Renamed {
-        return Ok(bad_request());
-    }
+    let renamed = folders::rename(user.id, &from, &to).await? == Rename::Renamed;
+    laravel::abort_unless(renamed, 400)?;
 
     Ok(ok())
 }
 
-/// Delete every folder in `s`, leaving its subscriptions unfiled. A folder the account doesn't have is
+/// Delete the folder in `s`, leaving its subscriptions unfiled. A folder the account doesn't have is
 /// already gone.
 ///
 /// NetNewsWire sends `s` last and without percent-encoding it, so decoding misreads a name with `&`,
-/// `+` or `%`: `News & Politics` decodes as `News `. A client that encodes its values writes `user%2F`
-/// where NetNewsWire writes `user/`, and a folder's name can't change how its stream id starts, so an
-/// `s` that starts with a literal `user/` names one folder with the rest of the body, whatever that
-/// holds, and nothing in it is decoded.
+/// `+` or `%`: `News & Politics` decodes as `News `. So `s` must start with a literal `user/`, and it
+/// names one folder with the rest of the body, whatever that holds, and nothing in it is decoded.
 pub async fn destroy(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
-    let names = match unencoded_stream(&request) {
-        Some(stream) => label(Some(stream), user.id).ok().flatten().map(|name| vec![name]),
-        None => decoded_labels(&Form::of(&request), user.id),
-    };
-    let Some(names) = names else {
-        return Ok(bad_request());
-    };
-    folders::delete(user.id, &names).await?;
+    let name = unencoded_stream(&request)
+        .and_then(|stream| label(Some(stream)).ok().flatten())
+        .or_abort(400)?;
+    folders::delete(user.id, &name).await?;
 
     Ok(ok())
 }
@@ -88,14 +70,4 @@ fn unencoded_stream(request: &Request) -> Option<&str> {
     let rest = &body[start + 2..];
 
     rest.starts_with("user/").then_some(rest)
-}
-
-/// The folder every decoded `s` names, or `None` when one isn't a label stream a folder can have.
-fn decoded_labels(form: &Form, user_id: i64) -> Option<Vec<FolderName>> {
-    let names: Option<Vec<FolderName>> = form
-        .all("s")
-        .map(|stream| label(Some(stream), user_id).ok().flatten())
-        .collect();
-
-    names.filter(|names| !names.is_empty())
 }

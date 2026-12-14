@@ -6,9 +6,9 @@ use laravel::time::Timestamp;
 use laravel::validation::{Sometimes, invalid};
 use serde::Serialize;
 
-use super::{feed_url, optional_folder_name, subscription_title};
+use super::{optional_folder_name, subscription_title};
 use crate::actions::feeds::Status;
-use crate::actions::subscriptions::{self, Change, Filing, Listing, Retitle};
+use crate::actions::subscriptions::{self, Change, FeedUrl, Filing, Listing, Retitle};
 use crate::actions::unread_counts;
 use crate::models::User;
 
@@ -24,7 +24,6 @@ pub struct SubscriptionRow {
     feed_id: i64,
     title: String,
     url: String,
-    site_url: Option<String>,
     folder: Option<String>,
     unread: i64,
     status: Status,
@@ -33,13 +32,11 @@ pub struct SubscriptionRow {
 #[derive(Serialize)]
 pub struct Subscribed {
     feed_id: i64,
-    title: String,
 }
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct NewSubscription {
-    #[validate(required)]
     url: String,
     folder: Option<String>,
 }
@@ -64,7 +61,7 @@ pub(super) async fn listed_one(user_id: i64, feed_id: i64) -> laravel::Result<Op
     let Some(listing) = subscriptions::find(user_id, feed_id).await? else {
         return Ok(None);
     };
-    let unread = unread_counts::for_feed(user_id, feed_id).await?.unread;
+    let unread = unread_counts::for_feed(user_id, feed_id).await?;
 
     Ok(Some(SubscriptionRow::of(listing, unread, laravel::now().timestamp())))
 }
@@ -92,35 +89,34 @@ impl SubscriptionRow {
     fn of(listing: Listing, unread: i64, now: Timestamp) -> Self {
         Self {
             unread,
-            status: Status::of(now, &listing.polling()),
+            status: Status::of(now, &listing),
             feed_id: listing.feed_id,
             title: listing.title,
             url: listing.url,
-            site_url: listing.site_url,
             folder: listing.folder,
         }
     }
 }
 
 /// Subscribe to a feed URL, sharing the feed with every account that subscribes to it and fetching a feed
-/// no account reads yet first, during the request when it can be, so the answer names it by its own
-/// title. Otherwise its title is its URL until the next poll fetches it. A site's page typed in as the
-/// address, which that fetch finds isn't a feed, is refused with no subscription and no folder made.
+/// no account reads yet first, during the request when it can be, so the reader opens it with its own
+/// title and entries. Otherwise its title is its URL until the next poll fetches it. A site's page typed
+/// in as the address, which that fetch finds isn't a feed, is refused with no subscription and no folder
+/// made.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<NewSubscription>,
 ) -> laravel::Result<Created<Subscribed>> {
-    let url = feed_url("url", &input.url)?;
+    let Some(url) = FeedUrl::parse(&input.url) else {
+        invalid!(url => "Enter the address of a feed on the public web, starting with http:// or https://.");
+    };
     let folder = optional_folder_name("folder", input.folder.as_deref())?;
 
-    let Some(subscribed) = subscriptions::add(user.id, &url, folder.as_ref()).await? else {
+    let Some(feed_id) = subscriptions::add(user.id, &url, folder.as_ref()).await? else {
         invalid!(url => "That address isn't a feed. Enter the address of the site's RSS or Atom feed.");
     };
 
-    Ok(Created(Subscribed {
-        feed_id: subscribed.feed_id,
-        title: subscribed.title,
-    }))
+    Ok(Created(Subscribed { feed_id }))
 }
 
 pub async fn update(
@@ -155,18 +151,19 @@ pub async fn update(
     };
     let change = Change { leave: None, file };
 
-    let subscribed = subscriptions::change(user.id, &[(feed_id, retitle)], &change).await?;
+    let subscribed = subscriptions::change(user.id, feed_id, retitle, &change).await?;
     laravel::abort_unless(subscribed, 404)?;
 
     Ok(NoContent)
 }
 
+/// Unsubscribe. A feed the account doesn't subscribe to is already gone, as another tab or client may have
+/// left it.
 pub async fn destroy(
     Authenticated(user): Authenticated<User>,
     Params(feed_id): Params<i64>,
 ) -> laravel::Result<NoContent> {
-    let removed = subscriptions::unsubscribe(user.id, &[feed_id]).await?;
-    laravel::abort_unless(removed > 0, 404)?;
+    subscriptions::unsubscribe(user.id, feed_id).await?;
 
     Ok(NoContent)
 }

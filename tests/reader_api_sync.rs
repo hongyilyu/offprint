@@ -54,7 +54,7 @@ async fn netnewswire_and_newsboat_see_the_same_articles_and_each_others_changes(
         tags["tags"]
             .as_array()
             .unwrap()
-            .contains(&json!({ "id": "user/-/label/Tech", "type": "folder" }))
+            .contains(&json!({ "id": "user/-/label/Tech" }))
     );
 
     let unread_path = format!("/reader/api/0/stream/items/ids?n=2&output=json&s={READING_LIST}&xt={READ}");
@@ -216,7 +216,7 @@ async fn a_second_account_on_the_same_feed_keeps_its_own_unread_count_and_stars(
         .assert_ok();
     app.post("/reader/api/0/edit-tag")
         .reader(&alice)
-        .form_body(format!("T={alice_t}&i={}&a={STARRED}", lib.items[0].id))
+        .form_body(format!("T={alice_t}&i={}&a={STARRED}", long_id(lib.items[0].id)))
         .await
         .assert_ok();
 

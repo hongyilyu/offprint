@@ -1,21 +1,14 @@
 //! OPML, the outline document feed readers export their subscriptions as and import them from.
 
-use std::borrow::Cow;
-use std::fmt::Write;
-
 use quick_xml::XmlVersion;
 use quick_xml::encoding::Decoder;
-use quick_xml::escape::escape;
 use quick_xml::events::Event;
 use quick_xml::events::attributes::Attribute;
 use quick_xml::reader::Reader;
 
-use crate::actions::feeds::is_reference;
 use crate::actions::folders::FolderName;
 use crate::actions::subscriptions::{self, FeedUrl};
 
-/// The largest document an import reads, as the Reader API contract asks.
-pub const MAX_BYTES: usize = 10 * 1024 * 1024;
 /// The most feeds one import may list, since each is subscribed to in a transaction of its own while
 /// the importer waits.
 pub const MAX_FEEDS: usize = 1_000;
@@ -110,10 +103,10 @@ pub fn feeds(document: &[u8]) -> Option<Vec<Listed>> {
 }
 
 /// An element's attribute, matched without regard to case as readers write `xmlUrl` both ways, the
-/// first one when a name repeats. A bare `&`, which exports write in a URL's query, reads as written
-/// beside the references the value holds. A value that still doesn't decode, such as one naming an
-/// entity the document declares, reads as written, as feed-rs reads a feed's attributes; `FeedUrl`
-/// and `FolderName` still decide what it may name.
+/// first one when a name repeats. A value whose references don't decode, such as one holding a bare
+/// `&`, which exports write in a URL's query, or naming an entity the document declares, reads as
+/// written in the document's encoding, or as lossy UTF-8 when its bytes aren't valid there, as feed-rs
+/// reads a feed's attributes; `FeedUrl` and `FolderName` still decide what it may name.
 fn attribute(attributes: &[Attribute<'_>], name: &str, decoder: Decoder) -> Option<String> {
     let attribute = attributes.iter().find(|attribute| {
         attribute
@@ -122,36 +115,14 @@ fn attribute(attributes: &[Attribute<'_>], name: &str, decoder: Decoder) -> Opti
             .as_ref()
             .eq_ignore_ascii_case(name.as_bytes())
     })?;
-    let decoded = |attribute: &Attribute| {
-        attribute
-            .decoded_and_normalized_value(XmlVersion::Implicit1_0, decoder)
-            .ok()
-            .map(Cow::into_owned)
-    };
 
-    Some(
-        decoded(attribute)
-            .or_else(|| {
-                decoded(&Attribute {
-                    key: attribute.key,
-                    value: bare_amps_escaped(&attribute.value).into(),
-                })
-            })
-            .unwrap_or_else(|| String::from_utf8_lossy(&attribute.value).into_owned()),
-    )
-}
+    let value = attribute
+        .decoded_and_normalized_value(XmlVersion::Implicit1_0, decoder)
+        .ok()
+        .or_else(|| decoder.decode(&attribute.value).ok())
+        .unwrap_or_else(|| String::from_utf8_lossy(&attribute.value));
 
-/// A value with each `&` that starts no reference written `&amp;`.
-fn bare_amps_escaped(value: &[u8]) -> Vec<u8> {
-    let mut escaped = Vec::with_capacity(value.len());
-    for (at, &byte) in value.iter().enumerate() {
-        escaped.push(byte);
-        if byte == b'&' && !is_reference(&value[at + 1..]) {
-            escaped.extend_from_slice(b"amp;");
-        }
-    }
-
-    escaped
+    Some(value.into_owned())
 }
 
 /// Subscribe the account to each listed feed, filed in its folder, each in a transaction of its own.
@@ -162,60 +133,4 @@ pub async fn import(user_id: i64, feeds: &[Listed]) -> laravel::Result<()> {
     }
 
     Ok(())
-}
-
-/// The account's subscriptions as an OPML 2.0 document: its unfiled feeds first, then an outline for
-/// each folder around the feeds filed in it.
-pub async fn export(user_id: i64) -> laravel::Result<String> {
-    let mut document = String::from(concat!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
-        "<opml version=\"2.0\">\n",
-        "  <head>\n",
-        "    <title>offprint subscriptions</title>\n",
-        "  </head>\n",
-        "  <body>\n",
-    ));
-    let listings = subscriptions::list(user_id).await?;
-    let mut folder: Option<&str> = None;
-    for listing in &listings {
-        if listing.folder.as_deref() != folder {
-            if folder.is_some() {
-                document.push_str("    </outline>\n");
-            }
-            folder = listing.folder.as_deref();
-            if let Some(name) = folder {
-                let name = escaped(name);
-                let _ = writeln!(document, "    <outline text=\"{name}\" title=\"{name}\">");
-            }
-        }
-
-        let indent = if folder.is_some() { "      " } else { "    " };
-        let title = escaped(&listing.title);
-        let _ = write!(
-            document,
-            "{indent}<outline text=\"{title}\" title=\"{title}\" type=\"rss\" xmlUrl=\"{}\"",
-            escaped(&listing.url)
-        );
-        if let Some(site_url) = &listing.site_url {
-            let _ = write!(document, " htmlUrl=\"{}\"", escaped(site_url));
-        }
-        document.push_str("/>\n");
-    }
-    if folder.is_some() {
-        document.push_str("    </outline>\n");
-    }
-    document.push_str("  </body>\n</opml>\n");
-
-    Ok(document)
-}
-
-/// Text as an attribute's value. A feed's title is the publisher's text, which can hold a character
-/// XML 1.0 can't carry even as a reference, such as a control character, so those are dropped.
-fn escaped(text: &str) -> String {
-    let text: String = text
-        .chars()
-        .filter(|c| matches!(c, '\t' | '\n' | '\r' | ' '..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..))
-        .collect();
-
-    escape(text).into_owned()
 }

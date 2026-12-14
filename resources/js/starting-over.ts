@@ -15,7 +15,8 @@ export function pageLoader(location: PageLocation = window.location): StartOver 
 
     return (address) => {
         // Back pressed before the new page arrives calls the load off, and would strand a page that has
-        // already emptied itself. It is loaded again where Back took it, each time Back is pressed.
+        // already left and won't start over again. It is loaded again where Back took it, each time Back is
+        // pressed.
         window.addEventListener('popstate', reload);
         if (address === undefined) location.reload();
         else location.replace(address);

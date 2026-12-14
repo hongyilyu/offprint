@@ -24,9 +24,12 @@ export function LoginPage() {
         document.title = 'Sign in - offprint';
     }, []);
 
+    // A sign-in that succeeded is still on its way: the reader's page is loading.
+    const signingIn = signIn.isPending || signIn.isSuccess;
+
     function submit(event: FormEvent) {
         event.preventDefault();
-        if (signIn.isPending) return;
+        if (signingIn) return;
         signIn.mutate(
             { email, password, remember },
             { onSuccess: () => startOver(signedInAddress(router, search.redirect)) },
@@ -46,7 +49,8 @@ export function LoginPage() {
                 <label className={LABEL}>
                     Email
                     <input
-                        type="email"
+                        type="text"
+                        inputMode="email"
                         name="email"
                         autoComplete="username"
                         autoFocus
@@ -80,8 +84,8 @@ export function LoginPage() {
                     Keep me signed in
                 </label>
                 <FormError>{signIn.error && errorMessage(signIn.error, 'email', 'password')}</FormError>
-                <Button type="submit" className={PRIMARY} unavailable={signIn.isPending}>
-                    {signIn.isPending ? 'Signing in' : 'Sign in'}
+                <Button type="submit" className={PRIMARY} unavailable={signingIn}>
+                    {signingIn ? 'Signing in' : 'Sign in'}
                 </Button>
             </form>
         </main>

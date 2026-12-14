@@ -1,5 +1,5 @@
 import { type InfiniteData, useInfiniteQuery, type UseInfiniteQueryResult } from '@tanstack/react-query';
-import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
+import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
 import { entryLink, errorMessage, type Subscription } from '../api';
@@ -11,43 +11,21 @@ import { StreamLink, useKeyboardHandOff, useOpenStream } from '../links';
 import { Star } from '../marks';
 import {
     entriesQuery,
-    useArticleChanging,
     useChangeEntryState,
     useLoadedLibrary,
     useMarkStreamRead,
     useRefreshFeed,
     useShownEntries,
-    useStreamChanging,
 } from '../queries';
 import { ALL, type Stream, streamKey } from '../stream';
-import { Button, BUTTON, PageMessage, Segmented } from '../ui';
+import { Button, BUTTON, NotFound, Segmented } from '../ui';
 
 const reader = getRouteApi('/reader');
-const MISSING = "This isn't in your library";
 
 export function StreamPage({ stream }: { stream: Stream }) {
     const library = useLoadedLibrary();
     const view = streamView(library, stream);
-    const title = view?.title ?? MISSING;
-
-    useEffect(() => {
-        document.title = `${title} - offprint`;
-    }, [title]);
-
-    if (!view) {
-        return (
-            <PageMessage
-                title={MISSING}
-                action={
-                    <Link to="/" search className={BUTTON}>
-                        Go to all articles
-                    </Link>
-                }
-            >
-                The feed or folder may have been removed here or in your reader.
-            </PageMessage>
-        );
-    }
+    if (!view) return <NotFound />;
 
     return <Articles key={streamKey(stream)} library={library} stream={stream} view={view} />;
 }
@@ -59,13 +37,16 @@ function Articles({ library, stream, view }: { library: Library; stream: Stream;
     const unreadOnly = show === 'unread';
     const entries = useInfiniteQuery(entriesQuery(stream, unreadOnly));
     const markRead = useMarkStreamRead(stream);
-    const articleChanging = useArticleChanging();
     const [settingsOpen, setSettingsOpen] = useState(false);
+
+    useEffect(() => {
+        document.title = `${view.title} - offprint`;
+    }, [view.title]);
 
     const articles = useShownEntries(stream, unreadOnly, entries.data?.pages);
     const unread = view.unread ?? articles.filter(({ shown }) => !shown.is_read).length;
     const cutoff = entries.data?.pages[0]?.as_of;
-    const canMarkRead = cutoff !== undefined && unread > 0 && !markRead.isPending && !articleChanging;
+    const canMarkRead = cutoff !== undefined && unread > 0 && !markRead.isPending;
     const folderNames = library.folders.map((folder) => folder.name);
 
     return (
@@ -283,7 +264,6 @@ function FailingFeed({ feed }: { feed: Subscription }) {
 function ArticleRow({ namesFeed, ...article }: ShownEntry & { namesFeed: boolean }) {
     const { shown } = article;
     const change = useChangeEntryState(article);
-    const streamChanging = useStreamChanging();
     const title = shown.title || 'Untitled article';
     const link = entryLink(shown);
     const weight = shown.is_read ? 'text-muted' : 'font-semibold';
@@ -295,7 +275,6 @@ function ArticleRow({ namesFeed, ...article }: ShownEntry & { namesFeed: boolean
                 type="button"
                 aria-label={`${shown.is_read ? 'Mark unread' : 'Mark read'}: ${title}`}
                 title={shown.is_read ? 'Mark unread' : 'Mark read'}
-                disabled={streamChanging}
                 onClick={() => change({ read: !shown.is_read })}
                 className="-mt-0.5 grid size-7 shrink-0 place-items-center"
             >
@@ -321,7 +300,6 @@ function ArticleRow({ namesFeed, ...article }: ShownEntry & { namesFeed: boolean
                 aria-label={`Star: ${title}`}
                 title={shown.is_starred ? 'Remove star' : 'Star'}
                 aria-pressed={shown.is_starred}
-                disabled={streamChanging}
                 onClick={() => change({ starred: !shown.is_starred })}
                 className={`-mt-0.5 grid size-7 shrink-0 place-items-center ${
                     shown.is_starred ? 'text-ink' : 'text-muted/45 hover:text-ink'

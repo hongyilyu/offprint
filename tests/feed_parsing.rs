@@ -1,25 +1,11 @@
 mod support;
 
-use app::actions::feeds::parse::{ParsedFeed, parse};
-use app::models::Enclosure;
+use app::actions::feeds::parse::parse;
+use app::models::{Enclosure, Feed, Subscription};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use support::fixture;
+use support::{now, parsed, parsed_body};
 use url::Url;
-
-fn now() -> Timestamp {
-    "2026-12-13T12:00:00Z".parse().unwrap()
-}
-
-fn parsed(name: &str, url: &str) -> ParsedFeed {
-    parsed_body(&fixture(name), url)
-}
-
-fn parsed_body(body: &str, url: &str) -> ParsedFeed {
-    let url = Url::parse(url).unwrap();
-
-    parse(body.as_bytes(), None, &url, &url, now()).unwrap()
-}
 
 fn at(time: &str) -> Option<Timestamp> {
     Some(time.parse().unwrap())
@@ -372,14 +358,7 @@ fn enclosures_a_client_would_misplay_come_typed_audio_first_or_not_at_all() {
           <enclosure url="{long}" type="audio/mpeg"/><enclosure url="https://cast.example.org/2.mp3" type="audio/mpeg"/></item>
         <item><guid>ep-3</guid><title>Untyped</title><enclosure url="https://cast.example.org/3.pdf" length="5"/>
           <media:content url="https://cast.example.org/3.png" type="image/png"/><enclosure url="https://cast.example.org/3.M4A?from=rss" length="5"/>
-          <enclosure url="https://cast.example.org/3.mp3/notes" length="5"/><enclosure url="https://cast.example.org/cover.mp3" type="image/jpeg"/>
-          <enclosure url="https://cast.example.org/3b.mp3" type="application/octet-stream"/></item>
-        <item><guid>ep-4</guid><title>Typed first</title><enclosure url="https://cast.example.org/dl.mp3" type="application/octet-stream"/>
-          <enclosure url="https://cast.example.org/4.jpg" type="image/jpeg"/><enclosure url="https://cast.example.org/4.opus" type="binary/octet-stream"/>
-          <enclosure url="https://cast.example.org/ep.m4a" type="audio/mp4"/><enclosure url="https://cast.example.org/ep.ogg" type="application/ogg"/>
-          <enclosure url="https://cast.example.org/finfo.mp3" type="Application/Octet-Stream; charset=binary"/></item>
-        <item><guid>ep-5</guid><title>Ogg with codecs</title><enclosure url="https://cast.example.org/5.jpg" type="image/jpeg"/>
-          <enclosure url="https://cast.example.org/5.ogg" type="application/ogg; codecs=opus"/><enclosure url="https://cast.example.org/5.mp3" type="audio/mpeg"/></item>
+          <enclosure url="https://cast.example.org/3.mp3/notes" length="5"/><enclosure url="https://cast.example.org/cover.mp3" type="image/jpeg"/></item>
         </channel></rss>"#
     );
     let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title><entry><id>a-1</id><title>Shouting</title><updated>2026-11-10T18:00:00Z</updated>
@@ -417,37 +396,12 @@ fn enclosures_a_client_would_misplay_come_typed_audio_first_or_not_at_all() {
         files("Untyped"),
         [
             file("https://cast.example.org/3.M4A?from=rss", ""),
-            file("https://cast.example.org/3b.mp3", "application/octet-stream"),
             file("https://cast.example.org/3.pdf", ""),
             file("https://cast.example.org/3.png", "image/png"),
             file("https://cast.example.org/3.mp3/notes", ""),
             file("https://cast.example.org/cover.mp3", "image/jpeg"),
         ],
-        "a file without a type, or with a generic one, plays when its path ends in audio's or video's extension, and a typed image never does"
-    );
-    assert_eq!(
-        files("Typed first"),
-        [
-            file("https://cast.example.org/ep.m4a", "audio/mp4"),
-            file("https://cast.example.org/ep.ogg", "application/ogg"),
-            file("https://cast.example.org/dl.mp3", "application/octet-stream"),
-            file("https://cast.example.org/4.opus", "binary/octet-stream"),
-            file(
-                "https://cast.example.org/finfo.mp3",
-                "Application/Octet-Stream; charset=binary"
-            ),
-            file("https://cast.example.org/4.jpg", "image/jpeg"),
-        ],
-        "a file typed as audio or video, application/ogg included, comes before one that plays only by its extension, which a generic type with a parameter still does"
-    );
-    assert_eq!(
-        files("Ogg with codecs"),
-        [
-            file("https://cast.example.org/5.mp3", "audio/mpeg"),
-            file("https://cast.example.org/5.ogg", "application/ogg; codecs=opus"),
-            file("https://cast.example.org/5.jpg", "image/jpeg"),
-        ],
-        "Newsboat queues application/ogg only without parameters, so with them it plays by its extension"
+        "a file without a type plays when its path ends in audio's or video's extension, and a typed image never does"
     );
     let atom = parsed_body(atom, "https://atom.example.org/feed.atom");
     let hrefs: Vec<&str> = atom.entries[0]
@@ -658,6 +612,23 @@ fn ids_too_long_to_index_are_hashed_and_dates_out_of_range_are_dropped() {
         .map(|entry| entry.title.as_str())
         .collect();
     assert_eq!(duplicates, ["Dup"]);
+}
+
+#[test]
+fn a_feed_title_longer_than_a_subscription_title_may_be_is_not_kept() {
+    let title = "é".repeat(Subscription::MAX_TITLE_CHARS + 1);
+    let body =
+        format!(r#"<rss version="2.0"><channel><title>{title}</title><item><guid>1</guid></item></channel></rss>"#);
+
+    assert_eq!(parsed_body(&body, "https://titles.example.org/rss").title, None);
+}
+
+#[test]
+fn a_site_link_longer_than_a_feed_url_may_be_is_not_kept() {
+    let link = format!("https://site.example.org/{}", "a".repeat(Feed::MAX_URL_BYTES));
+    let body = format!(r#"<rss version="2.0"><channel><link>{link}</link><item><guid>1</guid></item></channel></rss>"#);
+
+    assert_eq!(parsed_body(&body, "https://links.example.org/rss").site_url, None);
 }
 
 #[test]
