@@ -24,10 +24,6 @@ const FETCH_TIMEOUT: SignedDuration = SignedDuration::from_secs(30);
 const ACCEPT: &str = "application/rss+xml, application/atom+xml, application/feed+json, application/json;q=0.9, \
                       application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8";
 
-/// Host names that never name a public host: loopback, link-local multicast DNS, private use, and
-/// names reserved for documentation and testing (RFC 6761, RFC 6762, RFC 8375).
-const PRIVATE_NAMES: [&str; 6] = ["localhost", "local", "internal", "home.arpa", "test", "example"];
-
 /// The validators of a stored response, sent back so an unchanged feed answers `304`.
 #[derive(Debug)]
 pub struct Validators {
@@ -50,11 +46,11 @@ pub enum Fetched {
 }
 
 /// Check what can be known about a URL without resolving it: an `http` or `https` scheme, and a host
-/// that isn't a private name or a non-public IP literal.
+/// that is a name, whose addresses `PublicResolver` checks, or a public IP literal.
 pub fn check(url: &Url) -> Result<(), FailureKind> {
     let public = matches!(url.scheme(), "http" | "https")
         && match url.host() {
-            Some(Host::Domain(name)) => !is_private_name(name),
+            Some(Host::Domain(_)) => true,
             Some(Host::Ipv4(ip)) => is_public(IpAddr::V4(ip)),
             Some(Host::Ipv6(ip)) => is_public(IpAddr::V6(ip)),
             None => false,
@@ -184,14 +180,6 @@ impl Resolve for PublicResolver {
             Ok(Box::new(addresses.into_iter()) as Addrs)
         })
     }
-}
-
-fn is_private_name(name: &str) -> bool {
-    let name = name.trim_end_matches('.');
-
-    PRIVATE_NAMES
-        .iter()
-        .any(|private| name == *private || name.strip_suffix(private).is_some_and(|prefix| prefix.ends_with('.')))
 }
 
 fn is_public_v4(ip: Ipv4Addr) -> bool {

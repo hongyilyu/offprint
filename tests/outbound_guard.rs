@@ -93,33 +93,27 @@ fn urls_need_a_web_scheme_and_a_host_that_may_be_public() {
         "http://feeds.example.com:8080/rss?x=1",
         "https://8.8.8.8/feed",
         "https://[2606:4700:4700::1111]/feed",
-        "https://localhost.example.org/feed",
-        "https://mytest.org/feed",
     ] {
         assert_eq!(check(&Url::parse(allowed).unwrap()), Ok(()), "{allowed}");
     }
 
-    for (blocked, why) in [
-        ("ftp://example.org/feed.xml", FailureKind::PrivateHost),
-        ("file:///etc/passwd", FailureKind::PrivateHost),
-        ("javascript:alert(1)", FailureKind::PrivateHost),
-        ("http://localhost/feed", FailureKind::PrivateHost),
-        ("http://LOCALHOST./feed", FailureKind::PrivateHost),
-        ("http://api.localhost:8000/feed", FailureKind::PrivateHost),
-        ("http://printer.local/feed", FailureKind::PrivateHost),
-        ("http://router.home.arpa/feed", FailureKind::PrivateHost),
-        ("http://metadata.internal/feed", FailureKind::PrivateHost),
-        ("https://feed.test/", FailureKind::PrivateHost),
-        ("https://feeds.example/", FailureKind::PrivateHost),
-        ("http://127.0.0.1:8000/feed", FailureKind::PrivateHost),
-        ("http://2130706433/feed", FailureKind::PrivateHost),
-        ("http://0x7f.1/feed", FailureKind::PrivateHost),
-        ("http://169.254.169.254/latest/meta-data/", FailureKind::PrivateHost),
-        ("http://[::1]/feed", FailureKind::PrivateHost),
-        ("http://[::ffff:127.0.0.1]/feed", FailureKind::PrivateHost),
-        ("http://[fd00::1]/feed", FailureKind::PrivateHost),
+    for blocked in [
+        "ftp://example.org/feed.xml",
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "http://127.0.0.1:8000/feed",
+        "http://2130706433/feed",
+        "http://0x7f.1/feed",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://[::1]/feed",
+        "http://[::ffff:127.0.0.1]/feed",
+        "http://[fd00::1]/feed",
     ] {
-        assert_eq!(check(&Url::parse(blocked).unwrap()), Err(why), "{blocked}");
+        assert_eq!(
+            check(&Url::parse(blocked).unwrap()),
+            Err(FailureKind::PrivateHost),
+            "{blocked}"
+        );
     }
 }
 
