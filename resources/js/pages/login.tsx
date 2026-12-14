@@ -5,7 +5,7 @@ import { errorMessage, refusedField } from '../api';
 import { Wordmark } from '../marks';
 import { useSignIn } from '../queries';
 import { signedInAddress } from '../router';
-import { useStartingOverForgotten, useStartOver } from '../starting-over';
+import { useOtherAccountForgotten, useStartOver } from '../starting-over';
 import { Button, FIELD, FormError, LABEL, PRIMARY } from '../ui';
 
 const route = getRouteApi('/login');
@@ -15,7 +15,7 @@ export function LoginPage() {
     const search = route.useSearch();
     const signIn = useSignIn();
     const startOver = useStartOver();
-    useStartingOverForgotten();
+    useOtherAccountForgotten();
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [remember, setRemember] = useState(false);

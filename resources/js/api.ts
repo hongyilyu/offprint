@@ -62,9 +62,10 @@ export class ApiError extends Error {
     }
 }
 
-// The account this page's requests are pinned to, or null while nobody is signed in. A browser's tabs share
-// one cookie, so signing in from another tab changes who this page's requests are from. Every request names
-// the account it is made for in `X-Offprint-Account`, and the server refuses one that arrives as another.
+// The account this page's requests are pinned to, or null until someone is signed in. The pin outlives the
+// session, since a page is drawn for one account. A browser's tabs share one cookie, so signing in from
+// another tab changes who this page's requests are from. Every request names the account it is made for in
+// `X-Offprint-Account`, and the server refuses one that arrives as another.
 let pinned: number | null = null;
 
 export function pinAccount(userId: number | null) {
