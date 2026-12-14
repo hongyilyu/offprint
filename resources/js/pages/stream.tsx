@@ -62,7 +62,7 @@ function Articles({ library, stream, view }: { library: Library; stream: Stream;
     const articleChanging = useArticleChanging();
     const [settingsOpen, setSettingsOpen] = useState(false);
 
-    const articles = useShownEntries(entries.data?.pages);
+    const articles = useShownEntries(stream, unreadOnly, entries.data?.pages);
     const unread = view.unread ?? articles.filter(({ shown }) => !shown.is_read).length;
     const cutoff = entries.data?.pages[0]?.as_of;
     const canMarkRead = cutoff !== undefined && unread > 0 && !markRead.isPending && !articleChanging;

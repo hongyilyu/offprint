@@ -1,4 +1,5 @@
 import {
+    hashKey,
     type InfiniteData,
     infiniteQueryOptions,
     type Mutation,
@@ -30,6 +31,7 @@ import {
 import {
     answeredMove,
     type AskedPage,
+    type AnsweredChange,
     type ConfirmedEntries,
     type EntryChange,
     listAfterChanges,
@@ -140,12 +142,14 @@ export function entriesQuery(stream: Stream, unreadOnly: boolean) {
  * `entry-changes.ts` works out what a row and a count show from that. */
 type Confirmed = {
     entries: ConfirmedEntries;
+    /** Every article change answered on this page, for a list that lands later to be judged against. */
+    answered: AnsweredChange[];
     /** When the lists last changed as a whole: a stream marked read, a feed fetched, renamed, moved or
      * removed, or a folder renamed or removed. A list asked for before then is read again at once. */
     listsAt: number;
 };
 
-const NOTHING_CONFIRMED: Confirmed = { entries: {}, listsAt: 0 };
+const NOTHING_CONFIRMED: Confirmed = { entries: {}, answered: [], listsAt: 0 };
 
 const CONFIRMED = ['confirmed'] as const;
 
@@ -251,31 +255,35 @@ function rereadStaleLists(client: QueryClient): {
     // is asked once for each change, not forever.
     const rereadFor = new Map<string, number>();
 
-    function missed(query: ListQuery) {
-        const askedAt = Math.min(...listPages(client, query).map((page) => page.askedAt));
-        const { listsAt, entries } = client.getQueryData(confirmedQuery.queryKey) ?? NOTHING_CONFIRMED;
+    /** What a list that has just been read missed while it was on its way, and the list-wide change it is
+     * judged against. A query that isn't a list missed nothing. */
+    function missed(query: ListQuery): { verdict: 'read' | 'due' | 'fresh'; listsAt: number; listWide: boolean } {
+        const { listsAt, answered } = client.getQueryData(confirmedQuery.queryKey) ?? NOTHING_CONFIRMED;
+        const pages = listPages(client, query);
+        if (pages.length === 0) return { verdict: 'fresh', listsAt, listWide: false };
+        const askedAt = Math.min(...pages.map((page) => page.askedAt));
+        const listWide = askedAt <= listsAt;
 
-        return { lists: askedAt <= listsAt, listsAt, articles: listAfterChanges(askedAt, entries) };
+        return { verdict: listWide ? 'read' : listAfterChanges(query.queryHash, askedAt, answered), listsAt, listWide };
     }
 
     return {
-        /** A list that missed a list-wide change, or was asked for while an article change was on its way,
-         * is read again. One asked for before an article change was made is left for the next time it is
-         * opened. */
+        /** A list that missed a list-wide change, or an article change made from another list, is read
+         * again. One that missed only changes made from it is left for the next time it is opened. */
         landed(query) {
-            const { lists, articles } = missed(query);
-            if (!lists && articles === 'fresh') return;
+            const { verdict } = missed(query);
+            if (verdict === 'fresh') return;
             void client.invalidateQueries({
                 queryKey: query.queryKey,
                 exact: true,
-                refetchType: lists || articles === 'read' ? 'active' : 'none',
+                refetchType: verdict === 'read' ? 'active' : 'none',
             });
         },
         /** A list whose read failed after a list-wide change is read again, once for that change. An article
          * change it missed leaves it as it is: the failed read left it due a re-read. */
         failed(query) {
-            const { lists, listsAt } = missed(query);
-            if (!lists || rereadFor.get(query.queryHash) === listsAt) return;
+            const { listWide, listsAt } = missed(query);
+            if (!listWide || rereadFor.get(query.queryHash) === listsAt) return;
             rereadFor.set(query.queryHash, listsAt);
             void client.invalidateQueries({ queryKey: query.queryKey, exact: true });
         },
@@ -334,20 +342,20 @@ function articleChangeAnswered(client: QueryClient, made: EntryChange, saved: En
         ...confirmed,
         entries: {
             ...confirmed.entries,
-            [saved.id]: { is_read: saved.is_read, is_starred: saved.is_starred, madeAt: made.madeAt, at },
+            [saved.id]: { is_read: saved.is_read, is_starred: saved.is_starred, at },
         },
+        answered: [...confirmed.answered, { from: made.from, at }],
     }));
     // The article may now belong in a list that lacks it, or not belong in one that holds it. Every list is
-    // due a re-read the next time it is opened. A list on screen that doesn't hold the article isn't where
-    // the click was, so it has no row to keep in place, and is read again now. One still being read is left
-    // to land, and `rereadStaleLists` decides then.
+    // due a re-read the next time it is opened. `listAfterChanges` says which is read again now: a list on
+    // screen other than the one the change was made from. One still being read is left to land, and
+    // `rereadStaleLists` asks the same question of it then.
     void client.invalidateQueries({ queryKey: ENTRIES, refetchType: 'none' });
     void client.invalidateQueries(
         {
             queryKey: ENTRIES,
             type: 'active',
-            predicate: (query) =>
-                !listPages(client, query).some((page) => page.entries.some((entry) => entry.id === saved.id)),
+            predicate: (query) => listAfterChanges(query.queryHash, at, [{ from: made.from, at }]) === 'read',
         },
         { cancelRefetch: false },
     );
@@ -414,14 +422,16 @@ function usePendingEntryChanges(): EntryChange[] {
 
 /** A stream's loaded articles as the page shows them, each with how it stands on the server for a change to
  * start from. */
-export function useShownEntries(pages: AskedPage[] | undefined): ShownEntry[] {
-    return shownEntries(pages ?? [], useQuery(confirmedQuery).data.entries, usePendingEntryChanges());
+export function useShownEntries(stream: Stream, unreadOnly: boolean, pages: AskedPage[] | undefined): ShownEntry[] {
+    const list = hashKey(entriesQuery(stream, unreadOnly).queryKey);
+
+    return shownEntries(list, pages ?? [], useQuery(confirmedQuery).data.entries, usePendingEntryChanges());
 }
 
 /** Mark one article read or unread, or star or unstar it, from a row `useShownEntries` gave. Changes to one
  * article are sent one after another, so the last click is what the server ends up with.
  * `followArticleChanges` does what follows each step. */
-export function useChangeEntryState({ settled, settledAt }: ShownEntry): (change: StateChange) => void {
+export function useChangeEntryState({ list, settled, settledAt }: ShownEntry): (change: StateChange) => void {
     const { mutate } = useMutation({
         mutationKey: ENTRY_STATE,
         scope: { id: `entry-${settled.id}` },
@@ -429,7 +439,7 @@ export function useChangeEntryState({ settled, settledAt }: ShownEntry): (change
         meta: { failure: "That change wasn't saved." },
     });
 
-    return (change) => mutate({ entry: settled, entryAt: settledAt, madeAt: nextMoment(), change });
+    return (change) => mutate({ entry: settled, entryAt: settledAt, from: list, change });
 }
 
 export function useMarkStreamRead(stream: Stream) {

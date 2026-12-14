@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 
 import { openApp } from './testing/app';
 import { AS_OF, fakeServer } from './testing/fake-server';
-import { dialog, EXPLAIN, PLANNER, RYE, sidebar, star, starred, unavailable } from './testing/page';
+import { dialog, EXPLAIN, heading, PLANNER, RYE, sidebar, star, starred, unavailable } from './testing/page';
 
 test('a star shows at once, before the server answers', async () => {
     const server = fakeServer();
@@ -267,6 +267,96 @@ test('a list being read when a change is confirmed is read again the next time i
     await screen.findByText(EXPLAIN);
     await user.click(screen.getByRole('button', { name: /^Unread/ }));
     await waitFor(() => expect(screen.queryByText(PLANNER)).toBeNull());
+});
+
+test('a row marked read in the unread-only list stays where the click was', async () => {
+    const server = fakeServer();
+    const { user } = openApp('/feeds/1?show=unread');
+
+    await user.click(await screen.findByRole('button', { name: `Mark read: ${PLANNER}` }));
+    await waitFor(() => expect(server.state.entries[0].is_read).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    expect(screen.getByRole('button', { name: `Mark unread: ${PLANNER}` })).toBeTruthy();
+});
+
+test('a list asked for while the first of two changes to one article was on its way is read again', async () => {
+    const server = fakeServer();
+    const { user } = openApp('/feeds/1');
+    await screen.findByText(PLANNER);
+    const first = server.hold('PATCH /entries/:id/state');
+    await user.click(await star());
+    const list = server.hold('GET /entries', { seen: true });
+    await user.click(sidebar().getByRole('link', { name: 'Starred' }));
+    await waitFor(() => expect(server.requests.at(-1)?.path).toBe('/entries?starred=true'));
+    first();
+    await waitFor(() => expect(server.state.entries[0].is_starred).toBe(true));
+
+    // A second change to the same article, made and answered before the Starred list lands.
+    await user.click(sidebar().getByRole('link', { name: /^Planner Hints/ }));
+    await user.click(await screen.findByRole('button', { name: `Mark read: ${PLANNER}` }));
+    await waitFor(() => expect(server.state.entries[0].is_read).toBe(true));
+    await user.click(sidebar().getByRole('link', { name: 'Starred' }));
+    list();
+
+    expect(await screen.findByText(PLANNER)).toBeTruthy();
+});
+
+test('a list opened while a change was on its way, and read before the server had it, is read again at the answer', async () => {
+    const server = fakeServer();
+    const { user } = openApp('/feeds/1?show=unread');
+    const answer = server.hold('PATCH /entries/:id/state');
+    await user.click(await screen.findByRole('button', { name: `Mark read: ${PLANNER}` }));
+
+    // Another list, which still holds the article because the server has yet to see the change.
+    await user.click(sidebar().getByRole('link', { name: /^All articles/ }));
+    expect(await heading('All articles')).toBeTruthy();
+    expect(await screen.findByText(PLANNER)).toBeTruthy();
+    answer();
+
+    await waitFor(() => expect(screen.queryByText(PLANNER)).toBeNull());
+});
+
+test('a list loading older articles when a change made elsewhere is answered is read again once they land', async () => {
+    const server = fakeServer({ pageSize: 1 });
+    server.state.entries.find((entry) => entry.title === EXPLAIN)!.is_starred = true;
+    const { user } = openApp('/starred');
+    await screen.findByRole('button', { name: 'Show older articles' });
+    await user.click(sidebar().getByRole('link', { name: /^Planner Hints/ }));
+    const answer = server.hold('PATCH /entries/:id/state');
+    await user.click(await star());
+
+    // Starred is shown as it was last read, and asks for its older articles before the star is answered.
+    await user.click(sidebar().getByRole('link', { name: 'Starred' }));
+    const older = server.hold('GET /entries', { seen: true });
+    await user.click(await screen.findByRole('button', { name: 'Show older articles' }));
+    answer();
+    await waitFor(() => expect(server.state.entries[0].is_starred).toBe(true));
+    older();
+
+    expect(await screen.findByText(PLANNER)).toBeTruthy();
+});
+
+test('a list is read again for a change made elsewhere even after a later change made from it', async () => {
+    const server = fakeServer({ pageSize: 1 });
+    server.state.entries.find((entry) => entry.title === EXPLAIN)!.is_starred = true;
+    const { user } = openApp('/starred');
+    await screen.findByRole('button', { name: 'Show older articles' });
+    await user.click(sidebar().getByRole('link', { name: /^Planner Hints/ }));
+    const answer = server.hold('PATCH /entries/:id/state');
+    await user.click(await star());
+    await user.click(sidebar().getByRole('link', { name: 'Starred' }));
+    const older = server.hold('GET /entries', { seen: true });
+    await user.click(await screen.findByRole('button', { name: 'Show older articles' }));
+    answer();
+    await waitFor(() => expect(server.state.entries[0].is_starred).toBe(true));
+
+    // A change made from Starred itself, answered before its older articles land.
+    await user.click(screen.getByRole('button', { name: `Mark read: ${RYE}` }));
+    await waitFor(() => expect(server.state.entries[1].is_read).toBe(true));
+    older();
+
+    expect(await screen.findByText(PLANNER)).toBeTruthy();
 });
 
 test('a change refused because its article is gone reads the list again', async () => {
