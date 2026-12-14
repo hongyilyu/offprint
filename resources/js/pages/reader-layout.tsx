@@ -9,7 +9,7 @@ import { feedGroups, isFailing, type Library, streamView } from '../library';
 import { ARTICLES_ID, focusArticles, StreamLink, useKeyboardHandOff, useOpenStream } from '../links';
 import { Chevron, Wordmark } from '../marks';
 import { LoadedLibrary, sessionQuery, useFailedChange, useLibrary, useSignOut } from '../queries';
-import { useStartedOver, useStartOver } from '../starting-over';
+import { useOtherAccountNote, useStartOver } from '../starting-over';
 import { signInAddress } from '../router';
 import { ALL, STARRED, type Stream } from '../stream';
 import { Button, BUTTON, Notice, Notices, PRIMARY, QUIET } from '../ui';
@@ -21,7 +21,7 @@ export function ReaderLayout() {
     const session = useQuery(sessionQuery);
     const signOut = useSignOut();
     const failed = useFailedChange();
-    const started = useStartedOver();
+    const started = useOtherAccountNote();
     const startOver = useStartOver();
     const router = useRouter();
     const openStream = useOpenStream();

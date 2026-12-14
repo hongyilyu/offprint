@@ -19,4 +19,9 @@ test('a page stays pinned to its first account after its session ends, so nothin
     server.state.user = BOB;
     await expect(api.subscriptions()).rejects.toMatchObject({ status: 409 });
     expect(server.requests.at(-1)?.madeFor).toBe('1');
+
+    // The cache lets go of what it knew of the session, as it does of anything nothing has watched for a while.
+    client.removeQueries({ queryKey: sessionQuery.queryKey });
+    await expect(api.subscriptions()).rejects.toMatchObject({ status: 409 });
+    expect(server.requests.at(-1)?.madeFor).toBe('1');
 });

@@ -6,11 +6,15 @@ import { createRoot } from 'react-dom/client';
 
 import { applyStoredAccent } from './accent';
 import { createApp } from './root';
-import { reloadWhenRestored } from './starting-over';
+import { leaveNothingBehind } from './starting-over';
 
 applyStoredAccent();
-reloadWhenRestored();
 
-const root = document.getElementById('app');
+const container = document.getElementById('app');
 
-if (root) createRoot(root).render(<StrictMode>{createApp()}</StrictMode>);
+if (container) {
+    const root = createRoot(container);
+    root.render(<StrictMode>{createApp()}</StrictMode>);
+    // Unmounting takes the page's dialogs and typed fields with it, at once.
+    leaveNothingBehind(() => root.unmount());
+}

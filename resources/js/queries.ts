@@ -210,29 +210,18 @@ function followAccount(
     let account: number | null = null;
     client.getQueryCache().subscribe((event) => {
         if (account !== null || event.query.queryKey[0] !== SESSION[0]) return;
+        // Only the first account is pinned, and the pin stays when the session ends. A page that is leaving,
+        // or that a browser shows again after it left, must not make a request as whoever is signed in by then.
         account = client.getQueryData(sessionQuery.queryKey)?.user.id ?? null;
-        // The pin stays when the cache is emptied for an ended session. A page that is leaving, or that a
-        // browser shows again after it left, must not make a request as whoever is signed in by then.
-        if (account !== null) pinAccount(account);
+        pinAccount(account);
     });
-
-    // Set once the page has been asked to start over. What is refused after that is refused to a page that
-    // is already leaving.
-    let leaving = false;
 
     return {
         refused(error) {
-            if (leaving) return;
-            // Nothing read for the account is shown while the sign-in page loads.
-            if (isSignedOut(error) && account !== null) {
-                leaving = true;
-                client.clear();
-                sessionEnded();
-            }
+            if (isSignedOut(error) && account !== null) sessionEnded();
             // The server refuses every request this page makes from now on. The page drops the changes it
             // had still to send and starts over as the account that is signed in.
             if (isOtherAccount(error)) {
-                leaving = true;
                 client.getMutationCache().clear();
                 accountChanged();
             }

@@ -1,9 +1,7 @@
-import { createMemoryHistory } from '@tanstack/react-router';
-import { render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import { expect, test, vi } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
+import { expect, test } from 'vitest';
 
-import { createApp } from './root';
+import { noteOtherAccount } from './starting-over';
 import { openApp } from './testing/app';
 import { fakeServer } from './testing/fake-server';
 import { BOB, heading, PLANNER, sidebar, star } from './testing/page';
@@ -212,10 +210,7 @@ test("an answer still on its way when an account signs out doesn't land in the n
 
 test('a page whose session ended shows nothing of the account and asks nothing more while sign-in loads', async () => {
     const server = fakeServer();
-    // The browser is slow to load the sign-in page, so the old page lingers.
-    const startOver = vi.fn();
-    render(createApp(createMemoryHistory({ initialEntries: ['/app/feeds/1'] }), startOver));
-    const user = userEvent.setup();
+    const { user, startOver } = openApp('/feeds/1', { loads: false });
     await star();
     server.state.signedIn = false;
     await user.click(await star());
@@ -229,9 +224,46 @@ test('a page whose session ended shows nothing of the account and asks nothing m
     expect(startOver).toHaveBeenCalledOnce();
 });
 
+test('a page that signed out shows nothing while sign-in loads, and names no page to return to', async () => {
+    fakeServer();
+    const { user, startOver } = openApp('/feeds/1', { loads: false });
+
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+
+    await waitFor(() => expect(startOver).toHaveBeenCalledWith('/app/login'));
+    expect(document.body.textContent).toBe('');
+});
+
+test('a read refused just after signing out does not start the page over a second time', async () => {
+    const server = fakeServer();
+    const { user, startOver } = openApp('/', { loads: false });
+    await screen.findByText(PLANNER);
+    const answer = server.hold('GET /entries');
+    await user.click(sidebar().getByRole('link', { name: 'Starred' }));
+
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    await waitFor(() => expect(startOver).toHaveBeenCalledWith('/app/login'));
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(startOver).toHaveBeenCalledOnce();
+});
+
+test('a page that signed in shows nothing while the page asked for loads', async () => {
+    fakeServer({ signedIn: false });
+    const { user, startOver } = openApp('/starred', { loads: false });
+
+    await user.type(await screen.findByLabelText('Email'), 'alice@example.org');
+    await user.type(screen.getByLabelText('Password'), 'password');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    await waitFor(() => expect(startOver).toHaveBeenCalledWith('/app/starred'));
+    expect(document.body.textContent).toBe('');
+});
+
 test('the word that a page started over for another account is not said after signing in again', async () => {
     fakeServer({ signedIn: false });
-    window.sessionStorage.setItem('offprint-started-over', '1');
+    noteOtherAccount();
     const { user } = openApp('/');
 
     await user.type(await screen.findByLabelText('Email'), 'alice@example.org');
