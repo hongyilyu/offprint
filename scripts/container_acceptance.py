@@ -19,11 +19,11 @@
 Everything runs on a private network. Only the app port is published, on 127.0.0.1, and neither the
 database nor the private feed's server is published. The run removes the containers, the network and the
 volume it created, and nothing else, when it ends, fails, or stops on SIGTERM, SIGHUP or SIGINT, also when
-SIGHUP comes from a terminal that has gone; a signal during teardown is ignored. The database's volume is
-unnamed, so a run never mounts or removes an existing one. Each container, the network and the volume carry
-the label `offprint.acceptance=<prefix>`, and the run prints its prefix first, so what a run killed with
-SIGKILL left behind is listed by `docker ps -a --filter label=offprint.acceptance=<prefix>` and the same
-filter on `docker volume ls` and `docker network ls`.
+SIGHUP comes from a terminal that has gone; a signal after teardown's first line is ignored. The database's
+volume is unnamed, so a run never mounts or removes an existing one. Each container, the network and the
+volume carry the label `offprint.acceptance=<prefix>`, and the run prints its prefix first, so what a run
+killed with SIGKILL left behind is listed by `docker ps -a --filter label=offprint.acceptance=<prefix>` and
+the same filter on `docker volume ls` and `docker network ls`.
 
   OFFPRINT_IMAGE     image to test (default offprint:latest, from `docker build -t offprint .`)
   OFFPRINT_PREFIX    prefix of every container and network name (default offprint-acceptance- and six
@@ -71,6 +71,10 @@ TEMPORARY = []
 # What this run created, as (kind, id), so teardown removes those and never another run's resources.
 CREATED = []
 STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+# The standard streams that are a terminal, which a hangup takes away. A stream sent to a file keeps working,
+# and one that is closed, as with `>&-`, is None.
+TERMINALS = [stream.fileno() for stream in (sys.stdout, sys.stderr) if stream is not None and stream.isatty()]
+POSTGRES, NGINX = "postgres:18-alpine", "nginx:alpine"
 
 
 def main():
@@ -88,12 +92,19 @@ def stopped(number, _):
     if number == signal.SIGHUP:
         # A SIGHUP usually means the terminal has gone, and a write to it would raise before teardown.
         devnull = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(devnull, sys.stdout.fileno())
-        os.dup2(devnull, sys.stderr.fileno())
+        for stream in TERMINALS:
+            os.dup2(devnull, stream)
     sys.exit(f"stopped by {signal.Signals(number).name}")
 
 
 def run():
+    # create() holds off a stop until Docker answers, which waits out a pull, so a missing image is pulled
+    # first, where a stop ends the pull. An image that can't be pulled fails the run here, before anything
+    # is created.
+    for image in (IMAGE, POSTGRES, NGINX):
+        if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode != 0:
+            step(f"pull {image}")
+            docker("pull", image)
     db_password = secrets.token_urlsafe(24)
     step("generate APP_KEY with the image")
     key = one_off("key-generate", IMAGE, "/app/offprint", "key:generate", "--show").strip()
@@ -112,7 +123,7 @@ def run():
     run_container(
         "--name", DB, "--network", NETWORK, "-v", f"{volume}:/var/lib/postgresql",
         "-e", f"POSTGRES_PASSWORD={db_password}", "-e", "POSTGRES_DB=offprint",
-        "postgres:18-alpine", "postgres", "-c", "log_line_prefix=%m [%p] %h ",
+        POSTGRES, "postgres", "-c", "log_line_prefix=%m [%p] %h ",
     )
     wait_for(lambda: subprocess.run(
         ["docker", "exec", DB, "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "offprint"], capture_output=True
@@ -208,8 +219,15 @@ def run():
     psql("SELECT pg_reload_conf()")
     since = docker("exec", DB, "date", "-u", "+%Y-%m-%dT%H:%M:%SZ").strip()
     app_3 = create("container", *app_args(env, "app-3"))
+    # A thread starts with its creator's signal mask, so blocking the stops while the pool creates its
+    # workers keeps them blocked in the workers from their first instruction. A stop then always reaches
+    # the main thread, during teardown too.
     with ThreadPoolExecutor(2) as pool:
-        starts = [pool.submit(docker, "start", container) for container in (name("app-2"), app_3)]
+        unblocked = signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
+        try:
+            starts = [pool.submit(docker, "start", container) for container in (name("app-2"), app_3)]
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, unblocked)
     for started in starts:
         started.result()
     holders = sample_lock_holders(seconds=15)
@@ -238,7 +256,7 @@ def private_feed(native):
                    "<title>Private</title></item></channel></rss>")
     os.chmod(os.path.join(directory, "feed.xml"), 0o644)
     run_container("--name", FIXTURE, "--network", NETWORK, "-v", f"{directory}:/usr/share/nginx/html:ro",
-                  "nginx:alpine")
+                  NGINX)
     address = container_ip(FIXTURE)
     print(f"  ports of {FIXTURE}: {docker('port', FIXTURE).strip() or 'none published'}")
     reachable = wait_for(lambda: subprocess.run(
@@ -533,8 +551,11 @@ def one_off(suffix, *args, stderr=False):
 
 
 def teardown():
-    # Ignored rather than handled, so a second signal can't cut the removals short. The docker commands run
-    # in their own session, so a signal sent to this process group or a terminal's hangup doesn't reach them.
+    # A second signal must not cut the removals short. The pool's workers are created with the stops blocked,
+    # so the block covers every thread from this first line, and the ignore then covers any other. The docker
+    # commands run in their own session, so a signal sent to this process group or a terminal's hangup
+    # doesn't reach them.
+    signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
     for stop in STOPS:
         signal.signal(stop, signal.SIG_IGN)
     for kind, made in reversed(CREATED):
