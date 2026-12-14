@@ -44,6 +44,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -503,7 +504,10 @@ def create(kind, *args):
     """`docker <kind> create`, remembering what Docker returns for teardown. A container or network name
     that is taken fails the command, so the run never claims what another made. The stop signals wait
     until Docker has answered, after pulling the image if it must, and the id is recorded, so a stopped run
-    never leaves what it didn't record."""
+    never leaves what it didn't record. That holds only with no other thread alive: the mask covers only the
+    calling thread, so the kernel can hand a stop to another thread, and Python then runs the handler in the
+    main thread during the call."""
+    assert threading.active_count() == 1, "create() runs with no other thread alive"
     signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
     try:
         made = docker(kind, "create", "--label", LABEL, *args).strip()

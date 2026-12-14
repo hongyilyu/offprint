@@ -49,8 +49,7 @@ fn cleaner(base: &Url) -> ammonia::Builder<'static> {
 /// without a trace, a frame written as if it closed itself holds the rest of the article, and a lazily
 /// loaded image's fallback would show as escaped markup. A frame that held something links from a line
 /// of its own, so the link doesn't run into its fallback text; a line break, unlike a paragraph, doesn't
-/// split the paragraph the frame sat in. What this returns holds raw
-/// text, so it must be cleaned again.
+/// split the paragraph the frame sat in. What this returns holds raw text, so it must be cleaned again.
 ///
 /// The cleaner writes a `<` in text and in attribute values as `&lt;` and a `"` in a value as `&quot;`,
 /// so in what it writes a `<` starts a tag, and the raw text of a frame or a `<noscript>`, which it

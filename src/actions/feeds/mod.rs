@@ -360,8 +360,9 @@ async fn last_refresh(feed_id: i64) -> laravel::Result<InRequest> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefreshNow {
     /// The press was admitted, and its refresh went as it says. One that couldn't start stays asked for,
-    /// so the poller's next tick runs it, unless the refresh holding the lock already claimed the feed,
-    /// which then answers the press.
+    /// so the poller's next tick runs it, unless the running tick holding the lock has the feed in its
+    /// batch, not yet claimed, and then claims it and answers the press. No press is admitted once a
+    /// refresh has claimed the feed, since the claim counts as a refresh in the last minute.
     Ran(InRequest),
     /// A refresh of the feed started or ended, or a reader asked for one, less than a minute ago, so the
     /// reader waits `seconds` more.

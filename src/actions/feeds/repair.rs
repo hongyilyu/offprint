@@ -1,5 +1,6 @@
 //! Repairing a fetched body that feed-rs would refuse but other feed readers read, before feed-rs
-//! reads it. Like the parse itself, this runs only in a parser child, whose limits bound it.
+//! reads it. Like the parse itself, the repair runs only in a parser child, whose limits bound it.
+//! Only `is_reference` also runs in the server, for an OPML import.
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -30,8 +31,9 @@ pub fn body<'a>(body: &'a [u8], charset: Option<&str>) -> Cow<'a, [u8]> {
 /// The bytes are read as feed readers do, in the first of these that applies: the encoding the
 /// document declares, which quick-xml lets override a byte order mark; a UTF-8 byte order mark; UTF-8
 /// when the bytes are valid UTF-8, unless `needs_its_charset` says they are UTF-16 or ISO-2022-JP
-/// text; the `charset` the response named; and else UTF-8 with U+FFFD for each byte that isn't. It repairs only what feed-rs would misread or refuse, so a document that
-/// declares an encoding other than UTF-8 is left for feed-rs to read.
+/// text; the `charset` the response named; and else UTF-8 with U+FFFD for each byte that isn't. It
+/// repairs only what feed-rs would misread or refuse, so a document that declares an encoding other
+/// than UTF-8 is left for feed-rs to read.
 fn well_formed<'a>(body: &'a [u8], charset: Option<&str>) -> Cow<'a, [u8]> {
     let named = charset
         .and_then(|label| Encoding::for_label(label.as_bytes()))
