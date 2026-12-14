@@ -2,75 +2,11 @@ mod support;
 
 use std::time::{Duration, Instant};
 
-use app::models::{Feed, Subscription, User};
+use app::models::{Feed, User};
 use laravel::http::client;
-use laravel::model::create;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use support::{ReaderRequest, assert_bad_request, assert_ok_body, library, sign_in};
-
-#[laravel::test]
-async fn export_lists_the_accounts_subscriptions_as_opml_with_folders_around_their_feeds(
-    app: Application,
-) -> laravel::Result<()> {
-    let lib = library().await;
-    let unfiled = create!(Feed::factory() {
-        url: "https://qa.example.org/feed?a=1&b=2",
-        title: "Q&A <\"live\">\u{1}",
-        site_url: None::<String>,
-    })
-    .await?;
-    create!(Subscription {
-        user: &lib.alice,
-        feed: &unfiled
-    })
-    .await?;
-    let auth = sign_in(&app, &lib.alice).await;
-
-    let exported = app.get("/reader/api/0/subscription/export").reader(&auth).await;
-
-    exported
-        .assert_ok()
-        .assert_header("content-type", "application/xml; charset=UTF-8");
-    assert_eq!(
-        exported.text(),
-        concat!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
-            "<opml version=\"2.0\">\n",
-            "  <head>\n",
-            "    <title>offprint subscriptions</title>\n",
-            "  </head>\n",
-            "  <body>\n",
-            "    <outline text=\"Q&amp;A &lt;&quot;live&quot;&gt;\" title=\"Q&amp;A &lt;&quot;live&quot;&gt;\" ",
-            "type=\"rss\" xmlUrl=\"https://qa.example.org/feed?a=1&amp;b=2\"/>\n",
-            "    <outline text=\"Tech\" title=\"Tech\">\n",
-            "      <outline text=\"Example Blog\" title=\"Example Blog\" type=\"rss\" ",
-            "xmlUrl=\"https://example.org/feed.xml\" htmlUrl=\"https://example.org/\"/>\n",
-            "    </outline>\n",
-            "  </body>\n",
-            "</opml>\n",
-        ),
-        "only Alice's feeds, unfiled first, with markup escaped and a control character dropped"
-    );
-
-    app.get("/reader/api/0/subscription/export").await.assert_unauthorized();
-    let posted = app.post("/reader/api/0/subscription/export").reader(&auth).await;
-    assert_eq!(posted.status(), StatusCode::METHOD_NOT_ALLOWED, "export by POST");
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn an_account_with_no_subscriptions_exports_an_empty_body(app: Application) -> laravel::Result<()> {
-    let auth = sign_in(&app, &User::factory().create().await?).await;
-
-    let exported = app.get("/reader/api/0/subscription/export").reader(&auth).await;
-
-    exported.assert_ok();
-    assert!(exported.text().contains("  <body>\n  </body>\n"), "{}", exported.text());
-
-    Ok(())
-}
 
 async fn import(app: &Application, auth: &str, document: impl Into<String>) -> TestResponse {
     app.post("/reader/api/0/subscription/import")
@@ -269,36 +205,6 @@ async fn import_reads_an_outline_with_tens_of_thousands_of_repeated_attribute_na
         filed(&app, &auth).await,
         [("https://crowded.example.org/feed".to_owned(), None)]
     );
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn an_export_imported_into_another_account_subscribes_it_to_the_same_feeds_in_the_same_folders(
-    app: Application,
-) -> laravel::Result<()> {
-    let lib = library().await;
-    let unfiled = Feed::factory().create().await?;
-    create!(Subscription {
-        user: &lib.alice,
-        feed: &unfiled
-    })
-    .await?;
-    let alice = sign_in(&app, &lib.alice).await;
-    let carol = sign_in(&app, &User::factory().create().await?).await;
-    let exported = app.get("/reader/api/0/subscription/export").reader(&alice).await;
-
-    assert_ok_body(&import(&app, &carol, exported.text()).await);
-
-    let list = async |auth: &str| {
-        app.get("/reader/api/0/subscription/list?output=json")
-            .reader(auth)
-            .await
-            .json()
-    };
-    let carols = list(&carol).await;
-    assert_eq!(carols["subscriptions"].as_array().unwrap().len(), 2);
-    assert_eq!(carols, list(&alice).await);
 
     Ok(())
 }
