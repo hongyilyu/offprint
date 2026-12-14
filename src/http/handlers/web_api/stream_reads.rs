@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::validation::invalid;
 
-use super::folder_name;
+use super::optional_folder_name;
 use crate::actions::entry_states;
 use crate::actions::streams::{Scope, Selection};
 use crate::models::User;
@@ -28,11 +28,7 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<StreamRead>,
 ) -> laravel::Result<NoContent> {
-    let folder = input
-        .folder
-        .as_deref()
-        .map(|name| folder_name("folder", name))
-        .transpose()?;
+    let folder = optional_folder_name("folder", input.folder.as_deref())?;
     let selection = match (input.feed, folder, input.starred, input.all) {
         (Some(feed_id), None, false, false) => Selection::of(Scope::Feed(feed_id)),
         (None, Some(name), false, false) => Selection::of(Scope::Folder(name)),

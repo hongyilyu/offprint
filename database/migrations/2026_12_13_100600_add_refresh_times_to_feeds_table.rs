@@ -19,6 +19,9 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     .statement()
     .await?;
 
+    // 100500 added the kind and since without a constraint. No refresh writes one without the other, but
+    // nothing stopped another write, such as an operator's, and one such row would make the CHECK below
+    // refuse this migration.
     tx.query(
         "UPDATE feeds SET failing_since = CASE WHEN failure_kind IS NULL THEN NULL ELSE updated_at END
          WHERE (failure_kind IS NULL) <> (failing_since IS NULL)",

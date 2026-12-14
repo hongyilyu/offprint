@@ -376,7 +376,13 @@ async fn a_browser_subscribe_dropped_during_its_first_fetch_leaves_nothing(app: 
             _ = subscribe => panic!("the subscribe answered before its fetch reached the publisher"),
             () = fetching.notified() => {}
         }
-        while feeds::refresh_due_feeds().await?.is_none() {}
+        task::timeout(5.seconds(), async {
+            while feeds::refresh_due_feeds().await?.is_none() {}
+            Ok::<_, laravel::Error>(())
+        })
+        .await
+        .expect("the detached first fetch lets go of the poller's lock")?;
+        // The next address's add is the account's next in-request fetch, which waits out the minute.
         app.travel(1.minutes());
     }
 
