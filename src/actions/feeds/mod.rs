@@ -130,14 +130,6 @@ impl Failure {
     }
 }
 
-/// What one refresh did: `Err` holds why it failed, which the feed also keeps as its failure kind and
-/// `last_error`.
-#[derive(Debug)]
-pub struct Refreshed {
-    pub url: String,
-    pub result: Result<(), Failure>,
-}
-
 /// The server's poller tick. Its log line names no feed, because a feed's URL can carry its
 /// subscriber's credentials.
 pub async fn poll() -> laravel::Result<()> {
@@ -147,7 +139,7 @@ pub async fn poll() -> laravel::Result<()> {
     };
 
     if !refreshed.is_empty() {
-        let failed = refreshed.iter().filter(|feed| feed.result.is_err()).count();
+        let failed = refreshed.iter().filter(|result| result.is_err()).count();
         tracing::info!(
             feeds = refreshed.len(),
             failed,
@@ -162,7 +154,7 @@ pub async fn poll() -> laravel::Result<()> {
 /// Refresh a batch of feeds that at least one account subscribes to and that are due or someone asked
 /// to refresh, earliest first, or `None` when another process is polling. It returns only once every
 /// fetch in the batch has finished, so the next tick never overlaps a slow one.
-pub async fn refresh_due_feeds() -> laravel::Result<Option<Vec<Refreshed>>> {
+pub async fn refresh_due_feeds() -> laravel::Result<Option<Vec<Result<(), Failure>>>> {
     let Some(lock) = PollerLock::take().await? else {
         return Ok(None);
     };
@@ -193,16 +185,6 @@ fn wanted(now: Timestamp) -> db::Condition {
     Feed::next_fetch_at.le(now) | Feed::refresh_requested_at.is_not_null()
 }
 
-/// Refresh one feed whether or not it's due or anyone subscribes to it, or `None` when no feed has the
-/// id. Holding the poller's lock keeps a tick from refreshing the same feed at the same time.
-pub async fn refresh_feed(_lock: &PollerLock, feed_id: i64) -> laravel::Result<Option<Refreshed>> {
-    let Some(feed) = Feed::find(feed_id).await? else {
-        return Ok(None);
-    };
-
-    Ok(Some(refresh(feed).await))
-}
-
 /// How a refresh a request asked for went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InRequest {
@@ -226,10 +208,11 @@ pub async fn refresh_in_request(feed_id: i64) -> laravel::Result<InRequest> {
         let Some(lock) = PollerLock::take().await? else {
             return Ok(InRequest::LockHeld);
         };
-        let refreshed = refresh_feed(&lock, feed_id).await;
+        let feed = Feed::find(feed_id).await?.expect("feeds are never deleted");
+        let refreshed = refresh(feed).await;
         lock.release().await?;
 
-        Ok(match refreshed?.expect("feeds are never deleted").result {
+        Ok(match refreshed {
             Ok(()) => InRequest::Fetched,
             Err(failure) => InRequest::Failed(failure.kind),
         })
@@ -292,8 +275,8 @@ async fn too_soon(feed_id: i64, now: Timestamp) -> laravel::Result<RefreshNow> {
 }
 
 /// Fetch one feed and store what changed, or back it off, record why it couldn't be and log a warning
-/// saying so. It never fails, so one feed can't end the batch it's in.
-async fn refresh(feed: Feed) -> Refreshed {
+/// saying so. A failure is its answer, not an error, so one feed can't end the batch it's in.
+async fn refresh(feed: Feed) -> Result<(), Failure> {
     let step = Backoff::of(&feed, laravel::now().timestamp());
     let result = fetch_and_store(&feed).await.map_err(|failure| Failure {
         reason: last_error(&failure.reason),
@@ -311,7 +294,7 @@ async fn refresh(feed: Feed) -> Refreshed {
         }
     }
 
-    Refreshed { url: feed.url, result }
+    result
 }
 
 async fn fetch_and_store(feed: &Feed) -> Result<(), Failure> {
@@ -361,7 +344,7 @@ fn last_error(reason: &str) -> String {
 }
 
 /// The poller's advisory lock, held for as long as this value lives, so one process at a time fetches
-/// and writes feeds, whether a tick or `feeds:refresh` asked.
+/// and writes feeds, whether a tick or a request asked.
 ///
 /// A transaction-level lock ends with its transaction, and dropping an uncommitted transaction
 /// discards its connection, so a refresh that fails or panics can't hand a held lock back to the pool.

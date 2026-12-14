@@ -83,7 +83,6 @@ Run these the same way.
 
 | Command | What it does |
 | --- | --- |
-| `feeds:refresh [--feed <id>]` | Refreshes up to 50 of the feeds that are due now, as one minute of the server's poller does, or one feed whether or not it's due. |
 | `migrate --force` | Runs pending migrations. Every deploy runs it before the new version starts. |
 | `key:generate --show` | Prints a new `APP_KEY`. |
 | `db:seed demo --force` | Adds two demo accounts, `alice@example.org` and `bob@example.org`, with the password `password`. Never run it on a server others can reach. |
