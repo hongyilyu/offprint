@@ -116,21 +116,21 @@ fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
     assert_eq!(
         cleaned(r#"<p>Before</p><iframe src="https://www.youtube.com/embed/abc" /><p>After one</p><p>After two</p>"#),
         format!(
-            "<p>Before</p><br>{}<br><p>After one</p><p>After two</p>",
+            "<p>Before</p>{}<p>After one</p><p>After two</p>",
             link("https://www.youtube.com/embed/abc")
         ),
-        "a frame that never closes keeps what follows it"
+        "a frame written as if it closed itself holds nothing and keeps what follows it"
     );
     assert_eq!(
         cleaned(
             r#"<iframe src="https://frames.example.org/one" /><p>Middle</p><iframe src="https://frames.example.org/two"></iframe><p>End <i>text</i></p>"#
         ),
         format!(
-            "<br>{}<br><p>Middle</p><br>{}<br><p>End <i>text</i></p>",
+            "{}<p>Middle</p>{}<p>End <i>text</i></p>",
             link("https://frames.example.org/one"),
             link("https://frames.example.org/two")
         ),
-        "a frame that a frame before it held is linked too"
+        "the frame after one written as if it closed itself is linked as it stands"
     );
     assert_eq!(
         cleaned(
@@ -160,6 +160,49 @@ fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
         ),
         "<p>ab</p>"
     );
+}
+
+#[test]
+fn frames_written_as_if_they_closed_themselves_each_become_a_link_however_many_follow() {
+    let link = |href: &str| format!(r#"<a href="{href}" rel="noopener noreferrer nofollow">{href}</a>"#);
+    let (one, two, three) = (
+        "https://frames.example.org/one",
+        "https://frames.example.org/two",
+        "https://frames.example.org/three",
+    );
+
+    let wrong: Vec<String> = [
+        (
+            "three frames",
+            format!(
+                r#"<p>Part 0</p><iframe src="{one}" /><p>Part 1</p><iframe src="{two}" /><p>Part 2</p><iframe src="{three}" /><p>Part 3</p>"#
+            ),
+            format!(
+                "<p>Part 0</p>{}<p>Part 1</p>{}<p>Part 2</p>{}<p>Part 3</p>",
+                link(one),
+                link(two),
+                link(three)
+            ),
+        ),
+        (
+            "a frame, then a frame in a noscript",
+            format!(r#"<iframe src="{one}" /><p>Middle</p><noscript><iframe src="{two}"></iframe></noscript><p>End</p>"#),
+            format!("{}<p>Middle</p>{}<p>End</p>", link(one), link(two)),
+        ),
+        (
+            "a noscript holding two frames",
+            format!(r#"<p>A</p><noscript><iframe src="{one}" /><iframe src="{two}" /></noscript><p>B</p>"#),
+            format!("<p>A</p>{}{}<p>B</p>", link(one), link(two)),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(case, html, expected)| {
+        let got = cleaned(&html);
+        (got != expected).then(|| format!("{case}: {got}"))
+    })
+    .collect();
+
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]
@@ -196,6 +239,10 @@ fn a_frame_written_in_a_comment_a_script_or_an_attribute_takes_no_text_with_it()
         (
             r#"<div data-embed="<iframe src='https://www.youtube.com/embed/x'></iframe>">Caption</div>"#,
             "<div>Caption</div>",
+        ),
+        (
+            r#"<p>A</p><img alt="<iframe src='https://x.example/v' />"><p>B</p>"#,
+            r#"<p>A</p><img alt="&lt;iframe src='https://x.example/v' /&gt;"><p>B</p>"#,
         ),
     ] {
         assert_eq!(cleaned(html), expected, "{html}");

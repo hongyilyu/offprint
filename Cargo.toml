@@ -14,6 +14,8 @@ ammonia = "4"
 encoding_rs = "0.8"
 feed-rs = "2"
 hex = "0.4"
+# Kept on the html5ever version ammonia uses, so the frame-closing pass tokenizes as the cleaner parses.
+html5ever = "0.40"
 ipnet = "2"
 laravel-rust = { version = "0.3", default-features = false, features = ["database-postgres"] }
 mimalloc = "0.1"
