@@ -433,47 +433,6 @@ async fn failures_back_off_and_a_success_resets_them(app: Application) -> larave
 }
 
 #[laravel::test]
-async fn the_tick_runs_a_refresh_a_reader_asked_for_before_the_feeds_schedule(app: Application) -> laravel::Result<()> {
-    app.freeze_second();
-    let (feed, _) = due_feed("https://example.org/feed.xml").await;
-    let (now, since, later) = (
-        laravel::now().timestamp(),
-        laravel::now().timestamp() - 1.hour(),
-        laravel::now().timestamp() + 30.minutes(),
-    );
-    let kind = FailureKind::Status(503);
-    db::query!(
-        "UPDATE feeds SET failure_count = 3, failure_kind = {kind}, failing_since = {since},
-             next_fetch_at = {later}, refresh_requested_at = {now}
-         WHERE id = {feed.id}"
-    )
-    .update()
-    .await?;
-    let _parser = parser();
-    let failing = client::fake().with("example.org/feed.xml", client::response().status(503));
-
-    refresh().await;
-
-    failing.assert_sent_count(1);
-    let feed = reload(&feed).await;
-    assert_eq!(
-        (feed.failure_count, feed.next_fetch_at, feed.refresh_requested_at),
-        (4, now + backoff(4), None)
-    );
-    drop(failing);
-
-    db::query!("UPDATE feeds SET refresh_requested_at = {now} WHERE id = {feed.id}")
-        .update()
-        .await?;
-    let _healthy = client::fake().with("example.org/feed.xml", rss(&[("a", "A")]));
-    refresh().await;
-    let feed = reload(&feed).await;
-    assert_eq!((feed.last_fetched_at, feed.failure_kind), (Some(now), None));
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn a_failure_reason_keeps_none_of_the_publishers_control_characters(_app: Application) -> laravel::Result<()> {
     let (feed, _) = due_feed("https://escapes.example.org/feed.json").await;
     let _parser = parser();

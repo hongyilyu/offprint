@@ -7,11 +7,10 @@ export type Subscription = {
     status: FeedStatus;
 };
 
-/** Where a feed's polling stands. `waiting` has never been fetched, and `queued` has and is due again or was
- * asked for. A failing feed says when its failures began. */
+/** Where a feed's polling stands. `waiting` has never been fetched. A failing feed says when its failures
+ * began. */
 export type FeedStatus =
     | { state: 'waiting' }
-    | { state: 'queued' }
     | { state: 'failing'; error: string; retry_at: string; since: string }
     | { state: 'fetched'; at: string };
 

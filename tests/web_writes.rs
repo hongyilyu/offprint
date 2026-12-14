@@ -3,7 +3,6 @@
 
 mod support;
 
-use app::models::Feed;
 use laravel::http::client;
 use laravel::testing::TestRequest;
 use laravel::testing::prelude::*;
@@ -49,8 +48,6 @@ async fn assert_unchanged(app: &Application, library: &Library) {
         .await;
     app.assert_database_missing("feeds", json!({ "url": "https://example.org/new.xml" }))
         .await;
-    let blog = Feed::find(library.blog.id).await.unwrap().unwrap();
-    assert_eq!(blog.refresh_requested_at, None);
     assert_eq!(state(&library.alice, &library.items[0]).await, None);
 }
 

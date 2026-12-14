@@ -17,18 +17,14 @@ const ELSEWHERE = {
     onSuccess: focusArticles,
 } as const;
 
-/** Fetch one feed now. The server answers once the fetch is done, and the library then says how it went. */
+/** Fetch one feed now. The server answers once the fetch is done, or after about 10 seconds, and the library then
+ * says where the feed stands. */
 function useFetchNow(feedId: number) {
-    // No fields: the refusal arrives under `refresh`.
     const form = useForm<Record<string, never>>({});
 
     return {
         fetching: form.processing,
-        refused: form.errors.refresh,
-        fetch: () => {
-            form.clearErrors();
-            form.post(`/app/subscriptions/${feedId}/refresh`, { only: ['library'], preserveScroll: true });
-        },
+        fetch: () => form.post(`/app/subscriptions/${feedId}/refresh`, { only: ['library'], preserveScroll: true }),
     };
 }
 
@@ -148,7 +144,7 @@ export function FeedSettingsDialog({
                     <span className="text-[14px] font-normal break-all text-ink select-all">{feed.url}</span>
                 </div>
                 <p role="status" className={isFailing(feed) ? 'text-alert' : 'text-muted'}>
-                    {fetchNow.fetching ? FETCHING : (fetchNow.refused ?? describeStatus(feed.status))}
+                    {fetchNow.fetching ? FETCHING : describeStatus(feed.status)}
                 </p>
                 <FormError>{edits.processing ? null : (edits.errors.title ?? edits.errors.folder)}</FormError>
 

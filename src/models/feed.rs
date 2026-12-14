@@ -19,11 +19,6 @@ pub struct Feed {
     pub last_error: Option<String>,
     pub failure_kind: Option<FailureKind>,
     pub failing_since: Option<Timestamp>,
-    /// When the feed's last refresh ended. Only a refresh writes it.
-    pub last_refresh_at: Option<Timestamp>,
-    /// When a reader pressed "Fetch now" for a refresh that hasn't ended yet. A refresh clears it as it ends,
-    /// and while it's set the next tick refreshes the feed.
-    pub refresh_requested_at: Option<Timestamp>,
 }
 
 impl Feed {

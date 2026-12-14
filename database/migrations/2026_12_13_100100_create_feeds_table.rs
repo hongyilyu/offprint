@@ -15,8 +15,6 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.text("last_error").nullable();
             table.jsonb("failure_kind").nullable();
             table.timestamp("failing_since").nullable();
-            table.timestamp("last_refresh_at").nullable();
-            table.timestamp("refresh_requested_at").nullable();
         })
         .await?;
 

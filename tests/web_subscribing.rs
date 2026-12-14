@@ -222,8 +222,8 @@ async fn a_new_feed_whose_first_fetch_fails_is_filed_and_due_again_on_its_backof
     let feed = feed_at(url).await;
     assert_filed_in_news(&user, &feed).await?;
     assert_eq!(
-        (feed.failure_count, feed.next_fetch_at, feed.refresh_requested_at),
-        (1, laravel::now().timestamp() + backoff(1), None)
+        (feed.failure_count, feed.next_fetch_at),
+        (1, laravel::now().timestamp() + backoff(1))
     );
 
     failing.assert_sent_count(1);

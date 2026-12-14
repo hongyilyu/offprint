@@ -1,19 +1,14 @@
-//! "Fetch now": refreshing one of the account's feeds while the reader waits, queued when no refresh can
-//! start, and at most once a minute, said beside the button when it is too soon.
+//! "Fetch now": refreshing one of the account's feeds while the reader waits.
 
 mod support;
 
-use app::actions::feeds::{self, POLLER_LOCK};
-use app::actions::subscriptions::{self, FeedUrl};
-use app::models::{FailureKind, User};
+use app::actions::feeds::POLLER_LOCK;
+use app::models::User;
 use laravel::db;
 use laravel::http::client;
-use laravel::task;
 use laravel::testing::TestRequest;
 use laravel::testing::prelude::*;
-use support::{assert_refused, entries_of, inertia_form, library, parser, reload, rss};
-
-const TOO_SOON: &str = "This feed was checked or asked for in the last minute. Try again in a minute.";
+use support::{entries_of, inertia_form, library, parser, reload, rss};
 
 /// "Fetch now", pressed in the feed's settings on its page.
 fn fetch_now(app: &Application, user: &User, feed_id: i64) -> TestRequest {
@@ -61,73 +56,14 @@ async fn fetch_now_refreshes_the_feed_while_the_reader_waits(app: Application) -
     Ok(())
 }
 
-#[laravel::test]
-async fn fetch_now_within_a_minute_of_a_refresh_is_refused(app: Application) -> laravel::Result<()> {
-    app.freeze_second();
-    let library = library().await;
-    let _parser = parser();
-    let http = client::fake().with("*", rss(&[("a", "A")]));
-    let blog_fetches = || {
-        http.sent()
-            .iter()
-            .filter(|request| request.url() == library.blog.url)
-            .count()
-    };
-    subscriptions::subscribe(library.bob.id, &FeedUrl::parse(&library.blog.url).unwrap(), None).await?;
-    fetch_now(&app, &library.alice, library.blog.id)
-        .await
-        .assert_redirect_back_without_errors();
-
-    for waited in [0, 18, 41] {
-        app.travel(waited.seconds());
-
-        let refused = fetch_now(&app, &library.bob, library.blog.id).await;
-        assert_refused(&refused, "refresh", TOO_SOON);
-    }
-    assert_eq!(blog_fetches(), 1);
-
-    app.travel(1.second());
-    fetch_now(&app, &library.bob, library.blog.id)
-        .await
-        .assert_redirect_back_without_errors();
-    assert_eq!(blog_fetches(), 2);
-
-    app.travel_to(reload(&library.blog).await.next_fetch_at);
-    feeds::refresh_due_feeds().await?;
-    assert_eq!(blog_fetches(), 3);
-    let refused = fetch_now(&app, &library.alice, library.blog.id).await;
-    assert_refused(&refused, "refresh", TOO_SOON);
-    assert_eq!(blog_fetches(), 3);
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn fetch_now_waits_a_minute_after_an_attempt_that_failed(app: Application) {
-    app.freeze_second();
-    let library = library().await;
-    let _parser = parser();
-    let http = client::fake().with("example.org/feed.xml", client::response().status(503));
-
-    fetch_now(&app, &library.alice, library.blog.id)
-        .await
-        .assert_redirect_back_without_errors();
-
-    assert_eq!(reload(&library.blog).await.failure_kind, Some(FailureKind::Status(503)));
-    app.travel(59.seconds());
-    let refused = fetch_now(&app, &library.alice, library.blog.id).await;
-    assert_refused(&refused, "refresh", TOO_SOON);
-    http.assert_sent_count(1);
-}
-
 /// The test session takes the poller's lock as another process would. The request's own attempt runs on
 /// a connection of its own, so it finds the lock taken rather than waiting for the test's one connection.
-/// The press is admitted before anything runs, so a second press in the same minute waits.
 #[laravel::test]
-async fn fetch_now_while_another_refresh_holds_the_lock_queues_the_feed(app: Application) -> laravel::Result<()> {
+async fn fetch_now_while_another_refresh_holds_the_lock_leaves_the_feed_as_it_stood(
+    app: Application,
+) -> laravel::Result<()> {
     app.freeze_second();
     let library = library().await;
-    subscriptions::subscribe(library.bob.id, &FeedUrl::parse(&library.blog.url).unwrap(), None).await?;
     let (earlier, later) = (
         laravel::now().timestamp() - 1.hour(),
         laravel::now().timestamp() + 1.hour(),
@@ -146,44 +82,15 @@ async fn fetch_now_while_another_refresh_holds_the_lock_queues_the_feed(app: App
         .await
         .assert_redirect_back_without_errors()
         .assert_nothing_reported();
-    let refused = fetch_now(&app, &library.bob, library.blog.id).await;
-    assert_refused(&refused, "refresh", TOO_SOON);
 
     http.assert_nothing_sent();
     let feed = reload(&library.blog).await;
-    assert_eq!(
-        (feed.refresh_requested_at, feed.next_fetch_at),
-        (Some(laravel::now().timestamp()), later),
-        "the next tick refreshes it, and its own schedule stays"
-    );
+    assert_eq!((feed.last_fetched_at, feed.next_fetch_at), (Some(earlier), later));
     app.get("/app")
         .acting_as(&library.alice)
         .await
         .assert_inertia()
-        .equals("library.subscriptions.0.status", json!({ "state": "queued" }));
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn two_presses_at_once_refresh_the_feed_once(app: Application) -> laravel::Result<()> {
-    app.freeze_second();
-    let library = library().await;
-    subscriptions::subscribe(library.bob.id, &FeedUrl::parse(&library.blog.url).unwrap(), None).await?;
-    let _parser = parser();
-    let http = client::fake().with("example.org/feed.xml", rss(&[("a", "A")]));
-
-    let (by_alice, by_bob) = task::join!(
-        fetch_now(&app, &library.alice, library.blog.id).into_future(),
-        fetch_now(&app, &library.bob, library.blog.id).into_future()
-    );
-
-    let refused = [&by_alice, &by_bob]
-        .iter()
-        .filter(|press| press.session("errors.default.refresh").is_some())
-        .count();
-    assert_eq!(refused, 1);
-    http.assert_sent_count(1);
+        .equals("library.subscriptions.0.status.at", earlier);
 
     Ok(())
 }

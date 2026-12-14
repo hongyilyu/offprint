@@ -30,14 +30,13 @@ struct FolderRow {
 
 pub async fn for_user(user_id: i64) -> laravel::Result<Library> {
     let counts = unread_counts::for_user(user_id).await?;
-    let now = laravel::now().timestamp();
 
     let subscriptions = subscriptions::list(user_id)
         .await?
         .into_iter()
         .map(|listing| SubscriptionRow {
             unread: counts.feeds.get(&listing.feed_id).copied().unwrap_or_default(),
-            status: Status::of(now, &listing),
+            status: Status::of(&listing),
             feed_id: listing.feed_id,
             title: listing.title,
             url: listing.url,

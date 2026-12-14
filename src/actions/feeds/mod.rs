@@ -28,8 +28,6 @@ const CONCURRENT_FETCHES: usize = 8;
 /// How long a request waits for the refresh it asked for. A fetch and a parse may each take longer, and
 /// the refresh then finishes after the answer.
 const REQUEST_REFRESH_SECONDS: i64 = 10;
-/// How long after a refresh of a feed ends, or a reader asks for one, a reader may ask for another.
-const REFRESH_NOW_AFTER_SECONDS: i64 = 60;
 /// The key of the advisory lock that lets one process at a time poll. Its bytes spell `offprint`.
 pub const POLLER_LOCK: i64 = 0x6f66_6670_7269_6e74;
 /// The most bytes one INSERT's rows carry, counting their entries' text and files' JSON and their
@@ -51,9 +49,6 @@ const MAX_ERROR_CHARS: usize = 500;
 pub enum Status {
     /// No refresh has ended yet.
     Waiting,
-    /// The feed was fetched before, and its next refresh is due or someone asked for one, so the next
-    /// tick runs it.
-    Queued,
     /// The last refresh failed, for a reason in words fit to show any subscriber, as every refresh has
     /// since `since`. The poller tries again from `retry_at`.
     Failing {
@@ -66,19 +61,14 @@ pub enum Status {
 }
 
 impl Status {
-    pub fn of(now: Timestamp, listing: &Listing) -> Self {
-        let next_try = listing
-            .refresh_requested_at
-            .map_or(listing.next_fetch_at, |asked| asked.min(listing.next_fetch_at));
-
+    pub fn of(listing: &Listing) -> Self {
         match (listing.failure_kind, listing.failing_since, listing.last_fetched_at) {
             (Some(kind), Some(since), _) => Self::Failing {
                 error: sentence(kind),
-                retry_at: next_try,
+                retry_at: listing.next_fetch_at,
                 since,
             },
             (_, _, None) => Self::Waiting,
-            (_, _, Some(_)) if next_try <= now => Self::Queued,
             (_, _, Some(at)) => Self::Fetched { at },
         }
     }
@@ -137,9 +127,9 @@ pub async fn poll() -> laravel::Result<()> {
     Ok(())
 }
 
-/// Refresh a batch of feeds that at least one account subscribes to and that are due or someone asked
-/// to refresh, earliest first, or `None` when another process is polling. It returns only once every
-/// fetch in the batch has finished, so the next tick never overlaps a slow one.
+/// Refresh a batch of feeds that at least one account subscribes to and that are due, earliest first, or
+/// `None` when another process is polling. It returns only once every fetch in the batch has finished, so
+/// the next tick never overlaps a slow one.
 pub async fn refresh_due_feeds() -> laravel::Result<Option<Vec<Result<(), Failure>>>> {
     let Some(lock) = PollerLock::take().await? else {
         return Ok(None);
@@ -148,9 +138,9 @@ pub async fn refresh_due_feeds() -> laravel::Result<Option<Vec<Result<(), Failur
     let now = laravel::now().timestamp();
     let subscribed = db::exists(db::table("subscriptions").filter(col("subscriptions.feed_id").eq(col("feeds.id"))));
     let due = Feed::query()
-        .filter(wanted(now))
+        .filter(Feed::next_fetch_at.le(now))
         .filter(subscribed)
-        .order_by(db::raw!("LEAST(next_fetch_at, refresh_requested_at)"))
+        .order_by(Feed::next_fetch_at)
         .order_by(Feed::id)
         .limit(BATCH_SIZE as u64)
         .get()
@@ -163,12 +153,6 @@ pub async fn refresh_due_feeds() -> laravel::Result<Option<Vec<Result<(), Failur
     lock.release().await?;
 
     Ok(Some(refreshed))
-}
-
-/// Which feeds a tick refreshes, of those an account subscribes to: due ones, and ones someone asked to
-/// refresh, as [`Feed::refresh_requested_at`] says.
-fn wanted(now: Timestamp) -> db::Condition {
-    Feed::next_fetch_at.le(now) | Feed::refresh_requested_at.is_not_null()
 }
 
 /// Refresh one feed while a request waits, at most `REQUEST_REFRESH_SECONDS`: for the first subscriber of
@@ -192,33 +176,6 @@ pub async fn refresh_in_request(feed_id: i64) -> laravel::Result<Option<FailureK
         Ok(finished) => finished.map_err(laravel::Error::from)?,
         Err(_) => Ok(None),
     }
-}
-
-/// Refresh a feed now, for a reader who asked, and answer whether the press was admitted: it isn't when any
-/// refresh of it, the poller's or another account's, ended, or a reader asked for one, in the last minute.
-/// An admitted press whose refresh couldn't start or finish in time stays asked for, so the poller's next
-/// tick runs it, unless the running tick holding the lock refreshes the feed and so answers the press.
-///
-/// Admitting the press records it in `refresh_requested_at` before anything runs, in one statement, so of
-/// two presses at once, from any process, the second waits on the feed's row and then finds the first's
-/// time. The next refresh to end clears it and answers the press: the request's own, or a running tick's,
-/// whose lock the request meets, so none starts.
-pub async fn refresh_now(feed_id: i64) -> laravel::Result<bool> {
-    let now = laravel::now().timestamp();
-    let opens = now - REFRESH_NOW_AFTER_SECONDS.seconds();
-    let admitted = db::query!(
-        "UPDATE feeds SET refresh_requested_at = {now}
-         WHERE id = {feed_id} AND (last_refresh_at IS NULL OR last_refresh_at <= {opens})
-           AND (refresh_requested_at IS NULL OR refresh_requested_at <= {opens})"
-    )
-    .update()
-    .await?;
-    if admitted == 0 {
-        return Ok(false);
-    }
-    refresh_in_request(feed_id).await?;
-
-    Ok(true)
 }
 
 /// Fetch one feed and store what changed, or back it off, record why it couldn't be and log a warning
@@ -342,7 +299,7 @@ async fn store(feed_id: i64, parsed: &ParsedFeed, validators: &Validators) -> la
             "UPDATE feeds SET title = COALESCE({parsed.title}, title), site_url = COALESCE({parsed.site_url}, site_url),
                  etag = {validators.etag}, last_modified = {validators.last_modified},
                  last_fetched_at = {now}, next_fetch_at = {next_fetch_at}, failure_count = 0, last_error = NULL,
-                 failure_kind = NULL, failing_since = NULL, last_refresh_at = {now}, refresh_requested_at = NULL
+                 failure_kind = NULL, failing_since = NULL
              WHERE id = {feed_id}"
         )
         .update()
@@ -414,8 +371,7 @@ async fn failed(feed: &Feed, failure: &Failure) -> laravel::Result<()> {
 
     db::query!(
         "UPDATE feeds SET failure_count = {failures}, next_fetch_at = {next_fetch_at}, last_error = {failure.reason},
-             failure_kind = {failure.kind}, failing_since = COALESCE(failing_since, {now}), last_refresh_at = {now},
-             refresh_requested_at = NULL
+             failure_kind = {failure.kind}, failing_since = COALESCE(failing_since, {now})
          WHERE id = {feed.id}"
     )
     .update()

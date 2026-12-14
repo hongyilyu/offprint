@@ -121,11 +121,6 @@ async fn each_subscription_says_where_its_feeds_polling_stands(app: Application)
     assert_eq!((fetched.failure_kind, fetched.failing_since), (None, None));
 
     app.travel_to(fetched.next_fetch_at);
-    assert_eq!(
-        status().await,
-        json!({ "state": "queued" }),
-        "due again, before the tick runs it"
-    );
     let _unreachable = client::fake().with("flaky.example.org/*", client::failed_connection());
     feeds::refresh_due_feeds().await?;
     assert_eq!(
@@ -135,41 +130,6 @@ async fn each_subscription_says_where_its_feeds_polling_stands(app: Application)
             "error": "the server couldn't be reached",
             "retry_at": feed().await.next_fetch_at,
             "since": laravel::now().timestamp(),
-        })
-    );
-
-    Ok(())
-}
-
-/// A refresh requested of a failing feed, as Fetch now leaves one while another refresh runs, makes the retry
-/// due at once rather than on the feed's backoff.
-#[laravel::test]
-async fn a_failing_feed_with_a_refresh_requested_is_retried_at_once(app: Application) -> laravel::Result<()> {
-    app.freeze_second();
-    let library = library().await;
-    let (now, since, later) = (
-        laravel::now().timestamp(),
-        laravel::now().timestamp() - 1.hour(),
-        laravel::now().timestamp() + 1.hour(),
-    );
-    let kind = FailureKind::Status(503);
-    db::query!(
-        "UPDATE feeds SET failure_kind = {kind}, failing_since = {since}, next_fetch_at = {later},
-             refresh_requested_at = {now}
-         WHERE id = {library.blog.id}"
-    )
-    .update()
-    .await?;
-
-    let (_, status) = first_status(&app, &library.alice).await;
-
-    assert_eq!(
-        status,
-        json!({
-            "state": "failing",
-            "error": "the server answered 503",
-            "retry_at": now,
-            "since": since,
         })
     );
 
