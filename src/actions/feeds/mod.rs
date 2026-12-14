@@ -5,7 +5,8 @@ pub mod child;
 mod html;
 pub mod outbound;
 pub mod parse;
-pub(crate) mod repair;
+mod repair;
+pub(crate) use self::repair::is_reference;
 
 use std::convert::Infallible;
 use std::time::Instant;

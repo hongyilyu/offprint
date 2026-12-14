@@ -10,7 +10,7 @@ use quick_xml::events::Event;
 use quick_xml::events::attributes::Attribute;
 use quick_xml::reader::Reader;
 
-use crate::actions::feeds::repair::is_reference;
+use crate::actions::feeds::is_reference;
 use crate::actions::folders::FolderName;
 use crate::actions::subscriptions::{self, FeedUrl};
 
