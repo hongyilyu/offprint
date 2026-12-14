@@ -29,7 +29,6 @@ fn only_public_unicast_addresses_are_public() {
         "2606:4700:4700::1111",
         "2001:4860:4860::8888",
         "2a00:1450:4001:80b::200e",
-        "64:ff9b::808:808",
     ] {
         assert!(is_public(public.parse().unwrap()), "{public} is public");
     }
@@ -65,9 +64,6 @@ fn only_public_unicast_addresses_are_public() {
         "::ffff:169.254.169.254",
         "::127.0.0.1",
         "::10.0.0.1",
-        "64:ff9b::7f00:1",
-        "64:ff9b::a9fe:a9fe",
-        "64:ff9b:1::1",
         "100::1",
         "2001::1",
         "2001:2::1",

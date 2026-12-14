@@ -207,8 +207,7 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
         .any(|(network, prefix)| bits >> (32 - prefix) == u32::from(*network) >> (32 - prefix))
 }
 
-/// Global unicast (2000::/3) outside its special-purpose blocks, or an IPv4 address embedded by
-/// NAT64 that is itself public.
+/// Global unicast (2000::/3) outside its special-purpose blocks.
 fn is_public_v6(ip: Ipv6Addr) -> bool {
     const BLOCKED: [(u128, u8); 4] = [
         (0x2001_0000 << 96, 23), // IETF protocol assignments, Teredo, benchmarking
@@ -216,13 +215,8 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
         (0x2002 << 112, 16),     // 6to4
         (0x3fff << 112, 20),     // documentation
     ];
-    const NAT64: u128 = 0x0064_ff9b << 96;
 
     let bits = u128::from(ip);
-    if bits >> 32 == NAT64 >> 32 {
-        return is_public_v4(Ipv4Addr::from(bits as u32));
-    }
-
     bits >> 125 == 1
         && !BLOCKED
             .iter()
