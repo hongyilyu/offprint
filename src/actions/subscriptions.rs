@@ -82,14 +82,11 @@ impl FeedUrl {
     }
 }
 
-/// The account's subscription to a feed, as quickadd and the browser's add report it. `new_feed` says
-/// no account reads the feed yet: the subscribe created it, or found it with no subscriber and never
-/// fetched, as a page that a browser subscribe was refused for leaves it.
+/// The account's subscription to a feed, as quickadd and the browser's add report it.
 #[derive(Debug)]
 pub struct Subscribed {
     pub feed_id: i64,
     pub title: String,
-    new_feed: bool,
 }
 
 /// Subscribe the account to the feed at `url`, unfiled, for a person adding one feed, and fetch a feed
@@ -98,10 +95,11 @@ pub struct Subscribed {
 /// in-request fetches, stays due for the next tick. Quickadd adds a feed this way, the browser through
 /// [`add`]; an OPML import, of up to 1,000 feeds, only subscribes.
 pub async fn quickadd(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribed> {
-    let mut subscribed = subscribe(user_id, url, None).await?;
-    if subscribed.new_feed {
-        match feeds::refresh_in_request(user_id, subscribed.feed_id).await {
-            Ok(InRequest::Fetched) => subscribed.title = title(user_id, subscribed.feed_id).await?,
+    let (feed_id, new_feed) = shared_feed(url.as_str()).await?;
+    let mut subscribed = subscribe_to(user_id, feed_id, None).await?;
+    if new_feed {
+        match feeds::refresh_in_request(user_id, feed_id).await {
+            Ok(InRequest::Fetched) => subscribed.title = title(user_id, feed_id).await?,
             Ok(_) => {}
             Err(error) => laravel::report(error),
         }
@@ -113,9 +111,9 @@ pub async fn quickadd(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribed
 /// Add the feed at `url` for a reader in the browser, filed in `folder`. Unlike [`quickadd`], it fetches a
 /// feed no account reads yet before it writes anything for the account, and answers `None`, having
 /// written nothing, when that fetch, or an earlier one that already answered it, found the address isn't
-/// a feed. Otherwise [`subscribe`] makes the subscription and its folder in one transaction. A reader who
-/// leaves during the fetch drops the request there, before it subscribes, so that add leaves nothing for
-/// the account.
+/// a feed. Otherwise [`subscribe_to`] makes the subscription and its folder in one transaction. A reader
+/// who leaves during the fetch drops the request there, before it subscribes, so that add leaves nothing
+/// for the account.
 pub async fn add(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> laravel::Result<Option<Subscribed>> {
     let (feed_id, new_feed) = shared_feed(url.as_str()).await?;
     if new_feed {
@@ -126,14 +124,22 @@ pub async fn add(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> la
         }
     }
 
-    Ok(Some(subscribe(user_id, url, folder).await?))
+    Ok(Some(subscribe_to(user_id, feed_id, folder).await?))
 }
 
 /// Subscribe the account to the feed at `url`, sharing the feed's row with every other account that
-/// subscribes to the same URL, and file the subscription in `folder` in the same transaction. When this
-/// account is new to the feed, a feed not fetched yet is due at once, and a failing one gets an extra try
-/// from the next tick, which keeps its backoff, so adding a feed again can't push the next try later for
-/// every account that reads it. Subscribing again changes nothing but the folder.
+/// subscribes to the same URL, and file the subscription in `folder`, as [`subscribe_to`] does.
+pub async fn subscribe(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> laravel::Result<Subscribed> {
+    let (feed_id, _) = shared_feed(url.as_str()).await?;
+
+    subscribe_to(user_id, feed_id, folder).await
+}
+
+/// Subscribe the account to the feed with this id and file the subscription in `folder` in the same
+/// transaction. When this account is new to the feed, a feed not fetched yet is due at once, and a
+/// failing one gets an extra try from the next tick, which keeps its backoff, so adding a feed again
+/// can't push the next try later for every account that reads it. Subscribing again changes nothing but
+/// the folder.
 ///
 /// An account new to a feed that other accounts already read starts with only the feed's last week
 /// unread: entries first seen before then are read for it, rather than years of backlog at its first
@@ -141,8 +147,7 @@ pub async fn add(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> la
 ///
 /// It files the subscription through [`change`], in a savepoint, so it takes `change`'s locks in
 /// `change`'s order.
-pub async fn subscribe(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> laravel::Result<Subscribed> {
-    let (feed_id, new_feed) = shared_feed(url.as_str()).await?;
+async fn subscribe_to(user_id: i64, feed_id: i64, folder: Option<&FolderName>) -> laravel::Result<Subscribed> {
     let now = laravel::now().timestamp();
     let backlog_before = now - unread_backlog();
 
@@ -190,11 +195,7 @@ pub async fn subscribe(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>)
     })
     .await?;
 
-    Ok(Subscribed {
-        feed_id,
-        title,
-        new_feed,
-    })
+    Ok(Subscribed { feed_id, title })
 }
 
 /// The title the account sees for a feed: its own for its subscription, else the feed's. It starts from
@@ -213,7 +214,8 @@ async fn title(user_id: i64, feed_id: i64) -> laravel::Result<String> {
 }
 
 /// The id of the feed row for `url`, and whether no account reads it yet: this call inserted it, or no
-/// account subscribes to it and it was never fetched.
+/// account subscribes to it and it was never fetched, as a page that a browser subscribe was refused for
+/// leaves it.
 ///
 /// The lookup is a statement of its own because, under READ COMMITTED, a statement that waited on a
 /// concurrent insert of the same URL can't see that row in its own snapshot...

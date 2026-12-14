@@ -481,6 +481,30 @@ async fn subscribing_shares_one_feed_per_url_and_files_it_in_a_folder(app: Appli
     Ok(())
 }
 
+/// A browser add finds or inserts the shared feed once, so each new feed it adds spends one feed id.
+#[laravel::test]
+async fn two_browser_adds_of_new_feeds_leave_consecutive_feed_ids(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let user = User::factory().create().await?;
+    let _parser = parser();
+    let _http = client::fake().with("*", rss(&[("a", "A")]));
+
+    let mut feed_ids = Vec::new();
+    for url in ["https://one.example.org/feed.xml", "https://two.example.org/feed.xml"] {
+        let added = app
+            .post("/web-api/subscriptions")
+            .acting_as(&user)
+            .json(json!({ "url": url }))
+            .await;
+        added.assert_created();
+        feed_ids.push(added.json()["feed_id"].as_i64().unwrap());
+    }
+
+    assert_eq!(feed_ids[1], feed_ids[0] + 1, "{feed_ids:?}");
+
+    Ok(())
+}
+
 /// Subscribing and filing commit together, so a subscription never exists without the folder it was
 /// asked for.
 #[laravel::test]
