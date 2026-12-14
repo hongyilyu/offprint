@@ -200,6 +200,30 @@ test('when the feeds fail to load, the page says so where the articles would be 
     await user.click(main.getByRole('button', { name: 'Try again' }));
 
     expect(await heading('All articles')).toBeTruthy();
+    // The button went with the failure, and the keyboard is not left nowhere.
+    expect(document.activeElement).toBe(screen.getByRole('main'));
+});
+
+test('when a list fails to load, trying again loads it and puts the keyboard on the articles', async () => {
+    const server = fakeServer();
+    const allow = server.refuse('GET /entries', 400);
+    const { user } = openApp('/feeds/1');
+    expect(await screen.findByText("The articles couldn't load. Refused with 400.")).toBeTruthy();
+
+    allow();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByText(PLANNER)).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('main'));
+});
+
+test('an address with a choice the page does not know lists every article and drops the choice', async () => {
+    fakeServer();
+    const { address } = openApp('/feeds/1?show=everything');
+
+    expect(await screen.findByText(PLANNER)).toBeTruthy();
+    expect(screen.getByText(EXPLAIN)).toBeTruthy();
+    expect(address()).toBe('/app/feeds/1');
 });
 
 test('an address for a feed the account lacks says so', async () => {
