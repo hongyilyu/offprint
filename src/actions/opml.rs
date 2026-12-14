@@ -10,6 +10,7 @@ use quick_xml::events::Event;
 use quick_xml::events::attributes::Attribute;
 use quick_xml::reader::Reader;
 
+use crate::actions::feeds::repair::is_reference;
 use crate::actions::folders::FolderName;
 use crate::actions::subscriptions::{self, FeedUrl};
 
@@ -151,22 +152,6 @@ fn bare_amps_escaped(value: &[u8]) -> Vec<u8> {
     }
 
     escaped
-}
-
-/// Whether the text after an `&` is the rest of a reference: a name, `#` and digits, or `#x` and hex
-/// digits, ended by `;`. The feed repair reads a bare `&` by the same rule.
-fn is_reference(rest: &[u8]) -> bool {
-    let (body, valid): (&[u8], fn(&u8) -> bool) = match rest.strip_prefix(b"#") {
-        Some(number) => match number.strip_prefix(b"x").or_else(|| number.strip_prefix(b"X")) {
-            Some(hex) => (hex, u8::is_ascii_hexdigit),
-            None => (number, u8::is_ascii_digit),
-        },
-        None if rest.first().is_some_and(u8::is_ascii_alphabetic) => (rest, u8::is_ascii_alphanumeric),
-        None => return false,
-    };
-    let length = body.iter().take_while(|byte| valid(byte)).count();
-
-    length > 0 && body.get(length) == Some(&b';')
 }
 
 /// Subscribe the account to each listed feed, filed in its folder, each in a transaction of its own.

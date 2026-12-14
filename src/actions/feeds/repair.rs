@@ -192,8 +192,8 @@ impl Xhtml {
 }
 
 /// Whether the text after an `&` is the rest of a reference: a name, `#` and digits, or `#x` and hex
-/// digits, ended by `;`.
-pub(super) fn is_reference(rest: &[u8]) -> bool {
+/// digits, ended by `;`. An OPML import reads a bare `&` by the same rule.
+pub(crate) fn is_reference(rest: &[u8]) -> bool {
     let (body, valid): (&[u8], fn(&u8) -> bool) = match rest.strip_prefix(b"#") {
         Some(number) => match number.strip_prefix(b"x").or_else(|| number.strip_prefix(b"X")) {
             Some(hex) => (hex, u8::is_ascii_hexdigit),
