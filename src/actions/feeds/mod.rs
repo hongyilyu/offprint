@@ -49,7 +49,7 @@ const MAX_ERROR_CHARS: usize = 500;
 pub enum Status {
     /// No refresh has started yet.
     Waiting,
-    /// The feed was fetched before, and its next refresh is due or a reader asked for one, so the next
+    /// The feed was fetched before, and its next refresh is due or someone asked for one, so the next
     /// tick runs it.
     Queued,
     /// A refresh claimed the feed at `since` and hasn't said how it went yet. A claim older than any
@@ -79,7 +79,7 @@ pub struct Polling {
 }
 
 impl Polling {
-    /// When the poller next tries the feed: on its schedule, or sooner when a reader asked.
+    /// When the poller next tries the feed: on its schedule, or sooner when someone asked.
     fn next_try(&self) -> Timestamp {
         self.refresh_requested_at
             .map_or(self.next_fetch_at, |asked| asked.min(self.next_fetch_at))
@@ -170,7 +170,7 @@ pub struct Refreshed {
     pub result: Result<(), Failure>,
 }
 
-/// Refresh a batch of feeds that at least one account subscribes to and that are due or a reader asked
+/// Refresh a batch of feeds that at least one account subscribes to and that are due or someone asked
 /// to refresh, earliest first, or `None` when another process is polling. It returns only once every
 /// fetch in the batch has finished, so the next tick never overlaps a slow one.
 pub async fn refresh_due_feeds() -> laravel::Result<Option<Vec<Refreshed>>> {
@@ -328,7 +328,8 @@ async fn last_refresh(feed_id: i64) -> laravel::Result<InRequest> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefreshNow {
     /// The press was admitted, and its refresh went as it says. One that couldn't start stays asked for,
-    /// so the poller's next tick runs it.
+    /// so the poller's next tick runs it, unless the refresh holding the lock already claimed the feed,
+    /// which then answers the press.
     Ran(InRequest),
     /// A refresh of the feed started or ended, or a reader asked for one, less than a minute ago, so the
     /// reader waits `seconds` more.
