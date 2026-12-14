@@ -39,8 +39,9 @@ pub const REFRESH_NOW_AFTER_SECONDS: i64 = 60;
 pub const POLLER_LOCK: i64 = 0x6f66_6670_7269_6e74;
 /// At 11 columns a row, 1,000 rows stay well under PostgreSQL's 65,535 bind parameters per statement.
 const ENTRIES_PER_INSERT: usize = 1_000;
-/// The most entry text one INSERT carries, unless a single entry holds more. Each pooled connection
-/// keeps buffers as large as the largest statement it has sent for as long as it stays open.
+/// The most bytes of entries one INSERT carries, their text and their files' JSON, unless a single entry
+/// holds more. Each pooled connection keeps buffers as large as the largest statement it has sent for as
+/// long as it stays open.
 const INSERT_BYTES: usize = 256 * 1024;
 const MAX_ERROR_CHARS: usize = 500;
 
@@ -565,7 +566,10 @@ fn insert_len(entries: &[ParsedEntry]) -> usize {
                 + entry.url.as_ref().map_or(0, String::len)
                 + entry.title.len()
                 + entry.author.as_ref().map_or(0, String::len)
-                + entry.content_html.len();
+                + entry.content_html.len()
+                + serde_json::to_vec(&entry.enclosures)
+                    .expect("enclosures serialize")
+                    .len();
             bytes <= INSERT_BYTES
         })
         .count();
