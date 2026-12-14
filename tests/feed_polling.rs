@@ -160,18 +160,17 @@ async fn a_feed_too_large_for_one_insert_stores_every_entry_oldest_first(app: Ap
     Ok(())
 }
 
-/// Each INSERT of a feed's entries carries at most 256 KiB of them, their files' JSON included, so a pooled
-/// connection never keeps a buffer as large as a whole feed. This feed's 1,000 short entries each list 8
-/// files whose relative addresses resolve against a long feed URL to almost 2 KB, about 16 MiB in all, which
-/// their text alone would let one INSERT carry.
+/// Each INSERT of a feed's entries is at most 256 KiB, its SQL text and its entries' text and files' JSON
+/// included, so a pooled connection never keeps a buffer as large as a whole feed. The notes' 1,000 entries
+/// hold 200 bytes of text each, which is little, but each row also brings its 11 placeholders to the SQL
+/// text. The podcast's 1,000 short entries each list 8 files whose relative addresses resolve against a long
+/// feed URL to almost 2 KB, about 16 MiB in all.
 #[laravel::test]
-async fn every_insert_of_a_feeds_entries_carries_at_most_256_kib_counting_their_files(
+async fn every_insert_of_a_feeds_entries_stays_within_256_kib_counting_its_sql_and_files(
     _app: Application,
 ) -> laravel::Result<()> {
     let directory = "a".repeat(1_950);
-    let (feed, _) = due_feed(&format!("https://podcast.example.org/{directory}/feed.xml")).await;
-    let _parser = parser();
-    let items: String = (0..1_000)
+    let podcast: String = (0..1_000)
         .map(|n| {
             let files: String = (0..8)
                 .map(|k| format!(r#"<enclosure url="{n}-{k}.mp3" type="audio/mpeg" length="1"/>"#))
@@ -181,44 +180,71 @@ async fn every_insert_of_a_feeds_entries_carries_at_most_256_kib_counting_their_
             )
         })
         .collect();
-    let _http = client::fake().with(
-        "podcast.example.org/*",
-        format!(r#"<rss version="2.0"><channel><title>Podcast</title>{items}</channel></rss>"#),
-    );
-    let rows_per_insert = Arc::new(Mutex::new(Vec::new()));
+    let text = "a".repeat(200);
+    let notes: String = (0..1_000)
+        .map(|n| {
+            format!(
+                "<item><guid>note-{n}</guid><link>https://notes.example.org/{n}</link><title>Note {n}</title><description>{text}</description></item>"
+            )
+        })
+        .collect();
+    let channel = |items: &str| format!(r#"<rss version="2.0"><channel><title>Feed</title>{items}</channel></rss>"#);
+    let _parser = parser();
+    let _http = client::fake()
+        .with("podcast.example.org/*", channel(&podcast))
+        .with("notes.example.org/*", channel(&notes));
+    let inserts = Arc::new(Mutex::new(Vec::new()));
     db::listen({
-        let rows_per_insert = rows_per_insert.clone();
+        let inserts = inserts.clone();
         move |query| {
             if query.sql.starts_with("INSERT INTO entries") {
                 // Each row binds 11 values, as the INSERT's VALUES list them.
-                rows_per_insert.lock().unwrap().push(query.bindings.len() / 11);
+                inserts
+                    .lock()
+                    .unwrap()
+                    .push((query.bindings.len() / 11, query.sql.len()));
             }
         }
     });
 
-    refresh().await;
+    for (name, url, files) in [
+        ("notes", "https://notes.example.org/feed.xml".to_owned(), 0),
+        (
+            "podcast",
+            format!("https://podcast.example.org/{directory}/feed.xml"),
+            8,
+        ),
+    ] {
+        let (feed, _) = due_feed(&url).await;
+        refresh().await;
 
-    let stored = entries_of(&feed).await;
-    assert_eq!(stored.len(), 1_000);
-    assert!(stored.iter().all(|entry| entry.enclosures.0.len() == 8));
-    let mut rest = &stored[..];
-    for &rows in rows_per_insert.lock().unwrap().iter() {
-        let (inserted, tail) = rest.split_at(rows);
-        let bytes: usize = inserted
-            .iter()
-            .map(|entry| {
-                entry.source_item_key.len()
-                    + entry.url.as_ref().map_or(0, String::len)
-                    + entry.title.len()
-                    + entry.author.as_ref().map_or(0, String::len)
-                    + entry.content_html.len()
-                    + serde_json::to_vec(&entry.enclosures.0).unwrap().len()
-            })
-            .sum();
-        assert!(bytes <= 256 * 1024, "an INSERT of {rows} entries carried {bytes} bytes");
-        rest = tail;
+        let sent = std::mem::take(&mut *inserts.lock().unwrap());
+        let stored = entries_of(&feed).await;
+        assert_eq!(stored.len(), 1_000);
+        assert!(stored.iter().all(|entry| entry.enclosures.0.len() == files));
+        let mut rest = &stored[..];
+        for (rows, sql_bytes) in sent {
+            let (inserted, tail) = rest.split_at(rows);
+            let entry_bytes: usize = inserted
+                .iter()
+                .map(|entry| {
+                    entry.source_item_key.len()
+                        + entry.url.as_ref().map_or(0, String::len)
+                        + entry.title.len()
+                        + entry.author.as_ref().map_or(0, String::len)
+                        + entry.content_html.len()
+                        + serde_json::to_vec(&entry.enclosures.0).unwrap().len()
+                })
+                .sum();
+            let bytes = sql_bytes + entry_bytes;
+            assert!(
+                bytes <= 256 * 1024,
+                "{name}: an INSERT of {rows} entries carried {bytes} bytes"
+            );
+            rest = tail;
+        }
+        assert!(rest.is_empty(), "every entry came from a counted INSERT");
     }
-    assert!(rest.is_empty(), "every entry came from a counted INSERT");
 
     Ok(())
 }
