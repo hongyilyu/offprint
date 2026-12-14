@@ -58,12 +58,10 @@ def main():
     psql = shlex.split(os.environ["OFFPRINT_PSQL"])
     urls = feed_urls(args.feeds)
 
-    port = free_port()
     environment = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "APP_ENV": "production",
         "APP_KEY": "base64:" + base64.b64encode(secrets.token_bytes(32)).decode(),
-        "APP_URL": f"http://127.0.0.1:{port}",
         "DATABASE_URL": database_url,
         "LOG_LEVEL": "warn",
     }
@@ -74,9 +72,11 @@ def main():
     seed(psql, database, urls)
 
     log = open(args.log, "w") if args.log else subprocess.DEVNULL
+    # Picked just before the server binds it, so another process has the least time to take it.
+    port = free_port()
     server = subprocess.Popen(
         [args.binary, "serve", "--host", "127.0.0.1", "--port", str(port)],
-        env=environment,
+        env={"APP_URL": f"http://127.0.0.1:{port}", **environment},
         stdout=log,
         stderr=log,
     )
