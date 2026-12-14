@@ -55,3 +55,33 @@ test('Back pressed while the next page is still on its way loads the page again 
 
     expect(location.reload).toHaveBeenCalledOnce();
 });
+
+test('Back on a page that has not been asked to start over loads nothing again', () => {
+    const location = browser();
+    pageLoader(location);
+    leaveNothingBehind(vi.fn(), location);
+
+    window.dispatchEvent(new PopStateEvent('popstate'));
+
+    expect(location.reload).not.toHaveBeenCalled();
+});
+
+test('Back pressed again while that load is on its way loads the page again', () => {
+    const location = browser();
+    pageLoader(location)('/app/login');
+
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    window.dispatchEvent(new PopStateEvent('popstate'));
+
+    expect(location.reload).toHaveBeenCalledTimes(2);
+});
+
+test('Back pressed while a page shown again is loading anew loads it again where Back took it', () => {
+    const location = browser();
+    leaveNothingBehind(vi.fn(), location);
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+
+    window.dispatchEvent(new PopStateEvent('popstate'));
+
+    expect(location.reload).toHaveBeenCalledTimes(2);
+});
