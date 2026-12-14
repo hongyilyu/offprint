@@ -1,9 +1,9 @@
-//! The unread count, the unread stream and mark-all-as-read must pick the same entries for every
-//! scope, since NetNewsWire's badge, its list and its "mark all read" each read one of them.
+//! The unread stream and mark-all-as-read must pick the same entries for every scope, since a client
+//! lists one and marks the other.
 
 mod support;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use app::models::{Entry, User};
 use app::seeders;
@@ -41,15 +41,6 @@ async fn restore(user: &User, states: &[StoredState]) {
     }
 }
 
-async fn unread_counts(app: &Application, auth: &str) -> BTreeMap<String, i64> {
-    app.get("/reader/api/0/unread-count").reader(auth).await.json()["unreadcounts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| (row["id"].as_str().unwrap().to_owned(), row["count"].as_i64().unwrap()))
-        .collect()
-}
-
 async fn unread_ids(app: &Application, auth: &str, scope: &str) -> BTreeSet<i64> {
     item_refs(
         &app.get(format!("/reader/api/0/stream/items/ids?n=10000&s={scope}&xt={READ}"))
@@ -70,7 +61,7 @@ fn read_ids(states: &[StoredState]) -> BTreeSet<i64> {
 }
 
 #[laravel::test]
-async fn every_scope_counts_lists_and_marks_the_same_unread_entries(app: Application) -> laravel::Result<()> {
+async fn every_scope_lists_and_marks_the_same_unread_entries(app: Application) -> laravel::Result<()> {
     app.seed(seeders::demo).await;
     let alice = User::first_where(User::email.eq("alice@example.org")).await?.unwrap();
     let bob = User::first_where(User::email.eq("bob@example.org")).await?.unwrap();
@@ -84,7 +75,6 @@ async fn every_scope_counts_lists_and_marks_the_same_unread_entries(app: Applica
     for user in [&alice, &bob] {
         let auth = sign_in(&app, user).await;
         let get = async |path: &str| app.get(path).reader(&auth).await.json();
-        let counts = unread_counts(&app, &auth).await;
         let feeds = get("/reader/api/0/subscription/list").await["subscriptions"]
             .as_array()
             .unwrap()
@@ -97,26 +87,15 @@ async fn every_scope_counts_lists_and_marks_the_same_unread_entries(app: Applica
             .iter()
             .map(|tag| tag["id"].as_str().unwrap().to_owned())
             .collect::<Vec<_>>();
-        let mut scopes: Vec<(String, Option<i64>)> = feeds
+        let scopes: Vec<String> = feeds
             .into_iter()
             .chain(folders)
-            .chain([READING_LIST.to_owned()])
-            .map(|scope| {
-                let count = counts.get(&scope).copied();
-                (scope, count)
-            })
+            .chain([READING_LIST.to_owned(), STARRED.to_owned()])
             .collect();
-        for (scope, count) in &scopes {
-            assert!(count.is_some(), "{scope} has no unread count for {}", user.email);
-        }
-        scopes.push((STARRED.to_owned(), None));
         assert_eq!(scopes.len(), if user.id == alice.id { 6 } else { 4 });
 
-        for (scope, counted) in scopes {
+        for scope in scopes {
             let unread = unread_ids(&app, &auth, &scope).await;
-            if let Some(count) = counted {
-                assert_eq!(count, unread.len() as i64, "{scope} for {}", user.email);
-            }
 
             let before = stored_states(user).await;
             app.post("/reader/api/0/mark-all-as-read")
@@ -129,15 +108,6 @@ async fn every_scope_counts_lists_and_marks_the_same_unread_entries(app: Applica
                 .copied()
                 .collect();
             assert_eq!(marked, unread, "{scope} for {}", user.email);
-            if counted.is_some() {
-                let after = unread_counts(&app, &auth).await;
-                assert_eq!(
-                    after.get(&scope).copied().unwrap_or_default(),
-                    0,
-                    "{scope} for {}",
-                    user.email
-                );
-            }
             assert!(
                 unread_ids(&app, &auth, &scope).await.is_empty(),
                 "{scope} for {}",

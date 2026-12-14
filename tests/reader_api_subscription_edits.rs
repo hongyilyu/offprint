@@ -8,8 +8,8 @@ use laravel::prelude::*;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 use support::{
-    Client, READ, ReaderRequest, STARRED, assert_bad_request, assert_ok_body, library, long_id, parser, rss, set_state,
-    sign_in,
+    Client, READ, ReaderRequest, STARRED, assert_bad_request, assert_ok_body, item_refs, library, long_id, parser, rss,
+    set_state, sign_in,
 };
 
 fn keys(object: &Value) -> Vec<&str> {
@@ -160,12 +160,12 @@ async fn a_late_subscriber_starts_with_only_the_last_weeks_entries_unread(app: A
     let bob = Client::new(&app, &User::factory().create().await?).await;
     let stream = format!("feed/{}", feed.id);
     let unread = async |client: &Client<'_>| {
-        app.get("/reader/api/0/unread-count").reader(&client.auth).await.json()["unreadcounts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["id"] == stream)
-            .map_or(0, |row| row["count"].as_i64().unwrap())
+        item_refs(
+            &app.get(format!("/reader/api/0/stream/items/ids?s={stream}&xt={READ}"))
+                .reader(&client.auth)
+                .await,
+        )
+        .len()
     };
     let read = async |client: &Client<'_>| {
         let contents = app

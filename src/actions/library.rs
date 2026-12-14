@@ -32,11 +32,7 @@ struct FolderRow {
 
 pub async fn for_user(user_id: i64) -> laravel::Result<Library> {
     let counts = unread_counts::for_user(user_id).await?;
-    let unread: HashMap<i64, i64> = counts
-        .feeds
-        .into_iter()
-        .map(|(feed_id, count)| (feed_id, count.unread))
-        .collect();
+    let unread: HashMap<i64, i64> = counts.feeds.into_iter().collect();
     let now = laravel::now().timestamp();
 
     let subscriptions = subscriptions::list(user_id)
@@ -54,10 +50,7 @@ pub async fn for_user(user_id: i64) -> laravel::Result<Library> {
     let folders = counts
         .folders
         .into_iter()
-        .map(|(name, count)| FolderRow {
-            name,
-            unread: count.unread,
-        })
+        .map(|(name, unread)| FolderRow { name, unread })
         .collect();
 
     Ok(Library { subscriptions, folders })

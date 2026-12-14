@@ -143,11 +143,6 @@ pub fn label_stream(name: &str) -> String {
     format!("user/-/label/{name}")
 }
 
-/// A crawl time in microseconds as a decimal string, or `"0"` when there's none.
-pub fn microseconds(at: Option<Timestamp>) -> String {
-    at.map_or(0, |at| at.as_microsecond()).to_string()
-}
-
 /// An entry in the item shape both clients decode, where a wrong type fails the whole response.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
