@@ -17,12 +17,13 @@
      the browser session, which lives in PostgreSQL, answers a bare 500.
 
 Everything runs on a private network. Only the app port is published, on 127.0.0.1, and neither the
-database nor the private feed's server is published. The containers, the network and the volume this run
-created are removed at the end, also on failure, SIGTERM or SIGHUP, and nothing else is. The database's
-volume is unnamed, so a run never mounts or removes an existing one. Everything a run creates carries the
-label `offprint.acceptance` with the run's prefix, so what a killed run left behind can be found with
-`docker ps -a --filter label=offprint.acceptance` and the same filter on `docker volume ls` and
-`docker network ls`.
+database nor the private feed's server is published. The run removes the containers, the network and the
+volume it created, and nothing else, when it ends, fails, or stops on SIGTERM, SIGHUP or SIGINT, also when
+SIGHUP comes from a terminal that has gone; a signal during teardown is ignored. The database's volume is
+unnamed, so a run never mounts or removes an existing one. Each container, the network and the volume carry
+the label `offprint.acceptance=<prefix>`, and the run prints its prefix first, so what a run killed with
+SIGKILL left behind is listed by `docker ps -a --filter label=offprint.acceptance=<prefix>` and the same
+filter on `docker volume ls` and `docker network ls`.
 
   OFFPRINT_IMAGE     image to test (default offprint:latest, from `docker build -t offprint .`)
   OFFPRINT_PREFIX    prefix of every container and network name (default offprint-acceptance- and six
@@ -68,22 +69,33 @@ LABEL = f"offprint.acceptance={PREFIX}"
 TEMPORARY = []
 # What this run created, as (kind, id), so teardown removes those and never another run's resources.
 CREATED = []
+STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 
 
 def main():
     # Python ends on SIGTERM and SIGHUP without unwinding, so `finally` wouldn't tear down.
-    for stop in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(stop, lambda number, _: sys.exit(f"stopped by {signal.Signals(number).name}"))
+    for stop in STOPS:
+        signal.signal(stop, stopped)
     try:
+        step(f"run {PREFIX}: what it creates carries the label {LABEL}")
         run()
     finally:
         teardown()
 
 
+def stopped(number, _):
+    if number == signal.SIGHUP:
+        # A SIGHUP usually means the terminal has gone, and a write to it would raise before teardown.
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        os.dup2(devnull, sys.stderr.fileno())
+    sys.exit(f"stopped by {signal.Signals(number).name}")
+
+
 def run():
     db_password = secrets.token_urlsafe(24)
     step("generate APP_KEY with the image")
-    key = docker("run", "--rm", IMAGE, "/app/offprint", "key:generate", "--show").strip()
+    key = one_off("key-generate", IMAGE, "/app/offprint", "key:generate", "--show").strip()
     check(key.startswith("base64:"), "key:generate --show prints a base64 key")
     env = {
         "APP_KEY": key,
@@ -194,8 +206,9 @@ def run():
     psql("ALTER SYSTEM SET log_statement = 'all'")
     psql("SELECT pg_reload_conf()")
     since = docker("exec", DB, "date", "-u", "+%Y-%m-%dT%H:%M:%SZ").strip()
+    app_3 = create("container", *app_args(env, "app-3"))
     with ThreadPoolExecutor(2) as pool:
-        starts = [pool.submit(docker, "start", name("app-2")), pool.submit(serve_detached, env, "app-3")]
+        starts = [pool.submit(docker, "start", container) for container in (name("app-2"), app_3)]
     for started in starts:
         started.result()
     holders = sample_lock_holders(seconds=15)
@@ -255,18 +268,19 @@ def check_fixture_untouched():
 
 
 def serve(env, suffix):
-    serve_detached(env, suffix, publish=True)
+    run_container(*app_args(env, suffix, publish=True))
     wait_for(lambda: http("GET", "/up")[0] == 200, f"{suffix} to answer /up")
 
 
-def serve_detached(env, suffix, publish=False):
+def app_args(env, suffix, publish=False):
     ports = ["-p", f"127.0.0.1:{PORT}:{CONTAINER_PORT}"] if publish else []
-    run_container("--name", name(suffix), "--network", NETWORK, *env_args(env), *ports, IMAGE)
+    return ["--name", name(suffix), "--network", NETWORK, *env_args(env), *ports, IMAGE]
 
 
 def app_command(env, *args):
     """Run the binary in a one-off container, as an operator does, and return all it printed."""
-    return docker("run", "--rm", "--network", NETWORK, *env_args(env), IMAGE, "/app/offprint", *args, stderr=True)
+    return one_off(args[0].replace(":", "-"), "--network", NETWORK, *env_args(env), IMAGE, "/app/offprint", *args,
+                   stderr=True)
 
 
 def sample_lock_holders(seconds):
@@ -452,7 +466,7 @@ def polled(container, since=None):
 
 
 def exists(made, kind="container"):
-    return subprocess.run(["docker", kind, "inspect", made], capture_output=True).returncode == 0
+    return subprocess.run(["docker", kind, "inspect", made], capture_output=True, start_new_session=True).returncode == 0
 
 
 def docker_logs(container, since=None):
@@ -470,7 +484,9 @@ def name(suffix):
 
 
 def docker(*args, stderr=False):
-    result = subprocess.run(["docker", *args], capture_output=True, text=True)
+    # In a session of its own, a terminal's hangup or a signal to this process group reaches only this script,
+    # so a `docker create` it is waiting for finishes rather than dying halfway.
+    result = subprocess.run(["docker", *args], capture_output=True, text=True, start_new_session=True)
     if result.returncode != 0:
         sys.exit(f"{shown(args)} failed ({result.returncode}): {result.stderr.strip()}")
     return result.stdout + (result.stderr if stderr else "")
@@ -485,9 +501,15 @@ def shown(args):
 
 def create(kind, *args):
     """`docker <kind> create`, remembering what Docker returns for teardown. A container or network name
-    that is taken fails the command, so the run never claims what another made."""
-    made = docker(kind, "create", "--label", LABEL, *args).strip()
-    CREATED.append((kind, made))
+    that is taken fails the command, so the run never claims what another made. The stop signals wait
+    until Docker has answered, after pulling the image if it must, and the id is recorded, so a stopped run
+    never leaves what it didn't record."""
+    signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
+    try:
+        made = docker(kind, "create", "--label", LABEL, *args).strip()
+        CREATED.append((kind, made))
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
     return made
 
 
@@ -499,15 +521,30 @@ def run_container(*args):
     return container
 
 
+def one_off(suffix, *args, stderr=False):
+    """`docker run --rm` as `create --rm` and `start -a`, so the container is recorded before it runs and
+    teardown removes it if the run stops first."""
+    create("container", "--rm", "--name", name(suffix), *args)
+    return docker("start", "-a", name(suffix), stderr=stderr)
+
+
 def teardown():
-    step("tear down")
+    # Ignored rather than handled, so a second signal can't cut the removals short. The docker commands run
+    # in their own session, so a signal sent to this process group or a terminal's hangup doesn't reach them.
+    for stop in STOPS:
+        signal.signal(stop, signal.SIG_IGN)
     for kind, made in reversed(CREATED):
         remove = ["rm", "-f"] if kind == "container" else [kind, "rm"]
-        subprocess.run(["docker", *remove, made], capture_output=True)
+        subprocess.run(["docker", *remove, made], capture_output=True, start_new_session=True)
     for directory in TEMPORARY:
         shutil.rmtree(directory, ignore_errors=True)
     left = [made for kind, made in CREATED if exists(made, kind)]
-    print(f"  removed {len(CREATED)} container(s), network(s) and volume(s) this run created; left: {left or 'none'}")
+    try:
+        step("tear down")
+        print(f"  removed {len(CREATED)} container(s), network(s) and volume(s) this run created; "
+              f"left: {left or 'none'}", flush=True)
+    except OSError:
+        pass
 
 
 def wait_for(condition, what, timeout=60):
