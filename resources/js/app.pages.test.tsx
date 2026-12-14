@@ -222,6 +222,7 @@ test('an address with a choice the page does not know lists every article and dr
     const { address } = openApp('/feeds/1?show=everything');
 
     expect(await screen.findByText(PLANNER)).toBeTruthy();
+    expect(screen.getByText(EXPLAIN)).toBeTruthy();
     expect(address()).toBe('/app/feeds/1');
 });
 

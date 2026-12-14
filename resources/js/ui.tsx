@@ -232,7 +232,7 @@ export function Notices({ children }: { children: ReactNode }) {
 
 /** A line among the `Notices` that stays until it is dismissed. An `alert` is read out when it appears. A
  * `status` that is there when the page loads would not be, so it takes the keyboard once, which reads it by
- * the name its text gives it. When it goes, the keyboard goes to the articles. */
+ * the name its text gives it. When it goes while it holds the keyboard, the keyboard goes to the articles. */
 export function Notice({
     role,
     onDismiss,
