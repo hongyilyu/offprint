@@ -5,7 +5,7 @@ mod support;
 
 use std::sync::Arc;
 
-use app::actions::feeds::{self, InRequest, POLLER_LOCK};
+use app::actions::feeds::{self, InRequest, POLLER_LOCK, backoff};
 use app::actions::subscriptions::{self, FeedUrl};
 use app::models::{FailureKind, Feed, Folder, User};
 use laravel::db;
@@ -99,7 +99,7 @@ async fn a_failed_feed_nobody_reads_is_fetched_when_added_a_minute_after_its_las
         .json(json!({ "url": url }))
         .await
         .assert_created();
-    app.travel(61.seconds());
+    app.travel(backoff(1));
     feeds::refresh_due_feeds().await?;
     down.assert_sent_count(2);
     let feed = Feed::first_where(Feed::url.eq(url)).await?.unwrap();
@@ -394,11 +394,11 @@ async fn adding_a_failing_feed_again_asks_for_a_try_that_keeps_its_backoff(app: 
     Ok(())
 }
 
-/// A new feed whose first fetch fails is still subscribed, in the folder asked for. The account subscribes
-/// after that fetch, to a feed that is now failing, so the next tick gives it the extra try a failing feed
-/// gets, without counting it as another failure in a row.
+/// A new feed whose first fetch fails is still subscribed, in the folder asked for. That fetch was the
+/// feed's try, so the subscribe after it asks for no extra one: the tick tries the feed again on its
+/// backoff, as any failed feed, and the subscription says when.
 #[laravel::test]
-async fn a_new_feed_whose_first_fetch_fails_is_filed_and_tried_again_at_the_next_tick(
+async fn a_new_feed_whose_first_fetch_fails_is_filed_and_tried_again_on_its_backoff(
     app: Application,
 ) -> laravel::Result<()> {
     app.freeze_second();
@@ -406,6 +406,7 @@ async fn a_new_feed_whose_first_fetch_fails_is_filed_and_tried_again_at_the_next
     let url = "https://news.example.org/feed.xml";
     let _parser = parser();
     let failing = client::fake().with("news.example.org/*", client::response().status(503));
+    let retry_at = laravel::now().timestamp() + backoff(1);
 
     app.post("/web-api/subscriptions")
         .acting_as(&user)
@@ -417,17 +418,17 @@ async fn a_new_feed_whose_first_fetch_fails_is_filed_and_tried_again_at_the_next
         .acting_as(&user)
         .await
         .assert_json_count_at("subscriptions", 1)
-        .assert_json_path("subscriptions.0.folder", "News");
+        .assert_json_path("subscriptions.0.folder", "News")
+        .assert_json_path("subscriptions.0.status.retry_at", retry_at);
     let feed = Feed::first_where(Feed::url.eq(url)).await?.unwrap();
-    assert_eq!(
-        (feed.failure_count, feed.refresh_requested_at),
-        (1, Some(laravel::now().timestamp()))
-    );
+    assert_eq!((feed.failure_count, feed.refresh_requested_at), (1, None));
 
     feeds::refresh_due_feeds().await?;
+    failing.assert_sent_count(1);
+    app.travel(backoff(1));
+    feeds::refresh_due_feeds().await?;
     failing.assert_sent_count(2);
-    let feed = Feed::find(feed.id).await?.unwrap();
-    assert_eq!((feed.failure_count, feed.refresh_requested_at), (1, None));
+    assert_eq!(Feed::find(feed.id).await?.unwrap().failure_count, 2);
 
     Ok(())
 }
