@@ -18,7 +18,7 @@ use laravel::prelude::*;
 use laravel::process::{OutputKind, Process, ProcessTimedOut};
 use laravel::stream::StreamExt;
 use laravel::time::Timestamp;
-use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+use rustix::process::{Resource, Rlimit, setrlimit};
 use tokio::sync::Semaphore;
 use url::Url;
 
@@ -202,25 +202,19 @@ fn limit_self() -> Result<(), String> {
         (Resource::Core, 0, 0),
     ];
     for (resource, soft, hard) in limits {
-        lower(resource, soft, hard).map_err(|error| format!("the feed parser couldn't limit itself: {error}"))?;
+        setrlimit(
+            resource,
+            Rlimit {
+                current: Some(soft),
+                maximum: Some(hard),
+            },
+        )
+        .map_err(|error| format!("the feed parser couldn't limit itself: {error}"))?;
     }
     // A child that can't raise its score is still bounded by its limits...
     let _ = std::fs::write("/proc/self/oom_score_adj", "1000");
 
     Ok(())
-}
-
-/// Lower a limit, capped at the existing hard limit, which the process couldn't raise.
-fn lower(resource: Resource, soft: u64, hard: u64) -> rustix::io::Result<()> {
-    let cap = getrlimit(resource).maximum.unwrap_or(u64::MAX);
-
-    setrlimit(
-        resource,
-        Rlimit {
-            current: Some(soft.min(cap)),
-            maximum: Some(hard.min(cap)),
-        },
-    )
 }
 
 /// The private writable memory this process maps, in bytes, which is what `RLIMIT_DATA` limits.
