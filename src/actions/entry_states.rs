@@ -66,6 +66,7 @@ pub async fn mark_read(user_id: i64, selection: &Selection, cutoff: Timestamp) -
          WHERE user_id = {user_id}
            AND NOT is_read
            AND first_seen_at <= {cutoff}
+           AND feed_id IN (SELECT feed_id FROM subscriptions WHERE user_id = {user_id} AND created_at <= {cutoff})
            AND ({feed_id}::bigint IS NULL OR feed_id = {feed_id})
            AND ({folder}::text IS NULL OR folder = {folder})
            AND (NOT {selection.starred} OR is_starred)

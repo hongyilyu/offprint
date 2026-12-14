@@ -45,7 +45,7 @@ Use a positive PostgreSQL `BIGINT` as the stable article ID. Article 42 appears 
 
 Implement Laravel’s `RequestGuard` for the `GoogleLogin` header and attach it with `Authenticate::via`. For the two proposed clients, issue the write token `T`, but authorize writes by the header token alone. Return HTTP 401 for invalid credentials, including when the client omits a JSON Accept header. Resolve `user/-` from that authenticated account on every read and write. Scope direct item-ID lookups, counts, page cursors and bulk mutations through the account’s subscriptions. Two subscribers can give the same feed different names and independently star its articles. Miniflux’s integration tests cover reads and writes for feeds outside an account’s subscriptions. [Laravel Rust request guards](https://github.com/laravel/rust-framework/blob/v0.3.0/docs/authentication.md#request-guards) · [Miniflux isolation tests](https://github.com/miniflux/v2/blob/661b5f216a2ab38c89ddf2e4fc688177d02a9bc7/internal/googlereader/isolation_integration_test.go)
 
-Page by a stable pair such as `(first_seen_at, entry_id)`. Bind continuations to the account, stream, filters, order and first page’s upper bound. Omit the continuation on the final page. Initially derive counts with the same visibility and state predicates as the article list so clients agree after a write.
+Page by entry id, newest first, and continue from the last id of the page before, so state changes between pages neither skip nor repeat entries. Omit the continuation on the final page. Initially derive counts with the same visibility and state predicates as the article list so clients agree after a write.
 
 ## Browser reader and distribution
 

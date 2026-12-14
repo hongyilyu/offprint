@@ -320,6 +320,30 @@ async fn subscription_edit_moves_files_unfiles_and_renames(app: Application) -> 
 }
 
 #[laravel::test]
+async fn renaming_a_shared_feed_renames_only_the_accounts_own_subscription(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    create!(Subscription {
+        user: &lib.bob,
+        feed: &lib.blog
+    })
+    .await?;
+    let alice = Client::new(&app, &lib.alice).await;
+    let bob = Client::new(&app, &lib.bob).await;
+    let blog = format!("feed/{}", lib.blog.id);
+
+    assert_ok_body(
+        &alice
+            .post("subscription/edit", format!("s={blog}&ac=edit&t=Mine"))
+            .await,
+    );
+
+    assert_eq!(alice.subscription(&blog).await.unwrap()["title"], "Mine");
+    assert_eq!(bob.subscription(&blog).await.unwrap()["title"], "Example Blog");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn subscription_edit_rejects_bad_requests_and_other_accounts_feeds(app: Application) -> laravel::Result<()> {
     let lib = library().await;
     let alice = Client::new(&app, &lib.alice).await;

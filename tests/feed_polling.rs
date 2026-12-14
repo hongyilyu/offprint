@@ -3,7 +3,7 @@ mod support;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use app::actions::feeds::{POLLER_LOCK, backoff};
+use app::actions::feeds::{self, POLLER_LOCK, backoff};
 use app::actions::subscriptions;
 use app::models::{Enclosure, FailureKind, Feed, Subscription, User};
 use laravel::db;
@@ -655,18 +655,31 @@ fn backoff_doubles_from_ten_minutes_up_to_a_day() {
 async fn a_batch_returns_only_after_its_slowest_fetch_finishes(_app: Application) -> laravel::Result<()> {
     let (slow, _) = due_feed("https://slow.example.org/feed.xml").await;
     let (quick, _) = due_feed("https://quick.example.org/feed.xml").await;
+    due_feed("https://stalled.example.org/feed.xml").await;
     let _parser = parser();
     let _http = client::fake()
         .with("slow.example.org/*", |_: &Request| {
             std::thread::sleep(Duration::from_millis(300));
             rss(&[("slow", "Slow")])
         })
+        .with("stalled.example.org/*", |_: &Request| {
+            std::thread::sleep(Duration::from_millis(300));
+            client::response().status(503)
+        })
         .with("quick.example.org/*", rss(&[("quick", "Quick")]));
 
     let started = Instant::now();
-    assert_eq!(refresh().await, Some(2));
+    let refreshed = feeds::refresh_due_feeds().await?.unwrap();
 
     assert!(started.elapsed() >= Duration::from_millis(300));
+    assert_eq!(
+        (
+            refreshed.len(),
+            refreshed.iter().filter(|result| result.is_err()).count()
+        ),
+        (3, 1),
+        "the batch answers with how each fetch went"
+    );
     assert_eq!(entries_of(&slow).await.len(), 1);
     assert_eq!(entries_of(&quick).await.len(), 1);
     assert!(reload(&slow).await.last_fetched_at.is_some());

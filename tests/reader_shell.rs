@@ -47,8 +47,11 @@ fn assert_shell(response: &TestResponse, path: &str) {
     assert_eq!(response.status(), StatusCode::OK, "GET {path}: {}", response.text());
     response
         .assert_header("content-type", "text/html; charset=utf-8")
-        .assert_header_contains("content-security-policy", "default-src 'self';")
-        .assert_header_contains("content-security-policy", "frame-ancestors 'none'")
+        .assert_header(
+            "content-security-policy",
+            "default-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'self'; \
+             frame-ancestors 'none'",
+        )
         .assert_header("referrer-policy", "no-referrer")
         .assert_header("cache-control", "no-store")
         .assert_see_html("<div id=\"app\"></div>");

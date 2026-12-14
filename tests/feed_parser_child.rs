@@ -465,6 +465,48 @@ async fn the_parser_child_gets_the_body_on_stdin_and_none_of_the_servers_environ
     Ok(())
 }
 
+/// A soft and hard limit as `/proc/<pid>/limits` lists them, such as `["10", "11"]` for `Max cpu time`.
+fn limit(limits: &str, name: &str) -> Vec<String> {
+    limits
+        .lines()
+        .find_map(|line| line.strip_prefix(name))
+        .map_or_else(Vec::new, |values| {
+            values.split_whitespace().take(2).map(str::to_owned).collect()
+        })
+}
+
+#[test]
+fn the_parser_child_limits_its_cpu_time_and_memory_and_dumps_no_core_before_it_reads_a_body() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_offprint"))
+        .arg("feeds:parse")
+        .current_dir("/")
+        .env_clear()
+        .envs(PARSER_ENV)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut limits = String::new();
+    while std::time::Instant::now() < deadline && limit(&limits, "Max cpu time")[..] != ["10", "11"] {
+        limits = std::fs::read_to_string(format!("/proc/{}/limits", child.id())).unwrap_or_default();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    drop(child.stdin.take());
+    let _ = child.kill();
+    child.wait().unwrap();
+
+    assert_eq!(limit(&limits, "Max cpu time"), ["10", "11"], "{limits}");
+    assert_eq!(limit(&limits, "Max core file size"), ["0", "0"], "{limits}");
+    let data = limit(&limits, "Max data size");
+    let bytes: u64 = data[0].parse().unwrap();
+    assert!(
+        data[0] == data[1] && (256 << 20..512 << 20).contains(&bytes),
+        "a child maps what it maps once started plus 256 MiB: {limits}"
+    );
+}
+
 /// A feed as large as the biggest real ones, with the markup real entries hold.
 fn large_feed() -> String {
     let items: String = (0..2_000)

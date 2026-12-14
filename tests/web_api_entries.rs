@@ -186,6 +186,29 @@ async fn marking_a_stream_read_stops_at_the_pages_cutoff(app: Application) -> la
     Ok(())
 }
 
+/// A feed added after the page was read brings entries first seen before it, which no page showed.
+#[laravel::test]
+async fn marking_all_read_leaves_a_feed_added_after_the_cutoff_unread(app: Application) -> laravel::Result<()> {
+    let library = library().await;
+    let as_of = app.get("/web-api/entries").acting_as(&library.alice).await.json()["as_of"].clone();
+    app.travel(1.hours());
+    app.post("/web-api/subscriptions")
+        .acting_as(&library.alice)
+        .json(json!({ "url": library.bob_feed.url, "folder": null }))
+        .await
+        .assert_created();
+
+    app.post("/web-api/stream-reads")
+        .acting_as(&library.alice)
+        .json(json!({ "all": true, "cutoff": as_of }))
+        .await
+        .assert_no_content();
+
+    assert_eq!(state(&library.alice, &library.bob_items[0]).await, None);
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn marking_another_feed_or_the_starred_page_read_touches_only_those_entries(
     app: Application,

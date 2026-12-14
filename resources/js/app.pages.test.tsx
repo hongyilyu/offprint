@@ -40,6 +40,19 @@ test('a feed opened by its address shows its articles, its status and its place 
     expect(document.title).toBe('Planner Hints - offprint');
 });
 
+test("markup in a feed's titles is shown as text, never added to the page", async () => {
+    const server = fakeServer();
+    const markup = '<img src="x" onerror="alert(1)">Planner';
+    server.state.feeds[0].title = markup;
+    server.state.entries[0].title = markup;
+    openApp('/feeds/1');
+
+    expect(await heading(markup)).toBeTruthy();
+    expect(await screen.findByRole('link', { name: markup })).toBeTruthy();
+    expect(sidebar().getByRole('link', { name: `${markup}, 1 unread` })).toBeTruthy();
+    expect(document.querySelector('img')).toBeNull();
+});
+
 test('the starred page lists only starred articles and names their feeds', async () => {
     fakeServer();
     openApp('/starred');

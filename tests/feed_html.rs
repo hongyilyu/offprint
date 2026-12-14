@@ -245,6 +245,7 @@ fn an_entry_over_a_mebibyte_is_dropped_and_a_long_one_stays_whole() {
         <item><guid>body</guid><title>Huge</title><description><![CDATA[<p>{huge}</p>]]></description></item>
         <item><guid>title</guid><title>{huge}</title></item>
         <item><guid>author</guid><title>Byline</title><author>{huge}</author></item>
+        <item><guid>link</guid><title>Link</title><link>https://long.example.org/{huge}</link></item>
         <item><guid>tagged</guid><title>Tagged</title><description><![CDATA[{tagged}]]></description></item>
         </channel></rss>"#
     );

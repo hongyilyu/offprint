@@ -13,14 +13,14 @@ use url::Url;
 
 use super::html::{decoded, sanitize};
 use super::repair;
-use crate::models::{Enclosure, Feed};
+use crate::models::{Enclosure, Feed, Subscription};
 
 /// The longest publisher id kept as is. Longer ones are hashed so they fit the unique btree index on
 /// `(feed_id, source_item_key)`, which refuses keys of more than about 2.7 KB.
 const MAX_KEY_BYTES: usize = 512;
 
-/// The most text an entry's title, author and cleaned HTML hold together, what one row costs to store and
-/// to serve: about twice the longest real entry on record, 562 KB on danluu.com. A longer entry is dropped.
+/// The most text an entry's link, title, author and cleaned HTML hold together, what one row costs to store
+/// and to serve: about twice the longest real entry on record, 562 KB on danluu.com. A longer entry is dropped.
 const MAX_ENTRY_BYTES: usize = 1024 * 1024;
 
 /// The most files an entry keeps. A real episode carries one, often listed twice, as an `<enclosure>`
@@ -109,7 +109,10 @@ pub fn parse(
         .filter(|(key, _)| seen.insert(key.clone()))
         .map(|(key, entry)| self::entry(key, entry, &source))
         .filter(|entry| {
-            entry.title.len() + entry.author.as_ref().map_or(0, String::len) + entry.content_html.len()
+            entry.url.as_ref().map_or(0, String::len)
+                + entry.title.len()
+                + entry.author.as_ref().map_or(0, String::len)
+                + entry.content_html.len()
                 <= MAX_ENTRY_BYTES
         })
         .collect();
@@ -122,7 +125,7 @@ pub fn parse(
         title: feed
             .title
             .map(|title| plain_text(&title, rss))
-            .filter(|title| !title.is_empty()),
+            .filter(|title| !title.is_empty() && title.chars().count() <= Subscription::MAX_TITLE_CHARS),
         site_url: site_url.map(String::from),
         entries,
     })

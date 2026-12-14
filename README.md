@@ -120,7 +120,7 @@ offprint reads its settings from environment variables, or from a `.env` file in
 | `TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For` to believe: `*`, or addresses and networks such as `10.0.0.0/8`. Set it when a proxy is the only way in, so sign-in limits count each client, not the proxy. Behind Docker's port publishing the proxy's address isn't 127.0.0.1 (see [Reaching it from another machine](#reaching-it-from-another-machine)). Unset trusts none. | none | |
 | `APP_ENV` | `production`, `staging` or `local`. Every environment but `local` (and `testing`) needs `APP_KEY`, `APP_URL` and `DATABASE_URL` to serve. | `production` | `production` |
 | `APP_DEBUG` | Detailed error pages. Never enable it on a server others can reach. | `false` | `false` |
-| `SESSION_LIFETIME` | Minutes an idle browser session lasts. "Keep me signed in" outlasts it. | `120` | |
+| `SESSION_LIFETIME` | Minutes an idle browser session lasts. "Keep me signed in" outlasts it, until the account signs out in any browser. | `120` | |
 | `LOG_LEVEL`, `LOG_FORMAT` | Log level, such as `info` or `info,app=debug`, and `text` or `json`. Logs go to standard error. | `info`, `text` | |
 | `SERVER_SHUTDOWN_TIMEOUT` | Seconds in-flight requests get to finish after `SIGTERM`. | `20` | |
 | `MIMALLOC_ALLOW_THP`, `MIMALLOC_ARENA_RESERVE` | The memory allocator's transparent huge pages and the 1 GiB of address space it reserves up front. Set them in the process environment, since the allocator reads them before a `.env` file is read. At `0`, after five polls, the server held about a third less memory. | on, 1 GiB | `0`, `0` |
@@ -159,10 +159,12 @@ Each minute that refreshes at least one feed logs one `info` line, such as `Poll
 - Feed HTML is sanitized when it's stored, so native clients receive only sanitized HTML. The web reader's API sends no article HTML, only titles and links, and the reader's page may run only its own scripts.
 - The image runs as an unprivileged user and holds no secrets. Pass them as environment variables.
 
-## Known client limitations
+## Known limitations
 
+- A feed encoded in UTF-16 or ISO-2022-JP fails with "the response isn't a feed", whatever its declaration says. UTF-8 and the encodings that keep ASCII as is, such as Shift_JIS, EUC-JP and windows-1252, read.
 - Newsboat never marks a cached article unread again when another client does, and it doesn't show server-side stars in its flags. Starred articles appear in its Starred feed.
 - Newsboat reads only the first page of each feed (`freshrss-min-items`, 20 by default), so older unread articles may be missing there.
+- Newsboat marks a feed read up to the moment the server gets the request, so an article that arrived after Newsboat's last reload is marked read unseen. Reload before you mark a feed read.
 - NetNewsWire creates a folder on the server only when you move a feed into it, and it ignores errors from rename and move, so a failed rename shows only in NetNewsWire.
 
 ## Development

@@ -1,6 +1,6 @@
 mod support;
 
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener};
 
 use app::actions::feeds::outbound::{PublicResolver, check, feed_client, is_public};
@@ -133,6 +133,28 @@ async fn the_public_resolver_drops_every_loopback_address_of_a_name() {
     assert!(resolved.is_err());
 }
 
+#[tokio::test]
+async fn the_public_resolver_drops_a_private_answer_of_every_range() {
+    for private in [
+        "10.1.2.3",
+        "172.16.0.1",
+        "192.168.1.1",
+        "100.64.0.1",
+        "169.254.169.254",
+        "fd12::1",
+    ] {
+        let system: Vec<SocketAddr> = tokio::net::lookup_host((private, 0)).await.unwrap().collect();
+        assert!(
+            system.iter().all(|address| !is_public(address.ip())),
+            "{private}: {system:?}"
+        );
+
+        let resolved = PublicResolver.resolve(private.parse().unwrap()).await;
+
+        assert!(resolved.is_err(), "{private}");
+    }
+}
+
 #[laravel::test]
 async fn the_feed_client_never_connects_to_a_name_that_resolves_to_loopback(_app: Application) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -149,6 +171,35 @@ async fn the_feed_client_never_connects_to_a_name_that_resolves_to_loopback(_app
             .is_err_and(|error| error.kind() == ErrorKind::WouldBlock),
         "the listener on 127.0.0.1:{port} saw a connection: {accepted:?}"
     );
+}
+
+#[laravel::test]
+async fn the_feed_client_answers_a_redirect_without_following_it(_app: Application) {
+    let target = TcpListener::bind("127.0.0.1:0").unwrap();
+    target.set_nonblocking(true).unwrap();
+    let location = format!("http://{}/feed.xml", target.local_addr().unwrap());
+    let redirecting = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/feed.xml", redirecting.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut connection, _) = redirecting.accept().unwrap();
+        let _ = connection.read(&mut [0; 4096]);
+        write!(
+            connection,
+            "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\n\r\n"
+        )
+        .unwrap();
+    });
+
+    let response = feed_client().get(url).timeout(5.seconds()).await;
+
+    let accepted = target.accept();
+    assert!(
+        accepted
+            .as_ref()
+            .is_err_and(|error| error.kind() == ErrorKind::WouldBlock),
+        "the redirect's target saw a connection: {accepted:?}"
+    );
+    assert_eq!(response.unwrap().status(), StatusCode::FOUND);
 }
 
 #[laravel::test]

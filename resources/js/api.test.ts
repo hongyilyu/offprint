@@ -9,7 +9,7 @@ test('the CSRF token is read from its cookie and decoded', () => {
 
 test('a write carries the CSRF token and its body as JSON', async () => {
     document.cookie = 'XSRF-TOKEN=secret%3D';
-    const fetch = vi.fn(async () => new Response(JSON.stringify({ feed_id: 4, title: 'New' }), { status: 201 }));
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ feed_id: 4 }), { status: 201 }));
     vi.stubGlobal('fetch', fetch);
 
     await api.subscribe({ url: 'https://feeds.test/new.xml', folder: null });

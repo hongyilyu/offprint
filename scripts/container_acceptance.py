@@ -3,7 +3,7 @@
 
   1. `key:generate --show`, then the pre-deploy `migrate --force`, from the image itself.
   2. Serve on the `PORT` a platform injects; `/up` answers 200, also for Railway's health-check host;
-     the embedded reader's assets are served.
+     other hosts get 400; the embedded reader's assets are served.
   3. `user:create` and `app-password:create`; sign in through the browser API and the Reader API;
      subscribe to a public feed, which the production server parses in its `feeds:parse` child, and check
      the feed stored entries without an error; mark one article read and starred natively and star another
@@ -12,11 +12,14 @@
   5. Start two app containers at once with every feed overdue and one feed slow to answer: pg_locks shows
      one container holding the poller lock, and the PostgreSQL statement log shows it held across the other's
      attempt and across its own refresh, with every due-feeds query and feed write its own; only it logs a poll.
+  6. Stop the database: the browser session, which lives in PostgreSQL, answers a bare 500.
 
 Everything runs on a private network. Only the app port is published, on 127.0.0.1, and the database isn't.
 The run removes the containers, the network and the volume it created, and nothing else, when it ends, fails,
-or stops on SIGTERM, SIGHUP or SIGINT. The database's volume is unnamed, so a run never mounts or removes an
-existing one. Each container, the network and the volume carry the label `offprint.acceptance=<prefix>`, and
+or stops on SIGTERM, SIGHUP or SIGINT, also when SIGHUP comes from a terminal that has gone; a signal ignored
+at start, as `nohup` ignores SIGHUP, stays ignored, and one after teardown sets its ignores is ignored.
+The database's volume is unnamed, so a run never mounts or removes an existing one. Each container, the
+network and the volume carry the label `offprint.acceptance=<prefix>`, and
 the run prints its prefix first, so what a run killed with SIGKILL left behind is listed by
 `docker ps -a --filter label=offprint.acceptance=<prefix>` and the same filter on `docker volume ls` and
 `docker network ls`.
@@ -67,7 +70,8 @@ POSTGRES = "postgres:18-alpine"
 def main():
     # Python ends on SIGTERM and SIGHUP without unwinding, so `finally` wouldn't tear down.
     for stop in STOPS:
-        signal.signal(stop, stopped)
+        if signal.getsignal(stop) != signal.SIG_IGN:
+            signal.signal(stop, stopped)
     try:
         step(f"run {PREFIX}: what it creates carries the label {LABEL}")
         run()
@@ -120,6 +124,7 @@ def run():
     check(http("GET", "/up")[0] == 200, "/up answers 200")
     check(http("GET", "/up", headers={"Host": "healthcheck.railway.app"})[0] == 200,
           "/up answers 200 for Railway's health-check host")
+    check(http("GET", "/app", headers={"Host": "attacker.example"})[0] == 400, "another Host gets 400")
     status, _, shell = http("GET", "/app")
     assets = re.findall(r'(?:src|href)="(/vendor/reader/[^"]+)"', shell.decode())
     check(status == 200 and len(assets) >= 2, f"/app serves the reader shell referencing {assets}")
@@ -205,6 +210,12 @@ def run():
     psql("ALTER SYSTEM RESET log_statement")
     psql("SELECT pg_reload_conf()")
     report_pollers(since, holders)
+
+    step("stop the database: the browser session answers a bare 500")
+    docker("stop", DB)
+    status, error = Browser().json("GET", "/web-api/session")
+    check(status == 500 and error == {"message": "Server Error"},
+          f"without the database the session store fails and /web-api/session answers 500: {error}")
 
 
 def serve(env, suffix):
@@ -370,7 +381,9 @@ class Native:
         return [ref["id"] for ref in refs]
 
     def edit(self, item, a):
-        form = [("i", item), *(("a", tag) for tag in a), ("T", self.token)]
+        # items/ids answers decimal ids, and edit-tag reads the long form both clients send.
+        long_id = f"tag:google.com,2005:reader/item/{int(item):016x}"
+        form = [("i", long_id), *(("a", tag) for tag in a), ("T", self.token)]
         return self.call("POST", "/reader/api/0/edit-tag", form).decode()
 
 

@@ -1,7 +1,7 @@
 mod support;
 
 use app::actions::feeds::parse::parse;
-use app::models::Enclosure;
+use app::models::{Enclosure, Subscription};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use support::{now, parsed, parsed_body};
@@ -612,6 +612,15 @@ fn ids_too_long_to_index_are_hashed_and_dates_out_of_range_are_dropped() {
         .map(|entry| entry.title.as_str())
         .collect();
     assert_eq!(duplicates, ["Dup"]);
+}
+
+#[test]
+fn a_feed_title_longer_than_a_subscription_title_may_be_is_not_kept() {
+    let title = "é".repeat(Subscription::MAX_TITLE_CHARS + 1);
+    let body =
+        format!(r#"<rss version="2.0"><channel><title>{title}</title><item><guid>1</guid></item></channel></rss>"#);
+
+    assert_eq!(parsed_body(&body, "https://titles.example.org/rss").title, None);
 }
 
 #[test]
