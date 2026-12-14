@@ -165,6 +165,11 @@ async fn a_failure_kind_from_a_newer_build_reads_as_failing_in_general_words(app
         listed.assert_json_path("subscriptions.0.status.state", "failing");
         listed.assert_json_path("subscriptions.0.status.error", "the last refresh failed");
     }
+    // A factory feed is due from when the test's transaction began, which can be before the frozen second.
+    let later = laravel::now().timestamp() + 1.hour();
+    db::query!("UPDATE feeds SET next_fetch_at = {later} WHERE id <> {library.blog.id}")
+        .update()
+        .await?;
     let _parser = parser();
     let _http = client::fake().with("example.org/feed.xml", rss(&[("a", "A")]));
     assert_eq!(
