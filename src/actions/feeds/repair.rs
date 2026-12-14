@@ -1,10 +1,11 @@
 //! Repairing a fetched body that feed-rs would refuse but other feed readers read, before feed-rs
-//! reads it. Like the parse itself, this runs only in a parser child, whose limits bound it.
+//! reads it. Like the parse itself, the repair runs only in a parser child, whose limits bound it.
+//! Only `is_reference` also runs in the server, for an OPML import.
 
 use std::borrow::Cow;
 use std::ops::Range;
 
-use encoding_rs::{Encoding, UTF_8};
+use encoding_rs::{Encoding, ISO_2022_JP, UTF_8, UTF_16LE};
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
 use serde_json::Value;
@@ -30,8 +31,9 @@ pub fn body<'a>(body: &'a [u8], charset: Option<&str>) -> Cow<'a, [u8]> {
 /// The bytes are read as feed readers do, in the first of these that applies: the encoding the
 /// document declares, which quick-xml lets override a byte order mark; a UTF-8 byte order mark; UTF-8
 /// when the bytes are valid UTF-8, unless `needs_its_charset` says they are UTF-16 or ISO-2022-JP
-/// text; the `charset` the response named; and else UTF-8 with U+FFFD for each byte that isn't. It repairs only what feed-rs would misread or refuse, so a document that
-/// declares an encoding other than UTF-8 is left for feed-rs to read.
+/// text; the `charset` the response named; and else UTF-8 with U+FFFD for each byte that isn't. It
+/// repairs only what feed-rs would misread or refuse, so a document that declares an encoding other
+/// than UTF-8 is left for feed-rs to read.
 fn well_formed<'a>(body: &'a [u8], charset: Option<&str>) -> Cow<'a, [u8]> {
     let named = charset
         .and_then(|label| Encoding::for_label(label.as_bytes()))
@@ -53,13 +55,21 @@ fn well_formed<'a>(body: &'a [u8], charset: Option<&str>) -> Cow<'a, [u8]> {
     }
 }
 
-/// Whether bytes that are valid UTF-8 are still text in `encoding`: ASCII text in UTF-16 is valid UTF-8,
-/// and so is all of ISO-2022-JP, which is seven-bit, but only encodings that aren't ASCII-compatible
-/// write NUL or ESC into a document, and a UTF-8 body with a stray ESC doesn't decode in them.
+/// Whether bytes that are valid UTF-8 are text in `encoding` all the same, as the bytes show for the two
+/// encodings that aren't ASCII-compatible and decode to text. `body` sends here only a document whose first
+/// byte past ASCII whitespace is `<`. So UTF-16 arrives only little-endian, without a byte order mark, with
+/// `<` and a NUL past that whitespace. The same document in big-endian starts with a NUL and never arrives.
+/// ISO-2022-JP is seven-bit and enters its kanji with an ESC, so a seven-bit body with an ESC is read in
+/// it, even where its decoder flags a sequence. A body with one byte over 0x7F, such as a UTF-8 `©`, stays
+/// UTF-8.
 fn needs_its_charset(body: &[u8], encoding: &'static Encoding) -> bool {
-    !encoding.is_ascii_compatible()
-        && body.iter().any(|byte| matches!(byte, 0 | 0x1b))
-        && !encoding.decode_without_bom_handling(body).1
+    if encoding == UTF_16LE {
+        trim_start(body).starts_with(b"<\0")
+    } else if encoding == ISO_2022_JP {
+        body.is_ascii() && body.contains(&0x1b)
+    } else {
+        false
+    }
 }
 
 /// The encoding an XML document declares, as quick-xml, which feed-rs reads with, finds it: the

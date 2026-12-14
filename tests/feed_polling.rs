@@ -164,7 +164,8 @@ async fn a_feed_too_large_for_one_insert_stores_every_entry_oldest_first(app: Ap
 /// included, so a pooled connection never keeps a buffer as large as a whole feed. The notes' 1,000 entries
 /// hold 200 bytes of text each, which is little, but each row also brings its 11 placeholders to the SQL
 /// text. The podcast's 1,000 short entries each list 8 files whose relative addresses resolve against a long
-/// feed URL to almost 2 KB, about 16 MiB in all.
+/// feed URL to almost 2 KB, about 16 MiB in all. The pair's two entries share an INSERT only when it sets
+/// aside 400 bytes or less for the statement's own SQL, and that SQL then puts the INSERT a byte over.
 #[laravel::test]
 async fn every_insert_of_a_feeds_entries_stays_within_256_kib_counting_its_sql_and_files(
     _app: Application,
@@ -188,11 +189,16 @@ async fn every_insert_of_a_feeds_entries_stays_within_256_kib_counting_its_sql_a
             )
         })
         .collect();
+    let half = "a".repeat(130_612);
+    let pair = format!(
+        "<item><guid>1</guid><title>1</title><description>{half}</description></item><item><guid>2</guid><title>2</title><description>{half}</description></item>"
+    );
     let channel = |items: &str| format!(r#"<rss version="2.0"><channel><title>Feed</title>{items}</channel></rss>"#);
     let _parser = parser();
     let _http = client::fake()
         .with("podcast.example.org/*", channel(&podcast))
-        .with("notes.example.org/*", channel(&notes));
+        .with("notes.example.org/*", channel(&notes))
+        .with("pair.example.org/*", channel(&pair));
     let inserts = Arc::new(Mutex::new(Vec::new()));
     db::listen({
         let inserts = inserts.clone();
@@ -207,20 +213,22 @@ async fn every_insert_of_a_feeds_entries_stays_within_256_kib_counting_its_sql_a
         }
     });
 
-    for (name, url, files) in [
-        ("notes", "https://notes.example.org/feed.xml".to_owned(), 0),
+    for (name, url, count, files) in [
+        ("notes", "https://notes.example.org/feed.xml".to_owned(), 1_000, 0),
         (
             "podcast",
             format!("https://podcast.example.org/{directory}/feed.xml"),
+            1_000,
             8,
         ),
+        ("pair", "https://pair.example.org/feed.xml".to_owned(), 2, 0),
     ] {
         let (feed, _) = due_feed(&url).await;
         refresh().await;
 
         let sent = std::mem::take(&mut *inserts.lock().unwrap());
         let stored = entries_of(&feed).await;
-        assert_eq!(stored.len(), 1_000);
+        assert_eq!(stored.len(), count, "{name}");
         assert!(stored.iter().all(|entry| entry.enclosures.0.len() == files));
         let mut rest = &stored[..];
         for (rows, sql_bytes) in sent {

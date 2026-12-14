@@ -38,16 +38,20 @@ const LONGEST_REFRESH_SECONDS: i64 = 120;
 pub const REFRESH_NOW_AFTER_SECONDS: i64 = 60;
 /// The key of the advisory lock that lets one process at a time poll. Its bytes spell `offprint`.
 pub const POLLER_LOCK: i64 = 0x6f66_6670_7269_6e74;
-/// At 11 columns a row, 1,000 rows stay well under PostgreSQL's 65,535 bind parameters per statement.
-const ENTRIES_PER_INSERT: usize = 1_000;
-/// The most bytes one INSERT carries, counting its entries' text and files' JSON and each row's share of the
-/// rest, unless a single entry holds more. Each pooled connection keeps buffers as large as the largest
-/// statement it has sent for as long as it stays open.
+/// The most bytes one INSERT carries, counting its SQL text, its entries' text and files' JSON, and its
+/// values' fixed widths and framing, unless a single entry holds more. Each pooled connection keeps buffers
+/// as large as the largest statement it has sent for as long as it stays open.
 const INSERT_BYTES: usize = 256 * 1024;
-/// What a row adds to an INSERT beside its entry's text and files, rounded up: its 11 placeholders in the
-/// SQL text, about 80 bytes, its fixed-width values, about 41, and the protocol's length, format and type
-/// for each of its values, about 110.
+/// What an INSERT carries beside its rows, rounded up: its SQL text without the rows' placeholders, 810
+/// bytes, and the framing of the messages that send it.
+const STATEMENT_BYTES: usize = 1024;
+/// What a row adds to an INSERT beside its entry's text and files, rounded up from 241 bytes: its 11
+/// placeholders in the SQL text, at most 90 bytes, its fixed-width values, 41, and for each of its values
+/// the 4-byte length and 2-byte format code tokio-postgres writes in Bind and the 4-byte type in Parse, 110.
+/// So the byte bound alone holds an INSERT to 1,020 rows, and their 11,220 bind parameters to well under
+/// PostgreSQL's 65,535.
 const ROW_BYTES: usize = 256;
+const _: () = assert!((INSERT_BYTES - STATEMENT_BYTES) / ROW_BYTES * 11 <= 65_535);
 const MAX_ERROR_CHARS: usize = 500;
 
 /// Where a feed's polling stands, as a reader shows it beside the feed.
@@ -356,8 +360,9 @@ async fn last_refresh(feed_id: i64) -> laravel::Result<InRequest> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefreshNow {
     /// The press was admitted, and its refresh went as it says. One that couldn't start stays asked for,
-    /// so the poller's next tick runs it, unless the refresh holding the lock already claimed the feed,
-    /// which then answers the press.
+    /// so the poller's next tick runs it, unless the running tick holding the lock has the feed in its
+    /// batch, not yet claimed, and then claims it and answers the press. No press is admitted once a
+    /// refresh has claimed the feed, since the claim counts as a refresh in the last minute.
     Ran(InRequest),
     /// A refresh of the feed started or ended, or a reader asked for one, less than a minute ago, so the
     /// reader waits `seconds` more.
@@ -560,12 +565,11 @@ async fn store(feed_id: i64, parsed: &ParsedFeed, validators: &Validators) -> la
     .await
 }
 
-/// How many of `entries` the next INSERT takes: as many as fit both its limits, and at least one.
+/// How many of `entries` the next INSERT takes: as many as fit its bound, and at least one.
 fn insert_len(entries: &[ParsedEntry]) -> usize {
-    let mut bytes = 0;
+    let mut bytes = STATEMENT_BYTES;
     let fitting = entries
         .iter()
-        .take(ENTRIES_PER_INSERT)
         .take_while(|entry| {
             bytes += ROW_BYTES
                 + entry.source_item_key.len()

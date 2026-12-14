@@ -7,9 +7,9 @@ use crate::models::{Subscription, User};
 /// "Fetch now": refresh one of the account's feeds while the reader waits, at most about 10 seconds, and
 /// answer with its row of the subscription list: `200` once refreshed, whether it fetched or failed, or
 /// `202` when the refresh outlived the wait or couldn't start, because another refresh holds the poller's
-/// lock or the account fetched during a request in the last minute, and the next tick, or the refresh
-/// already running for it, answers it. A refresh of the feed, or a press, in the last minute, by anyone,
-/// answers `429` with when to try again.
+/// lock or the account fetched during a request in the last minute, and the next tick answers it, or the
+/// running tick does when its batch holds the feed it hasn't claimed yet. A refresh of the feed, or a
+/// press, in the last minute, by anyone, answers `429` with when to try again.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Params(feed_id): Params<i64>,
