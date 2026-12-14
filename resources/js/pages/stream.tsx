@@ -62,7 +62,7 @@ function Articles({ library, stream, view }: { library: Library; stream: Stream;
     const articleChanging = useArticleChanging();
     const [settingsOpen, setSettingsOpen] = useState(false);
 
-    const articles = useShownEntries(entries.data?.pages);
+    const articles = useShownEntries(stream, unreadOnly, entries.data?.pages);
     const unread = view.unread ?? articles.filter(({ shown }) => !shown.is_read).length;
     const cutoff = entries.data?.pages[0]?.as_of;
     const canMarkRead = cutoff !== undefined && unread > 0 && !markRead.isPending && !articleChanging;
@@ -287,9 +287,10 @@ function ArticleRow({ namesFeed, ...article }: ShownEntry & { namesFeed: boolean
     const title = shown.title || 'Untitled article';
     const link = entryLink(shown);
     const weight = shown.is_read ? 'text-muted' : 'font-semibold';
+    const row = useKeyboardHandOff<HTMLLIElement>();
 
     return (
-        <li className="flex items-start gap-1.5 border-b border-rule px-2 py-2.5 hover:bg-wash/60">
+        <li ref={row} className="flex items-start gap-1.5 border-b border-rule px-2 py-2.5 hover:bg-wash/60">
             <button
                 type="button"
                 aria-label={`${shown.is_read ? 'Mark unread' : 'Mark read'}: ${title}`}
