@@ -3,7 +3,7 @@
 
 mod support;
 
-use app::actions::feeds::{self, InRequest, POLLER_LOCK};
+use app::actions::feeds::{self, InRequest, POLLER_LOCK, PollerLock};
 use app::actions::subscriptions::{self, FeedUrl};
 use app::models::{FailureKind, Feed, Subscription, User};
 use laravel::db;
@@ -738,7 +738,8 @@ async fn the_tick_runs_a_requested_refresh_without_counting_it_as_another_failur
 }
 
 /// A press at a feed fetched an hour ago, admitted as "Fetch now" admits one, whose refresh a tick runs
-/// before the press's request reaches the poller's lock. Answers how the request's own try went.
+/// before the press's request asks for it. Answers how the request's own try went, which it finds before
+/// it takes the lock.
 async fn press_after_a_tick_ran_it(url: &str) -> laravel::Result<InRequest> {
     let user = User::factory().create().await?;
     let (earlier, now, later) = (
@@ -792,6 +793,39 @@ async fn a_press_a_tick_ran_first_answers_with_the_ticks_failure(app: Applicatio
 
     assert_eq!(answered, InRequest::Failed(FailureKind::Status(503)));
     http.assert_sent_count(1);
+
+    Ok(())
+}
+
+/// Under the poller's lock no refresh runs or starts, so a request looks at its feed again there: a refresh
+/// that ran after the request's first look, such as a tick's, answered it, and it sends nothing and
+/// spends nothing. A feed no refresh has answered is refreshed.
+#[laravel::test]
+async fn under_the_lock_a_request_refreshes_only_a_feed_no_refresh_has_answered(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let user = User::factory().create().await?;
+    let (now, later) = (laravel::now().timestamp(), laravel::now().timestamp() + 1.hour());
+    let answered = create!(Feed::factory() {
+        last_fetched_at: now,
+        last_refresh_at: now,
+        next_fetch_at: later,
+    })
+    .await?;
+    let new = Feed::factory().create().await?;
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+    let lock = PollerLock::take().await?.expect("no refresh runs yet");
+
+    let after_a_tick = feeds::refresh_unanswered(&lock, user.id, answered.id).await;
+    let first_fetch = feeds::refresh_unanswered(&lock, user.id, new.id).await;
+    lock.release().await?;
+
+    assert_eq!(after_a_tick?, InRequest::Fetched);
+    assert_eq!(first_fetch?, InRequest::Fetched);
+    let sent: Vec<String> = http.sent().iter().map(|request| request.url().to_owned()).collect();
+    assert_eq!(sent, [new.url]);
 
     Ok(())
 }

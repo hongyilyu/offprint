@@ -250,9 +250,10 @@ async fn a_page_whose_first_fetch_stopped_with_its_process_is_fetched_when_added
 }
 
 /// Two accounts add one new feed at once. The second's add found that no account reads the feed before the
-/// first's fetch stored it, and reaches the poller's lock only after that fetch: it finds the feed
+/// first's fetch stored it, and asks for its first fetch only after that fetch: it finds the feed
 /// fetched, sends nothing, and answers with the feed's own title. Sending nothing spends none of its
-/// in-request fetches.
+/// in-request fetches. The request finds this before it takes the lock; the look under the lock is
+/// `under_the_lock_a_request_refreshes_only_a_feed_no_refresh_has_answered`.
 #[laravel::test]
 async fn a_second_account_adding_a_feed_the_first_just_fetched_sends_no_second_request(
     app: Application,

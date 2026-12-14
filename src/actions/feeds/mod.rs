@@ -245,11 +245,13 @@ pub enum InRequest {
 /// answers, or whose account already fetched this minute, doesn't take the lock: it spends nothing, so
 /// nothing would bound a burst of them keeping a tick from the lock.
 pub async fn refresh_in_request(user_id: i64, feed_id: i64) -> laravel::Result<InRequest> {
-    let budget = format!("in-request-fetch:{user_id}");
     if unanswered(feed_id).await?.is_none() {
         return last_refresh(feed_id).await;
     }
-    if rate_limit::check(&budget, IN_REQUEST_REFRESHES).await?.is_err() {
+    if rate_limit::check(&in_request_budget(user_id), IN_REQUEST_REFRESHES)
+        .await?
+        .is_err()
+    {
         return Ok(InRequest::OverBudget);
     }
 
@@ -259,7 +261,7 @@ pub async fn refresh_in_request(user_id: i64, feed_id: i64) -> laravel::Result<I
         let Some(lock) = PollerLock::take().await? else {
             return Ok(InRequest::LockHeld);
         };
-        let refreshed = refresh_unanswered(&lock, &budget, feed_id).await;
+        let refreshed = refresh_unanswered(&lock, user_id, feed_id).await;
         lock.release().await?;
 
         refreshed
@@ -271,13 +273,16 @@ pub async fn refresh_in_request(user_id: i64, feed_id: i64) -> laravel::Result<I
     }
 }
 
-/// Refresh the feed, counting it toward the account's `budget`, unless a refresh already answered the
-/// request, which the lock keeps from changing.
-async fn refresh_unanswered(_lock: &PollerLock, budget: &str, feed_id: i64) -> laravel::Result<InRequest> {
+/// Refresh the feed for a request from the account, spending the account's fetch for the minute, unless a
+/// refresh already answered the request. Holding the poller's lock keeps that from changing while it looks.
+pub async fn refresh_unanswered(_lock: &PollerLock, user_id: i64, feed_id: i64) -> laravel::Result<InRequest> {
     let Some(feed) = unanswered(feed_id).await? else {
         return last_refresh(feed_id).await;
     };
-    if rate_limit::attempt(budget, IN_REQUEST_REFRESHES).await?.is_err() {
+    if rate_limit::attempt(&in_request_budget(user_id), IN_REQUEST_REFRESHES)
+        .await?
+        .is_err()
+    {
         return Ok(InRequest::OverBudget);
     }
 
@@ -285,6 +290,11 @@ async fn refresh_unanswered(_lock: &PollerLock, budget: &str, feed_id: i64) -> l
         Ok(()) => InRequest::Fetched,
         Err(failure) => InRequest::Failed(failure.kind),
     })
+}
+
+/// The rate limiter's key for the account's in-request fetches.
+fn in_request_budget(user_id: i64) -> String {
+    format!("in-request-fetch:{user_id}")
 }
 
 /// The feed while no refresh has answered a request for it: it's due or asked for, or no refresh of it has
