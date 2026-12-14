@@ -260,7 +260,7 @@ fn enclosures(entry: &model::Entry, base: &Url, feed_type: &FeedType) -> Vec<Enc
             })
         })
         .collect();
-    enclosures.sort_by_cached_key(|enclosure| !plays(enclosure));
+    enclosures.sort_by_cached_key(playback);
     enclosures.truncate(MAX_ENCLOSURES);
 
     enclosures
@@ -272,20 +272,37 @@ fn is_attachment(link: &Link, feed_type: &FeedType) -> bool {
     matches!(feed_type, FeedType::JSON) && link.media_type.is_some()
 }
 
-/// Whether a file is audio or video, as a podcast episode's is: by its media type, in any letter
-/// case, or by its address's extension when it has none or only a generic one. `application/ogg` is
-/// audio as Newsboat counts it.
-fn plays(enclosure: &Enclosure) -> bool {
+/// How a file is known to be audio or video, as a podcast episode's is, best first. Newsboat keeps
+/// only an item's first file, and its auto-enqueue skips a file whose type is set and isn't audio, video
+/// or `application/ogg`. So a typed file comes before one known only by its address, which may carry a
+/// generic type such as `application/octet-stream`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Playback {
+    /// By its media type, in any letter case. `application/ogg` is audio as Newsboat counts it.
+    ByType,
+    /// By its address's extension, when it has no type or only a generic one.
+    ByExtension,
+    Unplayable,
+}
+
+fn playback(enclosure: &Enclosure) -> Playback {
     match enclosure.media_type.to_ascii_lowercase().as_str() {
-        "application/ogg" => true,
-        "" | "application/octet-stream" | "binary/octet-stream" => Url::parse(&enclosure.href).is_ok_and(|url| {
-            ends_in(
-                &url,
-                &[".mp3", ".m4a", ".aac", ".ogg", ".opus", ".mp4", ".m4v", ".webm", ".mov"],
-            )
-        }),
-        media_type => media_type.starts_with("audio/") || media_type.starts_with("video/"),
+        "application/ogg" => Playback::ByType,
+        "" | "application/octet-stream" | "binary/octet-stream" => {
+            let extensions = [".mp3", ".m4a", ".aac", ".ogg", ".opus", ".mp4", ".m4v", ".webm", ".mov"];
+            if Url::parse(&enclosure.href).is_ok_and(|url| ends_in(&url, &extensions)) {
+                Playback::ByExtension
+            } else {
+                Playback::Unplayable
+            }
+        }
+        media_type if media_type.starts_with("audio/") || media_type.starts_with("video/") => Playback::ByType,
+        _ => Playback::Unplayable,
     }
+}
+
+fn plays(enclosure: &Enclosure) -> bool {
+    playback(enclosure) != Playback::Unplayable
 }
 
 /// Whether a file's address ends in an image's extension. feed-rs keeps no Media RSS `medium`, so

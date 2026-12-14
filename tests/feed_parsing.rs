@@ -374,6 +374,9 @@ fn enclosures_a_client_would_misplay_come_typed_audio_first_or_not_at_all() {
           <media:content url="https://cast.example.org/3.png" type="image/png"/><enclosure url="https://cast.example.org/3.M4A?from=rss" length="5"/>
           <enclosure url="https://cast.example.org/3.mp3/notes" length="5"/><enclosure url="https://cast.example.org/cover.mp3" type="image/jpeg"/>
           <enclosure url="https://cast.example.org/3b.mp3" type="application/octet-stream"/></item>
+        <item><guid>ep-4</guid><title>Typed first</title><enclosure url="https://cast.example.org/dl.mp3" type="application/octet-stream"/>
+          <enclosure url="https://cast.example.org/4.jpg" type="image/jpeg"/><enclosure url="https://cast.example.org/4.opus" type="binary/octet-stream"/>
+          <enclosure url="https://cast.example.org/ep.m4a" type="audio/mp4"/><enclosure url="https://cast.example.org/ep.ogg" type="application/ogg"/></item>
         </channel></rss>"#
     );
     let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title><entry><id>a-1</id><title>Shouting</title><updated>2026-11-10T18:00:00Z</updated>
@@ -418,6 +421,17 @@ fn enclosures_a_client_would_misplay_come_typed_audio_first_or_not_at_all() {
             file("https://cast.example.org/cover.mp3", "image/jpeg"),
         ],
         "a file without a type, or with a generic one, plays when its path ends in audio's or video's extension, and a typed image never does"
+    );
+    assert_eq!(
+        files("Typed first"),
+        [
+            file("https://cast.example.org/ep.m4a", "audio/mp4"),
+            file("https://cast.example.org/ep.ogg", "application/ogg"),
+            file("https://cast.example.org/dl.mp3", "application/octet-stream"),
+            file("https://cast.example.org/4.opus", "binary/octet-stream"),
+            file("https://cast.example.org/4.jpg", "image/jpeg"),
+        ],
+        "a file typed as audio or video, application/ogg included, comes before one that plays only by its extension"
     );
     let atom = parsed_body(atom, "https://atom.example.org/feed.atom");
     let hrefs: Vec<&str> = atom.entries[0]
