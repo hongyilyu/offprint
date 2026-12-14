@@ -126,7 +126,9 @@ pub fn parse(
             .title
             .map(|title| plain_text(&title, rss))
             .filter(|title| !title.is_empty() && title.chars().count() <= Subscription::MAX_TITLE_CHARS),
-        site_url: site_url.map(String::from),
+        site_url: site_url
+            .map(String::from)
+            .filter(|url| url.len() <= Feed::MAX_URL_BYTES),
         entries,
     })
 }

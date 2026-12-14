@@ -46,13 +46,16 @@ async fn client_login_rejects_unknown_emails_wrong_secrets_and_the_browser_passw
     app: Application,
 ) -> laravel::Result<()> {
     let user = create!(User::factory() { email: "alice@example.org", password: "browser password" }).await?;
-    app_passwords::issue(&user, "phone").await?;
+    let secret = app_passwords::issue(&user, "phone").await?;
+    create!(User::factory() { email: "bob@example.org" }).await?;
+    let anothers_email = format!("Email=bob%40example.org&Passwd={secret}");
 
     for path in spellings("/accounts/ClientLogin") {
         for body in [
             "Email=alice%40example.org&Passwd=wrong",
             "Email=alice%40example.org&Passwd=browser%20password",
             "Email=nobody%40example.org&Passwd=wrong",
+            &anothers_email,
         ] {
             let response = app.post(&path).form_body(body).await;
             assert_unauthorized(&response, &format!("POST {path} {body}"));
@@ -198,6 +201,15 @@ async fn a_form_over_the_field_limit_gets_a_413(app: Application) -> laravel::Re
     }
 
     Ok(())
+}
+
+#[laravel::test]
+async fn a_body_over_the_size_limit_gets_a_413_before_any_credential(app: Application) {
+    let body = format!("Email={}", "x".repeat(3 * 1024 * 1024));
+
+    let response = app.post("/accounts/ClientLogin").form_body(body).await;
+
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
 }
 
 #[laravel::test]

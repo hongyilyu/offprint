@@ -26,6 +26,18 @@ test('a signed-out visit asks for a sign-in, refuses a wrong password, then open
     expect(await heading('Planner Hints')).toBeTruthy();
 });
 
+test('a sign-in the server accepted stays busy while the next page loads', async () => {
+    fakeServer({ signedIn: false });
+    const { user, startOver } = openApp('/', { loads: false });
+
+    await user.type(await screen.findByLabelText('Email'), 'alice@example.org');
+    await user.type(screen.getByLabelText('Password'), 'password');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => expect(startOver).toHaveBeenCalledTimes(1));
+
+    expect(screen.getByRole('button', { name: 'Signing in' }).getAttribute('aria-disabled')).toBe('true');
+});
+
 test('signing out returns to the sign-in page', async () => {
     const server = fakeServer();
     const { user } = openApp('/');

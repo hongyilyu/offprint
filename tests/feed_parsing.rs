@@ -1,7 +1,7 @@
 mod support;
 
 use app::actions::feeds::parse::parse;
-use app::models::{Enclosure, Subscription};
+use app::models::{Enclosure, Feed, Subscription};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use support::{now, parsed, parsed_body};
@@ -621,6 +621,14 @@ fn a_feed_title_longer_than_a_subscription_title_may_be_is_not_kept() {
         format!(r#"<rss version="2.0"><channel><title>{title}</title><item><guid>1</guid></item></channel></rss>"#);
 
     assert_eq!(parsed_body(&body, "https://titles.example.org/rss").title, None);
+}
+
+#[test]
+fn a_site_link_longer_than_a_feed_url_may_be_is_not_kept() {
+    let link = format!("https://site.example.org/{}", "a".repeat(Feed::MAX_URL_BYTES));
+    let body = format!(r#"<rss version="2.0"><channel><link>{link}</link><item><guid>1</guid></item></channel></rss>"#);
+
+    assert_eq!(parsed_body(&body, "https://links.example.org/rss").site_url, None);
 }
 
 #[test]

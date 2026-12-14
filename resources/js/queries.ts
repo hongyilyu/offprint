@@ -291,7 +291,7 @@ export function useSubscribe() {
 
     return useMutation({
         mutationFn: api.subscribe,
-        onSuccess: () => refreshLibrary(client),
+        onSuccess: () => refreshEverything(client),
     });
 }
 
