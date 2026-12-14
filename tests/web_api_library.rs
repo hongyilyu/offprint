@@ -110,8 +110,8 @@ async fn subscriptions_list_the_accounts_own_feeds_with_folders_and_unread_count
 
 /// A site's page typed into the feed address box is the browser's ordinary mistake: its own first fetch
 /// finding no feed refuses the address and keeps no subscription, so no feed is left failing forever. The
-/// same address typed again before the poller would try the page again is refused for what that fetch
-/// found, and once the poller would, it's fetched and refused again.
+/// same address typed again within the minute is refused for what that fetch found, and after it, it's
+/// fetched and refused again.
 #[laravel::test]
 async fn subscribing_in_the_browser_to_a_page_that_isnt_a_feed_is_refused(app: Application) -> laravel::Result<()> {
     app.freeze_second();
@@ -127,14 +127,11 @@ async fn subscribing_in_the_browser_to_a_page_that_isnt_a_feed_is_refused(app: A
     };
 
     refused().await;
-    app.travel(1.minutes());
+    app.travel(5.seconds());
     refused().await;
     http.assert_sent_count(1);
 
-    let page = Feed::first_where(Feed::url.eq("https://blog.example.org/"))
-        .await?
-        .unwrap();
-    app.travel_to(page.next_fetch_at);
+    app.travel(1.minutes());
     refused().await;
 
     http.assert_sent_count(2);
@@ -143,6 +140,77 @@ async fn subscribing_in_the_browser_to_a_page_that_isnt_a_feed_is_refused(app: A
         .await?
         .unwrap();
     assert_eq!(feed.failure_kind, Some(FailureKind::NotAFeed));
+
+    Ok(())
+}
+
+/// An address refused as not a feed can start serving one, so a refusal answers another add of it only
+/// within the minute: after that, any account's add fetches it again.
+#[laravel::test]
+async fn a_refused_address_that_serves_a_feed_a_minute_later_is_fetched_again(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let (alice, bob) = (User::factory().create().await?, User::factory().create().await?);
+    let url = "https://blog.example.org/feed.xml";
+    let _parser = parser();
+    let page = client::fake().with("blog.example.org/*", "<!doctype html><html><body>A blog</body></html>");
+    app.post("/web-api/subscriptions")
+        .acting_as(&alice)
+        .json(json!({ "url": url }))
+        .await
+        .assert_invalid(&["url"]);
+    drop(page);
+    let fixed = client::fake().with("blog.example.org/*", rss(&[("a", "A")]));
+
+    app.travel(61.seconds());
+    app.post("/web-api/subscriptions")
+        .acting_as(&bob)
+        .json(json!({ "url": url }))
+        .await
+        .assert_created()
+        .assert_json_path("title", "Fixture");
+
+    fixed.assert_sent_count(1);
+
+    Ok(())
+}
+
+/// A new feed whose first fetch failed, and whose only reader then left, is added by another account a
+/// minute after the poller last tried it. The publisher has recovered, so the add fetches it again and
+/// names it by its own title.
+#[laravel::test]
+async fn a_failed_feed_nobody_reads_is_fetched_when_added_a_minute_after_its_last_try(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let (alice, bob) = (User::factory().create().await?, User::factory().create().await?);
+    let url = "https://flaky.example.org/feed.xml";
+    let _parser = parser();
+    let down = client::fake().with("flaky.example.org/*", client::response().status(503));
+    app.post("/web-api/subscriptions")
+        .acting_as(&alice)
+        .json(json!({ "url": url }))
+        .await
+        .assert_created();
+    app.travel(61.seconds());
+    feeds::refresh_due_feeds().await?;
+    down.assert_sent_count(2);
+    let feed = Feed::first_where(Feed::url.eq(url)).await?.unwrap();
+    app.delete(format!("/web-api/subscriptions/{}", feed.id))
+        .acting_as(&alice)
+        .await
+        .assert_no_content();
+    drop(down);
+    let recovered = client::fake().with("flaky.example.org/*", rss(&[("a", "A")]));
+
+    app.travel(61.seconds());
+    app.post("/web-api/subscriptions")
+        .acting_as(&bob)
+        .json(json!({ "url": url }))
+        .await
+        .assert_created()
+        .assert_json_path("title", "Fixture");
+
+    recovered.assert_sent_count(1);
 
     Ok(())
 }

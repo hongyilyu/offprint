@@ -803,13 +803,13 @@ async fn a_press_a_tick_ran_first_answers_with_the_ticks_failure(app: Applicatio
 async fn a_request_the_row_or_the_budget_answers_leaves_the_lock_alone(app: Application) -> laravel::Result<()> {
     app.freeze_second();
     let user = User::factory().create().await?;
-    let (earlier, later) = (
-        laravel::now().timestamp() - 1.hour(),
+    let (just_now, later) = (
+        laravel::now().timestamp() - 10.seconds(),
         laravel::now().timestamp() + 1.hour(),
     );
     let fetched = create!(Feed::factory() {
-        last_fetched_at: earlier,
-        last_refresh_at: earlier,
+        last_fetched_at: just_now,
+        last_refresh_at: just_now,
         next_fetch_at: later,
     })
     .await?;
@@ -834,7 +834,11 @@ async fn a_request_the_row_or_the_budget_answers_leaves_the_lock_alone(app: Appl
     hold().await;
     let answered = feeds::refresh_in_request(user.id, fetched.id).await;
     release().await;
-    assert_eq!(answered?, InRequest::Fetched, "a feed neither due nor asked for");
+    assert_eq!(
+        answered?,
+        InRequest::Fetched,
+        "a feed fetched 10 seconds ago, neither due nor asked for"
+    );
     assert_eq!(feeds::refresh_in_request(user.id, first.id).await?, InRequest::Fetched);
     hold().await;
     let over_budget = feeds::refresh_in_request(user.id, second.id).await;

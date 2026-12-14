@@ -287,12 +287,15 @@ async fn refresh_unanswered(_lock: &PollerLock, budget: &str, feed_id: i64) -> l
     })
 }
 
-/// The feed while no refresh has answered a request for it: a tick would refresh it now, or no refresh has
-/// run for it yet.
+/// The feed while no refresh has answered a request for it: it's due or asked for, or no refresh of it has
+/// run in the last minute, the time "Fetch now" also waits out.
 async fn unanswered(feed_id: i64) -> laravel::Result<Option<Feed>> {
+    let now = laravel::now().timestamp();
+    let answers_until = now - REFRESH_NOW_AFTER_SECONDS.seconds();
+
     Feed::query()
         .filter(Feed::id.eq(feed_id))
-        .filter(wanted(laravel::now().timestamp()) | Feed::last_refresh_at.is_null())
+        .filter(wanted(now) | Feed::last_refresh_at.is_null() | Feed::last_refresh_at.le(answers_until))
         .first()
         .await
 }
