@@ -567,9 +567,7 @@ async fn failures_back_off_and_a_success_resets_them(app: Application) -> larave
 }
 
 #[laravel::test]
-async fn the_tick_runs_a_requested_refresh_without_counting_it_as_another_failure(
-    app: Application,
-) -> laravel::Result<()> {
+async fn the_tick_runs_a_refresh_a_reader_asked_for_before_the_feeds_schedule(app: Application) -> laravel::Result<()> {
     app.freeze_second();
     let (feed, _) = due_feed("https://example.org/feed.xml").await;
     let (now, since, later) = (
@@ -594,7 +592,7 @@ async fn the_tick_runs_a_requested_refresh_without_counting_it_as_another_failur
     let feed = reload(&feed).await;
     assert_eq!(
         (feed.failure_count, feed.next_fetch_at, feed.refresh_requested_at),
-        (3, later, None)
+        (4, now + backoff(4), None)
     );
     drop(failing);
 

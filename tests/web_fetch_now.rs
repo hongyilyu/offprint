@@ -120,50 +120,6 @@ async fn fetch_now_waits_a_minute_after_an_attempt_that_failed(app: Application)
     http.assert_sent_count(1);
 }
 
-#[laravel::test]
-async fn fetch_now_on_a_failing_feed_keeps_its_backoff(app: Application) -> laravel::Result<()> {
-    app.freeze_second();
-    let library = library().await;
-    let _parser = parser();
-    let http = client::fake().with("example.org/feed.xml", client::response().status(503));
-    let (now, later) = (laravel::now().timestamp(), laravel::now().timestamp() + 1.hour());
-    db::query!("UPDATE feeds SET next_fetch_at = {now} WHERE id = {library.blog.id}")
-        .update()
-        .await?;
-    // A factory feed is due from when the test's transaction began, which can be before the frozen second.
-    db::query!("UPDATE feeds SET next_fetch_at = {later} WHERE id <> {library.blog.id}")
-        .update()
-        .await?;
-    feeds::refresh_due_feeds().await?;
-    let failed = reload(&library.blog).await;
-    assert_eq!(failed.failure_count, 1);
-
-    for _ in 0..2 {
-        app.travel(61.seconds());
-        fetch_now(&app, &library.alice, library.blog.id)
-            .await
-            .assert_redirect_back_without_errors();
-
-        let feed = reload(&library.blog).await;
-        assert_eq!(
-            (feed.failure_count, feed.next_fetch_at),
-            (1, failed.next_fetch_at),
-            "the step and the poller's next try stay"
-        );
-    }
-    http.assert_sent_count(3);
-
-    app.travel_to(failed.next_fetch_at);
-    feeds::refresh_due_feeds().await?;
-    assert_eq!(
-        reload(&library.blog).await.failure_count,
-        2,
-        "the poller's own try counts"
-    );
-
-    Ok(())
-}
-
 /// The test session takes the poller's lock as another process would. The request's own attempt runs on
 /// a connection of its own, so it finds the lock taken rather than waiting for the test's one connection.
 /// The press is admitted before anything runs, so a second press in the same minute waits.
