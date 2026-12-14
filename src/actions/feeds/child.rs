@@ -36,7 +36,6 @@ const MEMORY_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
 /// The most JSON a child may answer with: twice the biggest body a fetch keeps. The biggest real
 /// feed on record answers with 6 MB.
 const MAX_OUTPUT_BYTES: usize = 2 * MAX_BODY_BYTES;
-const MAX_ERROR_BYTES: usize = 4 * 1024;
 
 /// How many children parse at once, so parsing holds at most two children's limits. A real feed
 /// parses in about 30 ms, so a batch rarely waits for a slot.
@@ -50,8 +49,7 @@ static PARSING: Semaphore = Semaphore::const_new(MAX_CHILDREN);
 /// `DATABASE_URL` or `APP_KEY`, and it runs from `/`, so it reads no `.env`. That isn't isolation, since
 /// it runs as the same user as the server, whose `/proc/<pid>/environ` it could read. It gets two
 /// variables: mimalloc's arena reserve of 0, since mimalloc otherwise reserves a GiB up front that a
-/// limit relative to what the child maps once started would let it fill, and no logging, so its
-/// standard error holds only why it stopped.
+/// limit relative to what the child maps once started would let it fill, and no logging.
 pub async fn parse(
     body: &[u8],
     charset: Option<&str>,
@@ -74,23 +72,19 @@ pub async fn parse(
             no_answer("the feed parser couldn't start; it needs Linux's /proc/self/exe")
         })?;
 
-    let (mut output, mut errors) = (Vec::new(), Vec::new());
+    let mut output = Vec::new();
     let mut chunks = child.chunks();
     while let Some(chunk) = chunks.next().await {
-        let bytes = chunk.bytes();
-        match chunk.kind() {
-            OutputKind::Stdout if output.len() + bytes.len() > MAX_OUTPUT_BYTES => {
-                return Err(no_answer(&format!(
-                    "the parsed feed is larger than {} MiB",
-                    MAX_OUTPUT_BYTES >> 20
-                )));
-            }
-            OutputKind::Stdout => output.extend_from_slice(bytes),
-            OutputKind::Stderr => {
-                errors.extend_from_slice(bytes);
-                errors.drain(..errors.len().saturating_sub(MAX_ERROR_BYTES));
-            }
+        if chunk.kind() != OutputKind::Stdout {
+            continue;
         }
+        if output.len() + chunk.bytes().len() > MAX_OUTPUT_BYTES {
+            return Err(no_answer(&format!(
+                "the parsed feed is larger than {} MiB",
+                MAX_OUTPUT_BYTES >> 20
+            )));
+        }
+        output.extend_from_slice(chunk.bytes());
     }
 
     match child.wait().await {
@@ -106,7 +100,7 @@ pub async fn parse(
                 }
             }
         }
-        Ok(_) => Err(no_answer(&stopped(&errors))),
+        Ok(_) => Err(no_answer("the feed parser stopped without answering")),
         Err(error) if error.is::<ProcessTimedOut>() => Err(no_answer(&format!(
             "the feed took more than {PARSE_SECONDS} seconds to parse"
         ))),
@@ -235,17 +229,4 @@ fn mapped_data() -> Option<u64> {
     let kib = status.lines().find_map(|line| line.strip_prefix("VmData:"))?;
 
     Some(kib.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()? * 1024)
-}
-
-/// Why a child stopped without answering: the last line it wrote to standard error, such as Rust's
-/// `memory allocation of 136 bytes failed`, or its limits when it wrote nothing, as when the kernel
-/// stops it for its CPU time. Rust's hint about backtraces is skipped.
-fn stopped(errors: &[u8]) -> String {
-    let errors = String::from_utf8_lossy(errors);
-    let mut lines = errors.lines().map(str::trim);
-
-    match lines.rfind(|line| !line.is_empty() && !line.starts_with("note: ")) {
-        Some(line) => format!("the feed parser stopped: {line}"),
-        None => "the feed parser stopped at its memory or CPU time limit".to_owned(),
-    }
 }

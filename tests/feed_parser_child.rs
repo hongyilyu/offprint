@@ -229,7 +229,7 @@ async fn a_feed_the_parser_chokes_on_backs_off_without_stopping_the_batch(app: A
     let now = laravel::now().timestamp();
     for (feed, reason) in [
         (nul_version, "the response isn't a feed"),
-        (overflowing, "the feed parser stopped: panic at"),
+        (overflowing, "the feed parser stopped without answering"),
     ] {
         let feed = reload(&feed).await;
         assert_eq!(feed.failure_count, 1, "{}", feed.url);
@@ -332,7 +332,7 @@ async fn hostile_feeds_end_only_their_parser_child_and_back_off(app: Application
             feed.url
         );
         let error = feed.last_error.as_deref().unwrap();
-        assert!(error.starts_with("the feed parser stopped"), "{}: {error}", feed.url);
+        assert_eq!(error, "the feed parser stopped without answering", "{}", feed.url);
         assert!(entries_of(&feed).await.is_empty(), "{}", feed.url);
     }
     assert_eq!(
@@ -369,7 +369,6 @@ async fn a_parser_child_that_cant_start_answers_too_much_runs_too_long_or_stops_
     let (verbose, _) = due_feed("https://verbose.example.org/feed.xml").await;
     let (slow, _) = due_feed("https://slow.example.org/feed.xml").await;
     let (stopped, _) = due_feed("https://stopped.example.org/feed.xml").await;
-    let (chatty, _) = due_feed("https://chatty.example.org/feed.xml").await;
     let (healthy, _) = due_feed("https://healthy.example.org/feed.xml").await;
     let _http = client::fake().with("*", rss(&[("a", "A")]));
     let _parser = process::fake().with("* feeds:parse", |child: &Invocation| {
@@ -382,21 +381,14 @@ async fn a_parser_child_that_cant_start_answers_too_much_runs_too_long_or_stops_
             process::result().timed_out()
         } else if input.starts_with(b"https://stopped.") {
             process::result()
-                .error_output(
-                    "memory allocation of 136 bytes failed\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n",
-                )
-                .exit_code(134)
-        } else if input.starts_with(b"https://chatty.") {
-            let earlier = "warning: a line before the reason\n".repeat(200);
-            process::result()
-                .error_output(format!("{earlier}memory allocation of 136 bytes failed\n"))
+                .error_output("memory allocation of 136 bytes failed\n")
                 .exit_code(134)
         } else {
             process::result().output(child::answer(input).unwrap())
         }
     });
 
-    assert_eq!(refresh().await, Some(6));
+    assert_eq!(refresh().await, Some(5));
 
     assert_eq!(entries_of(&healthy).await.len(), 1);
     for (feed, reason, kind) in [
@@ -417,12 +409,7 @@ async fn a_parser_child_that_cant_start_answers_too_much_runs_too_long_or_stops_
         ),
         (
             stopped,
-            "the feed parser stopped: memory allocation of 136 bytes failed",
-            FailureKind::ParseFailed,
-        ),
-        (
-            chatty,
-            "the feed parser stopped: memory allocation of 136 bytes failed",
+            "the feed parser stopped without answering",
             FailureKind::ParseFailed,
         ),
     ] {
