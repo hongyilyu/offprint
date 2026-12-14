@@ -66,6 +66,52 @@ async fn client_login_rejects_unknown_emails_wrong_secrets_and_the_browser_passw
 }
 
 #[laravel::test]
+async fn client_login_allows_ten_failures_a_minute_for_an_email_and_address(app: Application) -> laravel::Result<()> {
+    let alice = create!(User::factory() { email: "alice@example.org" }).await?;
+    let secret = app_passwords::issue(&alice, "phone").await?;
+    let bob = create!(User::factory() { email: "bob@example.org" }).await?;
+    let bobs_secret = app_passwords::issue(&bob, "phone").await?;
+    let attempt = |email: &str, passwd: &str| {
+        app.post("/accounts/ClientLogin")
+            .form_body(format!("Email={email}%40example.org&Passwd={passwd}"))
+    };
+
+    for _ in 0..10 {
+        assert_unauthorized(&attempt("alice", "wrong").await, "a wrong Passwd");
+    }
+    let limited = attempt("Alice", &secret).await;
+
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    limited.assert_header_present("retry-after");
+    attempt("bob", &bobs_secret).await.assert_ok();
+    attempt("alice", &secret).with_ip([203, 0, 113, 8]).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_successful_client_login_clears_earlier_failures(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { email: "alice@example.org" }).await?;
+    let secret = app_passwords::issue(&user, "phone").await?;
+    let attempt = |passwd: &str| {
+        app.post("/accounts/ClientLogin")
+            .form_body(format!("Email=alice%40example.org&Passwd={passwd}"))
+    };
+
+    for _ in 0..9 {
+        assert_unauthorized(&attempt("wrong").await, "a wrong Passwd");
+    }
+    attempt(&secret).await.assert_ok();
+    for _ in 0..9 {
+        assert_unauthorized(&attempt("wrong").await, "a wrong Passwd");
+    }
+
+    attempt(&secret).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn every_device_signing_in_with_an_app_password_gets_the_same_working_token(
     app: Application,
 ) -> laravel::Result<()> {

@@ -4,8 +4,8 @@ use std::str::FromStr;
 use ipnet::IpNet;
 use laravel::config::Section;
 
-/// The proxies whose `X-Forwarded-For` the server believes, so `request.ip()` and the browser's sign-in
-/// limit keyed on it see the client rather than the proxy.
+/// The proxies whose `X-Forwarded-For` the server believes, so `request.ip()` and the sign-in rate limits
+/// keyed on it see the client rather than the proxy.
 #[derive(Clone, Section)]
 pub struct Proxies {
     /// Addresses or networks such as `10.0.0.0/8`, or `*` for whichever proxy calls the server, as on
