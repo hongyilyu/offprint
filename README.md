@@ -1,6 +1,6 @@
 # offprint
 
-offprint is a self-hosted, multi-user feed reader. NetNewsWire and Newsboat sync with it through the Google Reader API, and it has its own web reader in the browser. Each feed URL is fetched once and its articles are stored once. Every account keeps its own subscriptions, folders, read state and stars, so marking an article read on your phone shows up in Newsboat and in the browser.
+offprint is a self-hosted, multi-user feed reader. NetNewsWire and Newsboat sync with it through the Google Reader API. Its web reader in the browser manages subscriptions and folders, and lists articles by title to mark read, star or open on the publisher's site. Each feed URL is fetched once and its articles are stored once. Every account keeps its own subscriptions, folders, read state and stars, so marking an article read on your phone shows up in Newsboat and in the browser.
 
 It ships as one binary, or one container image, with the web reader and the database migrations compiled in. Its only dependency is PostgreSQL 15 or later. The server polls feeds itself, so it needs no queue, cron job or cache server. It parses each fetched feed in a short-lived child process of the same binary, under operating-system limits on memory and CPU time. The server starts that child through `/proc`, so polling works only on Linux. The Docker image polls on any host, Docker Desktop on macOS and Windows included, because its containers run on Linux.
 
@@ -104,7 +104,7 @@ freshrss-passwordfile "~/.newsboat/offprint-password"
 freshrss-flag-star "s"
 ```
 
-**Browser.** Open `/app` on the origin and sign in with the account email and browser password. The server answers every address under `/app` with the reader, so you can bookmark and reload any of its pages. Beside each feed the reader shows where its polling stands: waiting for its first refresh, queued for the next minute's poll, refreshing, failing with the reason and when it tries again, or when it was last fetched. Fetch now refreshes a feed while you wait, for up to about 10 seconds, and a longer refresh finishes on its own. A feed refreshed or asked for in the last minute, by any account or by the poller, answers Fetch now with when to try again. Each account gets one in-request refresh a minute, shared by Fetch now and adding a new feed. A press beyond that, or one made while another refresh holds the poller's lock, is queued for the next poll.
+**Browser.** Open `/app` on the origin and sign in with the account email and browser password. The server answers every address under `/app` with the reader, so you can bookmark and reload any of its pages. A feed's page says under its title where its polling stands, and so does its Feed settings dialog: waiting for the first fetch, waiting for the next fetch within a few minutes, fetching now, failing with the reason and when it tries again, or when it was last fetched. The sidebar shows no status but `failing`, as a dot beside the feed, and All articles lists every failing feed with a Try again button. Fetch now, in Feed settings, and Try again refresh a feed while you wait, for up to about 10 seconds, and a longer refresh finishes on its own. A feed refreshed or asked for in the last minute, by any account or by the poller, answers with when to try again. Each account gets one in-request refresh a minute, shared by these buttons and subscribing to a new feed. A press beyond that, or one made while another refresh holds the poller's lock, waits for the next fetch.
 
 ## Configuration
 
@@ -151,7 +151,7 @@ Keep exactly one replica running, and leave Serverless (App Sleeping) off. The s
 
 If you set PostgreSQL's `idle_in_transaction_session_timeout`, keep it above 5 minutes. The poller holds its advisory lock in a transaction that stays open while it refreshes a batch, which can take nearly 5 minutes in the worst case, and a shorter timeout would end the lock mid-batch and let another deployment poll the same feeds.
 
-Each minute that refreshes at least one feed logs one `info` line, such as `Polled due feeds feeds=3 failed=1 duration_ms=812`. It names no feed, because a feed's URL can carry its subscriber's credentials. The web reader shows why a feed failed beside it.
+Each minute that refreshes at least one feed logs one `info` line, such as `Polled due feeds feeds=3 failed=1 duration_ms=812`. It names no feed, because a feed's URL can carry its subscriber's credentials. The web reader shows why a feed failed on the feed's page, in its Feed settings, and in the failing feeds listed on All articles.
 
 `/up` answers 200 once the server has booted, for any `Host`, including Railway's `healthcheck.railway.app`. It doesn't query the database, so a database outage shows up as errors on other pages, not as a failed health check.
 
