@@ -190,9 +190,9 @@ fn read_request(input: &[u8]) -> Option<Request<'_>> {
     })
 }
 
-/// Let this process map at most `MEMORY_BUDGET_BYTES` more than it maps now and run for at most
-/// `PARSE_SECONDS` of CPU time, dump no core, which would hold its memory for as long as writing the
-/// dump takes, and be the first process the kernel's out-of-memory killer picks.
+/// Let this process map at most `MEMORY_BUDGET_BYTES` more than it maps now, run for at most
+/// `PARSE_SECONDS` of CPU time, and dump no core, which would hold its memory for as long as writing the
+/// dump takes.
 fn limit_self() -> Result<(), String> {
     let mapped = mapped_data().ok_or_else(|| "the feed parser can't read how much memory it maps".to_owned())?;
     let data = mapped + MEMORY_BUDGET_BYTES;
@@ -211,8 +211,6 @@ fn limit_self() -> Result<(), String> {
         )
         .map_err(|error| format!("the feed parser couldn't limit itself: {error}"))?;
     }
-    // A child that can't raise its score is still bounded by its limits...
-    let _ = std::fs::write("/proc/self/oom_score_adj", "1000");
 
     Ok(())
 }
