@@ -3,7 +3,7 @@ use laravel::config::{self, Env};
 
 /// A server outside `local` and `testing` refuses to start without these. Without a key it would still
 /// pass `/up` and then fail every page with a 500; without a URL `TrustHosts` would turn every request
-/// away with a 400; without a database it would reach for the default `postgres@127.0.0.1/laravel`.
+/// away with a 400; without a database every page but `/up` would fail.
 /// Commands work without them (`app-password:create` only prints `APP_URL` in its sign-in hint), and the
 /// poller's `feeds:parse` child, which gets none of the server's environment and so starts as
 /// production, must still start.

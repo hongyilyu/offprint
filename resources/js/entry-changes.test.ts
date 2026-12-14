@@ -5,11 +5,9 @@ import { type AskedPage, type EntryChange, shownEntries } from './entry-changes'
 
 const article: Entry = {
     id: 9,
-    feed_id: 1,
     feed_title: 'Planner Hints',
     title: 'Why the planner ignored your partial index',
     url: null,
-    author: null,
     published_at: null,
     first_seen_at: '2026-12-13T08:00:00Z',
     is_read: true,

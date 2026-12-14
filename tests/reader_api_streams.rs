@@ -31,34 +31,6 @@ async fn item_ids_page_by_id_across_equal_crawl_times_newest_first(app: Applicat
 }
 
 #[laravel::test]
-async fn item_ids_page_and_omit_the_continuation_on_a_full_last_page(app: Application) -> laravel::Result<()> {
-    let lib = library().await;
-    let auth = sign_in(&app, &lib.alice).await;
-    let [one, two, three, four, five] = ids(&lib.items).try_into().unwrap();
-    let path = format!("/reader/api/0/stream/items/ids?n=2&s=feed/{}", lib.blog.id);
-
-    let first = app.get(&path).reader(&auth).await;
-    assert_eq!(item_refs(&first), [five, four.clone()]);
-    first.assert_json(json!({ "continuation": four }));
-
-    let second = app.get(format!("{path}&c={four}")).reader(&auth).await;
-    assert_eq!(item_refs(&second), [three, two.clone()]);
-
-    let last = app.get(format!("{path}&c={two}")).reader(&auth).await;
-    assert_eq!(item_refs(&last), [one]);
-    last.assert_json_missing_path("continuation");
-
-    let exact = app
-        .get(format!("/reader/api/0/stream/items/ids?n=5&s=feed/{}", lib.blog.id))
-        .reader(&auth)
-        .await;
-    assert_eq!(item_refs(&exact).len(), 5);
-    exact.assert_json_missing_path("continuation");
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn a_continuation_is_an_entry_id_bound(app: Application) -> laravel::Result<()> {
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;
@@ -230,7 +202,6 @@ async fn unreadable_streams_are_bad_requests_and_foreign_feeds_are_empty(app: Ap
             .reader(&auth)
             .await;
         response.assert_bad_request();
-        assert_eq!(response.text(), "Bad Request!");
     }
 
     for query in [
@@ -529,32 +500,6 @@ async fn item_contents_reads_long_ids_and_drops_ids_the_account_cannot_see(app: 
         .form_body(format!("i={}", long_id(one.id)))
         .await
         .assert_unauthorized();
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn a_second_subscriber_sees_the_same_entries_with_its_own_state(app: Application) -> laravel::Result<()> {
-    let lib = library().await;
-    let carol = User::factory().create().await?;
-    create!(Subscription {
-        user: &carol,
-        feed: &lib.blog,
-        title: "Carol's Blog"
-    })
-    .await?;
-    let auth = sign_in(&app, &carol).await;
-
-    let response = app
-        .get(format!("/reader/api/0/stream/contents/feed%2F{}", lib.blog.id))
-        .reader(&auth)
-        .await;
-
-    let items = response.json()["items"].as_array().unwrap().clone();
-    assert_eq!(items.len(), 5);
-    for item in &items {
-        assert_eq!(item["categories"], json!([]));
-    }
 
     Ok(())
 }

@@ -11,7 +11,6 @@ use crate::models::Enclosure;
 
 pub const READING_LIST: &str = "user/-/state/com.google/reading-list";
 pub const READ: &str = "user/-/state/com.google/read";
-pub const STARRED: &str = "user/-/state/com.google/starred";
 
 const LONG_ITEM_ID_PREFIX: &str = "tag:google.com,2005:reader/item/";
 
@@ -52,7 +51,7 @@ impl StreamId {
             Self::Feed(feed_id) => Some(Selection::of(Scope::Feed(feed_id))),
             Self::Label(name) => Some(Selection::of(Scope::Folder(name))),
             Self::ReadingList => Some(all),
-            Self::Starred => Some(all.starred(true)),
+            Self::Starred => Some(all.starred()),
             Self::Read => None,
         }
     }
@@ -83,12 +82,11 @@ pub fn stream(raw: Option<&str>) -> Option<Selection> {
 /// The entries a stream request reads: its stream, without read entries when an `xt` names the read state,
 /// as NetNewsWire asks for the unread ids.
 pub fn filtered_stream(raw: Option<&str>, form: &Form) -> Option<Selection> {
-    let selection = stream(raw)?;
-    let unread_only = form
+    let unread = form
         .all("xt")
         .any(|value| StreamId::parse(value) == Some(StreamId::Read));
 
-    Some(if unread_only { selection.read(false) } else { selection })
+    Some(Selection { unread, ..stream(raw)? })
 }
 
 /// The state change an edit-tag request asks for, applying every `a` and then every `r` in order.
@@ -120,7 +118,9 @@ pub fn window(form: &Form, max_items: usize) -> Window {
     };
 
     Window {
-        since: form.first("ot").and_then(seconds),
+        since: form
+            .first("ot")
+            .and_then(|ot| Timestamp::from_second(ot.parse().ok()?).ok()),
         after: form.first("c").and_then(|c| c.parse().ok()),
         limit,
     }
@@ -205,10 +205,6 @@ impl From<EntryView> for Item {
             enclosure: entry.enclosures,
         }
     }
-}
-
-fn seconds(raw: &str) -> Option<Timestamp> {
-    Timestamp::from_second(raw.parse().ok()?).ok()
 }
 
 fn positive_decimal(raw: &str) -> Option<i64> {

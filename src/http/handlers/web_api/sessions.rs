@@ -16,7 +16,6 @@ pub struct Session {
 #[derive(Serialize)]
 pub struct Account {
     id: i64,
-    name: String,
     email: String,
 }
 
@@ -70,7 +69,6 @@ impl Session {
         Self {
             user: Account {
                 id: user.id,
-                name: user.name,
                 email: user.email,
             },
         }

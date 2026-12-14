@@ -3,24 +3,12 @@
 
 mod support;
 
-use app::models::{Entry, User};
-use laravel::db;
+use app::models::Entry;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-use support::{READ, ReaderRequest, STARRED, assert_json_error, entries, item_refs, library, long_id, sign_in};
-
-#[derive(Debug, PartialEq, Eq, db::FromRow)]
-struct State {
-    is_read: bool,
-    is_starred: bool,
-}
-
-async fn state(user: &User, entry: &Entry) -> Option<State> {
-    db::query!("SELECT is_read, is_starred FROM entry_states WHERE user_id = {user.id} AND entry_id = {entry.id}")
-        .select_one_as()
-        .await
-        .unwrap()
-}
+use support::{
+    READ, ReaderRequest, STARRED, State, assert_json_error, entries, item_refs, library, long_id, sign_in, state,
+};
 
 fn ids(page: &Value) -> Vec<i64> {
     page["entries"]
@@ -50,7 +38,6 @@ async fn the_reading_list_shows_the_accounts_entries_newest_first_without_bodies
         .assert_json(json!({
             "entries": [{
                 "id": library.items[4].id,
-                "feed_id": library.blog.id,
                 "feed_title": "Example Blog",
                 "title": "Item 5",
                 "url": "https://example.org/posts/5",
@@ -231,8 +218,6 @@ async fn marking_another_feed_or_the_starred_page_read_touches_only_those_entrie
     Ok(())
 }
 
-/// Marking every entry read can't be undone, so a write names one stream, `all` included, and one that
-/// names none or more than one, or a blank folder, is refused.
 #[laravel::test]
 async fn marking_read_names_its_stream_or_is_refused(app: Application) -> laravel::Result<()> {
     let library = library().await;

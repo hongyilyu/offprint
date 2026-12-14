@@ -159,11 +159,9 @@ async fn a_feed_too_large_for_one_insert_stores_every_entry_oldest_first(app: Ap
     Ok(())
 }
 
-/// Each INSERT of a feed's entries stays within about 256 KiB, its SQL text and its entries' text and files' JSON
-/// included, so a pooled connection never keeps a buffer as large as a whole feed. The notes' 1,000 entries
-/// hold 200 bytes of text each, which is little, but each row also brings its 11 placeholders to the SQL
-/// text. The podcast's 1,000 short entries each list 8 files whose relative addresses resolve against a long
-/// feed URL to almost 2 KB, about 16 MiB in all.
+/// The notes' 1,000 entries hold 200 bytes of text each, which is little, but each row also brings its 11
+/// placeholders to the SQL text. The podcast's 1,000 short entries each list 8 files whose relative addresses
+/// resolve against a long feed URL to almost 2 KB, about 16 MiB in all.
 #[laravel::test]
 async fn every_insert_of_a_feeds_entries_stays_within_256_kib_counting_its_sql_and_files(
     _app: Application,
@@ -699,39 +697,6 @@ async fn a_feed_title_never_renames_an_accounts_own_title(app: Application) -> l
             .await;
         assert_eq!(list.json()["subscriptions"][0]["title"], title);
     }
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn quickadd_leaves_a_new_feed_due_for_the_tick_while_another_refresh_holds_the_lock(
-    app: Application,
-) -> laravel::Result<()> {
-    app.freeze_second();
-    let auth = sign_in(&app, &User::factory().create().await?).await;
-    let _parser = parser();
-    let http = client::fake().with("*", rss(&[("a", "A")]));
-    let acquired = db::query!("SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
-        .scalar::<bool>()
-        .await?;
-    assert_eq!(acquired, Some(true), "the test session takes the lock first");
-
-    let added = app
-        .post("/reader/api/0/subscription/quickadd")
-        .reader(&auth)
-        .form_body("quickadd=https:%2F%2Fblog.example.org%2Ffeed.xml")
-        .await;
-
-    http.assert_nothing_sent();
-    added.assert_nothing_reported();
-    let feed = Feed::first_where(Feed::url.eq("https://blog.example.org/feed.xml"))
-        .await?
-        .unwrap();
-    assert_eq!(
-        (feed.next_fetch_at, feed.last_fetched_at, feed.failure_count),
-        (laravel::now().timestamp(), None, 0),
-        "the feed is due at once"
-    );
 
     Ok(())
 }

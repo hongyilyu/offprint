@@ -12,37 +12,26 @@ pub enum Scope {
     Folder(FolderName),
 }
 
-/// A scope narrowed by read and starred state, where `None` admits either.
+/// A scope, or only its unread or starred entries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selection {
     pub scope: Scope,
-    pub read: Option<bool>,
-    pub starred: Option<bool>,
+    pub unread: bool,
+    pub starred: bool,
 }
 
 impl Selection {
     pub const fn of(scope: Scope) -> Self {
         Self {
             scope,
-            read: None,
-            starred: None,
+            unread: false,
+            starred: false,
         }
     }
 
-    /// Keep only entries in this read state.
-    pub fn read(self, read: bool) -> Self {
-        Self {
-            read: Some(read),
-            ..self
-        }
-    }
-
-    /// Keep only entries in this starred state.
-    pub fn starred(self, starred: bool) -> Self {
-        Self {
-            starred: Some(starred),
-            ..self
-        }
+    /// Keep only starred entries.
+    pub fn starred(self) -> Self {
+        Self { starred: true, ..self }
     }
 }
 
@@ -84,10 +73,8 @@ pub struct EntryView {
 #[derive(Debug, Clone, db::FromRow, Serialize)]
 pub struct EntrySummary {
     pub id: i64,
-    pub feed_id: i64,
     pub url: Option<String>,
     pub title: String,
-    pub author: Option<String>,
     pub published_at: Option<Timestamp>,
     pub first_seen_at: Timestamp,
     pub feed_title: String,
@@ -110,12 +97,10 @@ pub async fn entries(user_id: i64, selection: &Selection, window: &Window) -> la
     Ok(page(entries, window, |entry: &EntryView| entry.id))
 }
 
-const SUMMARY_COLUMNS: [&str; 10] = [
+const SUMMARY_COLUMNS: [&str; 8] = [
     "e.id",
-    "e.feed_id",
     "e.url",
     "e.title",
-    "e.author",
     "e.published_at",
     "e.first_seen_at",
     "e.feed_title",
@@ -162,10 +147,8 @@ fn paged(query: db::Builder, selection: &Selection, window: &Window) -> db::Buil
     };
 
     query
-        .when_some(selection.read, |query, read| query.filter(col("e.is_read").eq(read)))
-        .when_some(selection.starred, |query, starred| {
-            query.filter(col("e.is_starred").eq(starred))
-        })
+        .when(selection.unread, |query| query.filter(col("e.is_read").eq(false)))
+        .when(selection.starred, |query| query.filter(col("e.is_starred").eq(true)))
         .when_some(window.since, |query, since| {
             query.filter(col("e.first_seen_at").ge(since))
         })

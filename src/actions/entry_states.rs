@@ -68,8 +68,7 @@ pub async fn mark_read(user_id: i64, selection: &Selection, cutoff: Timestamp) -
            AND first_seen_at <= {cutoff}
            AND ({feed_id}::bigint IS NULL OR feed_id = {feed_id})
            AND ({folder}::text IS NULL OR folder = {folder})
-           AND ({selection.read}::boolean IS NULL OR is_read = {selection.read})
-           AND ({selection.starred}::boolean IS NULL OR is_starred = {selection.starred})
+           AND (NOT {selection.starred} OR is_starred)
          ORDER BY id
          ON CONFLICT (user_id, entry_id) DO UPDATE SET is_read = true, updated_at = EXCLUDED.updated_at"
     )

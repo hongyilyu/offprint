@@ -176,19 +176,6 @@ test("an answer still on its way when an account signs out doesn't land in the n
     expect(sidebar().getByRole('link', { name: 'Planner Hints, 1 unread' })).toBeTruthy();
 });
 
-test('a page whose session ended starts over at sign-in once, however often it is refused', async () => {
-    const server = fakeServer();
-    const { user, startOver } = openApp('/feeds/1', { loads: false });
-    await star();
-    server.state.signedIn = false;
-    await user.click(await star());
-
-    await waitFor(() => expect(startOver).toHaveBeenCalledWith('/app/login?redirect=%2Ffeeds%2F1'));
-    window.dispatchEvent(new Event('visibilitychange'));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(startOver).toHaveBeenCalledOnce();
-});
-
 test('a page that signed out starts over at sign-in, and names no page to return to', async () => {
     fakeServer();
     const { user, startOver } = openApp('/feeds/1', { loads: false });

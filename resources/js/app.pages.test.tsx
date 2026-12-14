@@ -175,18 +175,9 @@ test('when a list fails to load, trying again loads it and puts the keyboard on 
     expect(document.activeElement).toBe(screen.getByRole('main'));
 });
 
-test('an address with a choice the page does not know lists every article and drops the choice', async () => {
-    fakeServer();
-    const { address } = openApp('/feeds/1?show=everything');
-
-    expect(await screen.findByText(PLANNER)).toBeTruthy();
-    expect(screen.getByText(EXPLAIN)).toBeTruthy();
-    expect(address()).toBe('/app/feeds/1');
-});
-
 test('an address for a feed the account lacks says so', async () => {
     fakeServer();
     openApp('/feeds/999');
 
-    expect(await heading("This isn't in your library")).toBeTruthy();
+    expect(await heading("There's no page here")).toBeTruthy();
 });

@@ -9,8 +9,6 @@ use quick_xml::reader::Reader;
 use crate::actions::folders::FolderName;
 use crate::actions::subscriptions::{self, FeedUrl};
 
-/// The largest document an import reads, as the Reader API contract asks.
-pub const MAX_BYTES: usize = 10 * 1024 * 1024;
 /// The most feeds one import may list, since each is subscribed to in a transaction of its own while
 /// the importer waits.
 pub const MAX_FEEDS: usize = 1_000;

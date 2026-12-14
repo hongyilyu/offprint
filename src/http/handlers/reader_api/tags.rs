@@ -3,7 +3,7 @@ use serde::Serialize;
 
 use super::wire::{label, label_stream};
 use crate::actions::folders::{self, Rename};
-use crate::http::reader_api::{Form, bad_request, ok};
+use crate::http::reader_api::{Form, ok};
 use crate::models::{Folder, User};
 
 #[derive(Serialize)]
@@ -34,12 +34,11 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 pub async fn update(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let form = Form::of(&request);
     let (Ok(Some(from)), Ok(Some(to))) = (label(form.first("s")), label(form.first("dest"))) else {
-        return Ok(bad_request());
+        return Err(laravel::abort(400));
     };
 
-    if folders::rename(user.id, &from, &to).await? != Rename::Renamed {
-        return Ok(bad_request());
-    }
+    let renamed = folders::rename(user.id, &from, &to).await? == Rename::Renamed;
+    laravel::abort_unless(renamed, 400)?;
 
     Ok(ok())
 }
@@ -51,9 +50,9 @@ pub async fn update(Authenticated(user): Authenticated<User>, request: Request) 
 /// `+` or `%`: `News & Politics` decodes as `News `. So `s` must start with a literal `user/`, and it
 /// names one folder with the rest of the body, whatever that holds, and nothing in it is decoded.
 pub async fn destroy(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
-    let Some(name) = unencoded_stream(&request).and_then(|stream| label(Some(stream)).ok().flatten()) else {
-        return Ok(bad_request());
-    };
+    let name = unencoded_stream(&request)
+        .and_then(|stream| label(Some(stream)).ok().flatten())
+        .or_abort(400)?;
     folders::delete(user.id, &name).await?;
 
     Ok(ok())

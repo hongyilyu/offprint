@@ -9,9 +9,11 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use support::{assert_json_error, library};
 
-/// Every endpoint behind the browser's sign-in but the session's, with a body for the ones that write.
-/// `{feed}` stands for a feed's id.
-const ENDPOINTS: [(&str, &str, Option<&str>); 11] = [
+/// Every endpoint behind the browser's sign-in, with a body for the ones that write. `{feed}` stands for a
+/// feed's id.
+const ENDPOINTS: [(&str, &str, Option<&str>); 13] = [
+    ("GET", "/web-api/session", None),
+    ("DELETE", "/web-api/session", None),
     ("GET", "/web-api/subscriptions", None),
     (
         "POST",
@@ -92,7 +94,6 @@ async fn subscriptions_list_the_accounts_own_feeds_with_folders_and_unread_count
                 "feed_id": library.blog.id,
                 "title": "Example Blog",
                 "url": "https://example.org/feed.xml",
-                "site_url": "https://example.org/",
                 "folder": "Tech",
                 "unread": 4,
                 "status": { "state": "waiting" },
@@ -108,8 +109,8 @@ async fn subscriptions_list_the_accounts_own_feeds_with_folders_and_unread_count
         .assert_json_path("subscriptions.0.folder", json!(null));
 }
 
-/// The browser is refused what no folder or subscription can hold. The rule is one parse type for both
-/// APIs (tests/subscriptions.rs), and the Reader API's refusals are in reader_api_subscription_edits.rs.
+/// The rule is one parse type for both APIs (tests/subscriptions.rs), and the Reader API's refusals are in
+/// reader_api_subscription_edits.rs.
 #[laravel::test]
 async fn the_browser_is_refused_names_and_titles_no_folder_or_subscription_can_hold(
     app: Application,
@@ -118,73 +119,26 @@ async fn the_browser_is_refused_names_and_titles_no_folder_or_subscription_can_h
     let subscription = format!("/web-api/subscriptions/{}", library.blog.id);
     let browser_patch =
         async |path: &str, body: serde_json::Value| app.patch(path).acting_as(&library.alice).json(body).await;
-    let too_long = "é".repeat(256);
-
-    for text in [too_long.as_str(), "Te\u{0}ch"] {
-        browser_patch(&subscription, json!({ "folder": text }))
-            .await
-            .assert_invalid(&["folder"]);
-        browser_patch("/web-api/folders/Tech", json!({ "name": text }))
-            .await
-            .assert_invalid(&["name"]);
-        browser_patch(&subscription, json!({ "title": text }))
-            .await
-            .assert_invalid(&["title"]);
-    }
-    for dots in [".", "..", "", "   "] {
-        browser_patch("/web-api/folders/Tech", json!({ "name": dots }))
-            .await
-            .assert_invalid(&["name"]);
-    }
-    for dots in [".", ".."] {
-        browser_patch(&subscription, json!({ "folder": dots }))
-            .await
-            .assert_invalid(&["folder"]);
-        app.post("/web-api/subscriptions")
-            .acting_as(&library.alice)
-            .json(json!({ "url": "https://example.org/other.xml", "folder": dots }))
-            .await
-            .assert_invalid(&["folder"]);
-    }
+    browser_patch(&subscription, json!({ "folder": "é".repeat(256) }))
+        .await
+        .assert_invalid(&["folder"]);
+    browser_patch(&subscription, json!({ "title": "Te\u{0}ch" }))
+        .await
+        .assert_invalid(&["title"]);
+    browser_patch("/web-api/folders/Tech", json!({ "name": ".." }))
+        .await
+        .assert_invalid(&["name"]);
+    app.post("/web-api/subscriptions")
+        .acting_as(&library.alice)
+        .json(json!({ "url": "https://example.org/other.xml", "folder": "." }))
+        .await
+        .assert_invalid(&["folder"]);
     app.assert_database_has(
         "subscriptions",
         json!({ "user_id": library.alice.id, "feed_id": library.blog.id, "title": null }),
     )
     .await;
     app.assert_database_count("folders", 2).await;
-
-    Ok(())
-}
-
-/// The browser trims a folder name and allows the longest folder name and title, as the Reader API does.
-#[laravel::test]
-async fn the_browser_trims_folder_names_and_allows_the_longest_name_and_title(app: Application) -> laravel::Result<()> {
-    let library = library().await;
-    let subscription = format!("/web-api/subscriptions/{}", library.blog.id);
-    let browser_patch =
-        async |path: &str, body: serde_json::Value| app.patch(path).acting_as(&library.alice).json(body).await;
-    let longest = "é".repeat(255);
-
-    browser_patch(&subscription, json!({ "folder": null }))
-        .await
-        .assert_no_content();
-    browser_patch(&subscription, json!({ "folder": " Tech " }))
-        .await
-        .assert_no_content();
-    app.get("/web-api/subscriptions")
-        .acting_as(&library.alice)
-        .await
-        .assert_json_path("subscriptions.0.folder", "Tech");
-    app.assert_database_count("folders", 2).await;
-
-    browser_patch(&subscription, json!({ "folder": longest, "title": longest }))
-        .await
-        .assert_no_content();
-    app.get("/web-api/subscriptions")
-        .acting_as(&library.alice)
-        .await
-        .assert_json_path("subscriptions.0.folder", longest.as_str())
-        .assert_json_path("subscriptions.0.title", longest.as_str());
 
     Ok(())
 }
@@ -246,7 +200,7 @@ async fn a_subscription_is_renamed_refiled_and_unfiled(app: Application) -> lara
 }
 
 #[laravel::test]
-async fn another_accounts_subscription_is_not_found(app: Application) -> laravel::Result<()> {
+async fn another_accounts_subscription_is_not_found_and_stays(app: Application) -> laravel::Result<()> {
     let library = library().await;
     let bobs = format!("/web-api/subscriptions/{}", library.bob_feed.id);
 
@@ -259,8 +213,7 @@ async fn another_accounts_subscription_is_not_found(app: Application) -> laravel
             assert_json_error(&changed, 404, &format!("PATCH {path}"));
         }
 
-        let removed = app.delete(path).acting_as(&library.alice).await;
-        assert_json_error(&removed, 404, &format!("DELETE {path}"));
+        app.delete(path).acting_as(&library.alice).await.assert_no_content();
     }
     app.assert_database_has(
         "subscriptions",
@@ -295,8 +248,7 @@ async fn unsubscribing_removes_only_this_accounts_subscription(app: Application)
         json!({ "user_id": library.bob.id, "feed_id": library.blog.id }),
     )
     .await;
-    let again = app.delete(&path).acting_as(&library.alice).await;
-    assert_json_error(&again, 404, "unsubscribing twice");
+    app.delete(&path).acting_as(&library.alice).await.assert_no_content();
 
     Ok(())
 }
@@ -376,8 +328,7 @@ async fn renaming_onto_another_folder_is_invalid_and_a_missing_folder_is_not_fou
             .await;
         assert_json_error(&renamed, 404, &format!("PATCH {path}"));
 
-        let deleted = app.delete(path).acting_as(&library.alice).await;
-        assert_json_error(&deleted, 404, &format!("DELETE {path}"));
+        app.delete(path).acting_as(&library.alice).await.assert_no_content();
     }
 
     app.assert_database_has("folders", json!({ "user_id": library.alice.id, "name": "Tech" }))

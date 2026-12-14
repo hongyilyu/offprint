@@ -12,8 +12,6 @@ use laravel::task;
 use laravel::testing::prelude::*;
 use support::{assert_json_error, library, parser, rss};
 
-/// The browser API says what each state means: a failing feed says since when it has failed and when it
-/// last succeeded.
 #[laravel::test]
 async fn each_subscription_says_where_its_feeds_polling_stands(app: Application) -> laravel::Result<()> {
     app.freeze_second();
@@ -74,8 +72,6 @@ async fn each_subscription_says_where_its_feeds_polling_stands(app: Application)
     Ok(())
 }
 
-/// The reader is told a failure by its kind alone, in one fixed sentence each, and the feed keeps the
-/// full reason for the operator.
 #[laravel::test]
 async fn each_kind_of_failure_reaches_the_reader_as_its_fixed_sentence(app: Application) -> laravel::Result<()> {
     let library = library().await;
@@ -234,12 +230,8 @@ async fn fetch_now_refreshes_the_feed_while_the_reader_waits_and_answers_its_row
     Ok(())
 }
 
-/// Any refresh of a feed in the last minute, by any account or by the poller, holds "Fetch now" off for the
-/// rest of the minute.
 #[laravel::test]
-async fn fetch_now_within_a_minute_of_a_refresh_is_refused_with_when_to_try_again(
-    app: Application,
-) -> laravel::Result<()> {
+async fn fetch_now_within_a_minute_of_a_refresh_is_refused(app: Application) -> laravel::Result<()> {
     app.freeze_second();
     let library = library().await;
     let path = format!("/web-api/subscriptions/{}/refresh", library.blog.id);
@@ -254,16 +246,15 @@ async fn fetch_now_within_a_minute_of_a_refresh_is_refused_with_when_to_try_agai
     subscriptions::subscribe(library.bob.id, &FeedUrl::parse(&library.blog.url).unwrap(), None).await?;
     app.post(&path).acting_as(&library.alice).await.assert_ok();
 
-    for (waited, left, unit) in [(0, 60, "seconds"), (18, 42, "seconds"), (41, 1, "second")] {
+    for waited in [0, 18, 41] {
         app.travel(waited.seconds());
 
         app.post(&path)
             .acting_as(&library.bob)
             .await
             .assert_too_many_requests()
-            .assert_header("retry-after", &left.to_string())
             .assert_json(json!({
-                "message": format!("This feed was checked or asked for in the last 60 seconds. Try again in {left} {unit}.")
+                "message": "This feed was checked or asked for in the last minute. Try again in a minute."
             }));
     }
     assert_eq!(blog_fetches(), 1);
@@ -278,14 +269,12 @@ async fn fetch_now_within_a_minute_of_a_refresh_is_refused_with_when_to_try_agai
     app.post(&path)
         .acting_as(&library.alice)
         .await
-        .assert_too_many_requests()
-        .assert_header("retry-after", "60");
+        .assert_too_many_requests();
     assert_eq!(blog_fetches(), 3);
 
     Ok(())
 }
 
-/// A refresh that failed counts as a refresh: the minute runs from its end.
 #[laravel::test]
 async fn fetch_now_waits_a_minute_after_an_attempt_that_failed(app: Application) -> laravel::Result<()> {
     app.freeze_second();
@@ -302,15 +291,12 @@ async fn fetch_now_waits_a_minute_after_an_attempt_that_failed(app: Application)
     app.post(&path)
         .acting_as(&library.alice)
         .await
-        .assert_too_many_requests()
-        .assert_header("retry-after", "1");
+        .assert_too_many_requests();
     http.assert_sent_count(1);
 
     Ok(())
 }
 
-/// A reader's extra try at a failing feed, before the poller's next one, doesn't count as another failure
-/// in a row, so pressing "Fetch now" can't push the next try later for every account that reads the feed.
 #[laravel::test]
 async fn fetch_now_on_a_failing_feed_keeps_its_backoff(app: Application) -> laravel::Result<()> {
     app.freeze_second();
@@ -356,8 +342,6 @@ async fn fetch_now_on_a_failing_feed_keeps_its_backoff(app: Application) -> lara
     Ok(())
 }
 
-/// Only a refresh starts the minute, so a write to the feed's row that isn't one, such as an operator's
-/// title fix, doesn't hold "Fetch now" off.
 #[laravel::test]
 async fn fetch_now_isnt_held_off_by_a_write_that_isnt_a_refresh(app: Application) -> laravel::Result<()> {
     app.freeze_second();
@@ -384,9 +368,7 @@ async fn fetch_now_isnt_held_off_by_a_write_that_isnt_a_refresh(app: Application
 /// The test session takes the poller's lock as another process would. The request's own attempt runs on
 /// a connection of its own, so it finds the lock taken rather than waiting for the test's one connection.
 #[laravel::test]
-async fn fetch_now_while_another_refresh_holds_the_lock_queues_the_feed_and_answers_202(
-    app: Application,
-) -> laravel::Result<()> {
+async fn fetch_now_while_another_refresh_holds_the_lock_queues_the_feed(app: Application) -> laravel::Result<()> {
     app.freeze_second();
     let library = library().await;
     let later = laravel::now().timestamp() + 1.hour();
@@ -405,7 +387,7 @@ async fn fetch_now_while_another_refresh_holds_the_lock_queues_the_feed_and_answ
         .acting_as(&library.alice)
         .await;
 
-    queued.assert_status(202);
+    queued.assert_ok();
     queued.assert_nothing_reported();
     http.assert_nothing_sent();
     let row = queued.json();
@@ -450,20 +432,15 @@ async fn fetch_now_queues_a_fetched_feed_while_another_process_polls_and_a_secon
 
     let queued = app.post(&path).acting_as(&library.alice).await;
 
-    queued.assert_status(202);
+    queued.assert_ok();
     assert_eq!(queued.json()["status"], json!({ "state": "queued" }));
     assert_eq!(queued.json(), listed_row(&app, &library.alice, library.blog.id).await);
-    app.post(&path)
-        .acting_as(&library.bob)
-        .await
-        .assert_too_many_requests()
-        .assert_header("retry-after", "60");
+    app.post(&path).acting_as(&library.bob).await.assert_too_many_requests();
     http.assert_nothing_sent();
 
     Ok(())
 }
 
-/// A queued press at a failing feed says the next try is now.
 #[laravel::test]
 async fn fetch_now_queues_a_failing_feed_for_a_try_now(app: Application) -> laravel::Result<()> {
     app.freeze_second();
@@ -490,7 +467,7 @@ async fn fetch_now_queues_a_failing_feed_for_a_try_now(app: Application) -> lara
         .acting_as(&library.alice)
         .await;
 
-    queued.assert_status(202);
+    queued.assert_ok();
     let status = &queued.json()["status"];
     assert_eq!(status["state"], "failing");
     assert_eq!(status["retry_at"], json!(laravel::now().timestamp()));
@@ -498,8 +475,6 @@ async fn fetch_now_queues_a_failing_feed_for_a_try_now(app: Application) -> lara
     Ok(())
 }
 
-/// The tick runs a refresh a reader asked for before the feed's own schedule, as the reader's extra try:
-/// failing again keeps the feed's backoff, and either way the request is answered.
 #[laravel::test]
 async fn the_tick_runs_a_requested_refresh_without_counting_it_as_another_failure(
     app: Application,
@@ -549,7 +524,6 @@ async fn the_tick_runs_a_requested_refresh_without_counting_it_as_another_failur
     Ok(())
 }
 
-/// Two presses at once are admitted one at a time, so one refreshes the feed and the other waits.
 #[laravel::test]
 async fn two_presses_at_once_refresh_the_feed_once(app: Application) -> laravel::Result<()> {
     app.freeze_second();

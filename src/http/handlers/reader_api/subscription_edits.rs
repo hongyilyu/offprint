@@ -2,21 +2,25 @@ use laravel::prelude::*;
 
 use super::wire::{StreamId, label};
 use crate::actions::subscriptions::{self, Change, Filing, Retitle, SubscriptionTitle};
-use crate::http::reader_api::{Form, bad_request, ok};
+use crate::http::reader_api::{Form, ok};
 use crate::models::User;
 
 /// Unsubscribe from, rename or refile the feed in `s`, as `ac` says. NetNewsWire sends one `s` and at
-/// most one `t`; only the first of each is read.
+/// most one `t`; only the first of each is read. Unsubscribing from a feed the account doesn't subscribe
+/// to answers `OK`, which spares NetNewsWire an error when another device removed it first.
 pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let form = Form::of(&request);
     let Some(StreamId::Feed(feed_id)) = form.first("s").and_then(StreamId::parse) else {
-        return Ok(bad_request());
+        return Err(laravel::abort(400));
     };
 
     match form.first("ac") {
         Some("edit") => edit(&user, feed_id, &form).await,
-        Some("unsubscribe") => unsubscribe(&user, feed_id).await,
-        _ => Ok(bad_request()),
+        Some("unsubscribe") => {
+            subscriptions::unsubscribe(user.id, feed_id).await?;
+            Ok(ok())
+        }
+        _ => Err(laravel::abort(400)),
     }
 }
 
@@ -25,7 +29,7 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
 async fn edit(user: &User, feed_id: i64, form: &Form) -> laravel::Result<Response> {
     let (Some(title), Ok(leave), Ok(file)) = (title(form.first("t")), label(form.first("r")), label(form.first("a")))
     else {
-        return Ok(bad_request());
+        return Err(laravel::abort(400));
     };
     let change = Change {
         leave: leave.as_ref(),
@@ -34,17 +38,8 @@ async fn edit(user: &User, feed_id: i64, form: &Form) -> laravel::Result<Respons
 
     let retitle = title.as_ref().map_or(Retitle::Keep, Retitle::Own);
 
-    if !subscriptions::change(user.id, feed_id, retitle, &change).await? {
-        return Ok(bad_request());
-    }
-
-    Ok(ok())
-}
-
-/// Unsubscribe from the feed. One the account doesn't subscribe to is already gone, which spares
-/// NetNewsWire an error when another device removed it first.
-async fn unsubscribe(user: &User, feed_id: i64) -> laravel::Result<Response> {
-    subscriptions::unsubscribe(user.id, feed_id).await?;
+    let subscribed = subscriptions::change(user.id, feed_id, retitle, &change).await?;
+    laravel::abort_unless(subscribed, 400)?;
 
     Ok(ok())
 }

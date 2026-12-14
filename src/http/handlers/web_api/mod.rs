@@ -12,15 +12,8 @@ pub mod subscriptions;
 use laravel::validation::InvalidInput;
 
 use crate::actions::folders::FolderName;
-use crate::actions::subscriptions::{FeedUrl, SubscriptionTitle};
+use crate::actions::subscriptions::SubscriptionTitle;
 use crate::models::{Folder, Subscription};
-
-fn feed_url(field: &str, raw: &str) -> laravel::Result<FeedUrl> {
-    FeedUrl::parse(raw).ok_or_else(|| {
-        let refused = "Enter the address of a feed on the public web, starting with http:// or https://.";
-        InvalidInput::new().with(field, refused).into()
-    })
-}
 
 fn folder_name(field: &str, raw: &str) -> laravel::Result<FolderName> {
     FolderName::parse(raw).ok_or_else(|| {

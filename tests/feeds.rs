@@ -16,7 +16,6 @@ async fn a_feed_url_is_stored_once_including_its_query_string(app: Application) 
     Ok(())
 }
 
-/// A failing feed always says since when, and a healthy one says neither.
 #[laravel::test]
 async fn a_feed_is_failing_with_a_kind_only_since_a_time(_app: Application) -> laravel::Result<()> {
     let feed = Feed::factory().create().await?;

@@ -16,7 +16,7 @@ async fn the_account_password_signs_the_browser_in_and_out(app: Application) -> 
 
     let signed_in = browser_sign_in(&app, "  Alice@Example.org ", "browser password").await;
     signed_in.assert_authenticated_as(&user).assert_exact_json(json!({
-        "user": { "id": user.id, "name": "Alice", "email": "alice@example.org" }
+        "user": { "id": user.id, "email": "alice@example.org" }
     }));
 
     let session = app.get("/web-api/session").with_cookies_from(&signed_in).await;
@@ -29,15 +29,6 @@ async fn the_account_password_signs_the_browser_in_and_out(app: Application) -> 
     assert_json_error(&after, 401, "after signing out");
 
     Ok(())
-}
-
-#[laravel::test]
-async fn a_guest_gets_a_json_401_from_reading_or_ending_a_session(app: Application) {
-    for (method, path) in [("GET", "/web-api/session"), ("DELETE", "/web-api/session")] {
-        let response = app.request(method.parse().unwrap(), path).await;
-
-        assert_json_error(&response, 401, &format!("guest {method} {path}"));
-    }
 }
 
 #[laravel::test]
@@ -136,8 +127,6 @@ async fn the_browser_api_answers_in_json_whatever_the_client_accepts(app: Applic
     }
 }
 
-/// Signing in as another account on a browser that's signed in signs the first one out, remember cookie
-/// and all, so the browser never falls back to the first account once the second one's session ends.
 #[laravel::test]
 async fn signing_in_as_another_account_signs_the_first_one_out(app: Application) -> laravel::Result<()> {
     let alice = create!(User::factory() { email: "alice@example.org", password: "alice password" }).await?;
@@ -181,9 +170,6 @@ async fn signing_in_as_another_account_signs_the_first_one_out(app: Application)
     Ok(())
 }
 
-/// A browser tab names the account it was opened for in `X-Offprint-Account`; once another account signs
-/// in on the same browser, the tab's requests are refused before any handler runs instead of acting on the
-/// new account. Without the header nothing changes.
 #[laravel::test]
 async fn a_request_pinned_to_another_account_is_refused_before_it_runs(app: Application) -> laravel::Result<()> {
     let library = support::library().await;

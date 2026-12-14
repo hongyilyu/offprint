@@ -1,5 +1,6 @@
 import { Autocomplete } from '@base-ui/react/autocomplete';
 import { Dialog } from '@base-ui/react/dialog';
+import { Link } from '@tanstack/react-router';
 import { type ComponentProps, Fragment, type ReactNode, type RefObject, useEffect, useId, useState } from 'react';
 
 import { sameFolderName } from './library';
@@ -225,12 +226,7 @@ export function Destructive({
     );
 }
 
-/** Where notices stack at the top of the articles, in view while the page scrolls. */
-export function Notices({ children }: { children: ReactNode }) {
-    return <div className="sticky top-0 z-10">{children}</div>;
-}
-
-/** A line among the `Notices` that stays until it is dismissed. An `alert` is read out when it appears. A
+/** A line at the top of the articles that stays until it is dismissed. An `alert` is read out when it appears. A
  * `status` that is there when the page loads would not be, so it takes the keyboard once, which reads it by
  * the name its text gives it. When it goes while it holds the keyboard, the keyboard goes to the articles. */
 export function Notice({
@@ -265,6 +261,22 @@ export function Notice({
                 Dismiss
             </button>
         </div>
+    );
+}
+
+/** An address that leads nowhere: mistyped, or a feed or folder that is gone, here or in a native reader. */
+export function NotFound() {
+    return (
+        <PageMessage
+            title="There's no page here"
+            action={
+                <Link to="/" className={BUTTON}>
+                    Go to all articles
+                </Link>
+            }
+        >
+            The address may be mistyped, or the feed or folder may be gone.
+        </PageMessage>
     );
 }
 

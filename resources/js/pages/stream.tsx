@@ -1,5 +1,5 @@
 import { type InfiniteData, useInfiniteQuery, type UseInfiniteQueryResult } from '@tanstack/react-query';
-import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
+import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
 import { errorMessage, type Subscription } from '../api';
@@ -18,34 +18,14 @@ import {
     useShownEntries,
 } from '../queries';
 import { ALL, type Stream, streamKey } from '../stream';
-import { Button, BUTTON, PageMessage, Segmented } from '../ui';
+import { Button, BUTTON, NotFound, Segmented } from '../ui';
 
 const reader = getRouteApi('/reader');
-const MISSING = "This isn't in your library";
 
 export function StreamPage({ stream }: { stream: Stream }) {
     const library = useLoadedLibrary();
     const view = streamView(library, stream);
-    const title = view?.title ?? MISSING;
-
-    useEffect(() => {
-        document.title = `${title} - offprint`;
-    }, [title]);
-
-    if (!view) {
-        return (
-            <PageMessage
-                title={MISSING}
-                action={
-                    <Link to="/" search className={BUTTON}>
-                        Go to all articles
-                    </Link>
-                }
-            >
-                The feed or folder may have been removed here or in your reader.
-            </PageMessage>
-        );
-    }
+    if (!view) return <NotFound />;
 
     return <Articles key={streamKey(stream)} library={library} stream={stream} view={view} />;
 }
@@ -58,6 +38,10 @@ function Articles({ library, stream, view }: { library: Library; stream: Stream;
     const entries = useInfiniteQuery(entriesQuery(stream, unreadOnly));
     const markRead = useMarkStreamRead(stream);
     const [settingsOpen, setSettingsOpen] = useState(false);
+
+    useEffect(() => {
+        document.title = `${view.title} - offprint`;
+    }, [view.title]);
 
     const articles = useShownEntries(stream, unreadOnly, entries.data?.pages);
     const unread = view.unread ?? articles.filter(({ shown }) => !shown.is_read).length;

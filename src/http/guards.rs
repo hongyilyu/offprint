@@ -13,14 +13,12 @@ impl RequestGuard for GoogleLogin {
     type User = User;
 
     async fn user(&self, request: &Request) -> laravel::Result<Option<User>> {
-        match google_login_token(request) {
+        match request
+            .header("authorization")
+            .and_then(|header| header.strip_prefix("GoogleLogin auth="))
+        {
             Some(token) => app_passwords::user_for_token(token).await,
             None => Ok(None),
         }
     }
-}
-
-/// The token in the `Authorization: GoogleLogin auth=<token>` header both clients send.
-fn google_login_token(request: &Request) -> Option<&str> {
-    request.header("authorization")?.strip_prefix("GoogleLogin auth=")
 }

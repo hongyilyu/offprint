@@ -1,18 +1,10 @@
+mod support;
+
 use std::time::{Duration, Instant};
 
-use app::actions::feeds::parse::{ParsedFeed, parse};
-use laravel::time::Timestamp;
+use app::actions::feeds::parse::parse;
+use support::{now, parsed_body};
 use url::Url;
-
-fn now() -> Timestamp {
-    "2026-12-13T12:00:00Z".parse().unwrap()
-}
-
-fn parsed_body(body: &str, url: &str) -> ParsedFeed {
-    let url = Url::parse(url).unwrap();
-
-    parse(body.as_bytes(), None, &url, &url, now()).unwrap()
-}
 
 fn title(body: &[u8], charset: Option<&str>) -> Option<String> {
     let url = Url::parse("https://encoding.example.org/feed").unwrap();

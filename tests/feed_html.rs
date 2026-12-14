@@ -1,23 +1,6 @@
 mod support;
 
-use app::actions::feeds::parse::{ParsedFeed, parse};
-use laravel::time::Timestamp;
-use support::fixture;
-use url::Url;
-
-fn now() -> Timestamp {
-    "2026-12-13T12:00:00Z".parse().unwrap()
-}
-
-fn parsed(name: &str, url: &str) -> ParsedFeed {
-    parsed_body(&fixture(name), url)
-}
-
-fn parsed_body(body: &str, url: &str) -> ParsedFeed {
-    let url = Url::parse(url).unwrap();
-
-    parse(body.as_bytes(), None, &url, &url, now()).unwrap()
-}
+use support::{parsed, parsed_body};
 
 /// What the cleaner keeps of an article's body.
 fn cleaned(html: &str) -> String {

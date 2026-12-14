@@ -19,6 +19,7 @@ use url::Url;
 
 use self::outbound::{Fetched, MAX_BODY_BYTES, Validators};
 use self::parse::{ParsedEntry, ParsedFeed};
+use crate::actions::subscriptions::Listing;
 use crate::models::{Enclosure, FailureKind, Feed};
 
 /// The most feeds one poll refreshes.
@@ -28,7 +29,7 @@ const CONCURRENT_FETCHES: usize = 8;
 /// the refresh then finishes after the answer.
 const REQUEST_REFRESH_SECONDS: i64 = 10;
 /// How long after a refresh of a feed ends, or a reader asks for one, a reader may ask for another.
-pub const REFRESH_NOW_AFTER_SECONDS: i64 = 60;
+const REFRESH_NOW_AFTER_SECONDS: i64 = 60;
 /// The key of the advisory lock that lets one process at a time poll. Its bytes spell `offprint`.
 pub const POLLER_LOCK: i64 = 0x6f66_6670_7269_6e74;
 /// The most bytes one INSERT's rows carry, counting their entries' text and files' JSON and their
@@ -48,7 +49,7 @@ const MAX_ERROR_CHARS: usize = 500;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Status {
-    /// No refresh has started yet.
+    /// No refresh has ended yet.
     Waiting,
     /// The feed was fetched before, and its next refresh is due or someone asked for one, so the next
     /// tick runs it.
@@ -64,34 +65,20 @@ pub enum Status {
     Fetched { at: Timestamp },
 }
 
-/// A feed's polling columns, which say where its polling stands.
-#[derive(Debug, Clone, Copy)]
-pub struct Polling {
-    pub last_fetched_at: Option<Timestamp>,
-    pub next_fetch_at: Timestamp,
-    pub refresh_requested_at: Option<Timestamp>,
-    pub failure_kind: Option<FailureKind>,
-    pub failing_since: Option<Timestamp>,
-}
-
-impl Polling {
-    /// When the poller next tries the feed: on its schedule, or sooner when someone asked.
-    fn next_try(&self) -> Timestamp {
-        self.refresh_requested_at
-            .map_or(self.next_fetch_at, |asked| asked.min(self.next_fetch_at))
-    }
-}
-
 impl Status {
-    pub fn of(now: Timestamp, polling: &Polling) -> Self {
-        match (polling.failure_kind, polling.failing_since, polling.last_fetched_at) {
+    pub fn of(now: Timestamp, listing: &Listing) -> Self {
+        let next_try = listing
+            .refresh_requested_at
+            .map_or(listing.next_fetch_at, |asked| asked.min(listing.next_fetch_at));
+
+        match (listing.failure_kind, listing.failing_since, listing.last_fetched_at) {
             (Some(kind), Some(since), _) => Self::Failing {
                 error: sentence(kind),
-                retry_at: polling.next_try(),
+                retry_at: next_try,
                 since,
             },
             (_, _, None) => Self::Waiting,
-            (_, _, Some(_)) if polling.next_try() <= now => Self::Queued,
+            (_, _, Some(_)) if next_try <= now => Self::Queued,
             (_, _, Some(at)) => Self::Fetched { at },
         }
     }
@@ -185,65 +172,39 @@ fn wanted(now: Timestamp) -> db::Condition {
     Feed::next_fetch_at.le(now) | Feed::refresh_requested_at.is_not_null()
 }
 
-/// How a refresh a request asked for went.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InRequest {
-    /// It stored what the feed holds now.
-    Fetched,
-    /// It failed with this kind of failure, which the feed records.
-    Failed(FailureKind),
-    /// Another refresh held the poller's lock, so none started.
-    LockHeld,
-    /// It outlived the wait and finishes in its own task.
-    TimedOut,
-}
-
 /// Refresh one feed while a request from the account waits, at most `REQUEST_REFRESH_SECONDS`: for the
 /// first subscriber of a feed, so its first sync finds the feed's entries, or for a reader's "Fetch now".
 /// When another refresh holds the poller's lock none starts, and while this one holds it a tick skips its
-/// turn.
-pub async fn refresh_in_request(feed_id: i64) -> laravel::Result<InRequest> {
+/// turn. It answers the kind of failure the refresh ended with, if it ended within the wait with one.
+pub async fn refresh_in_request(feed_id: i64) -> laravel::Result<Option<FailureKind>> {
     // A task of its own, so the request ending first can't cut the refresh short...
     let refresh = task::spawn(async move {
         let Some(lock) = PollerLock::take().await? else {
-            return Ok(InRequest::LockHeld);
+            return Ok(None);
         };
         let feed = Feed::find(feed_id).await?.expect("feeds are never deleted");
         let refreshed = refresh(feed).await;
         lock.release().await?;
 
-        Ok(match refreshed {
-            Ok(()) => InRequest::Fetched,
-            Err(failure) => InRequest::Failed(failure.kind),
-        })
+        Ok(refreshed.err().map(|failure| failure.kind))
     });
 
     match task::timeout(REQUEST_REFRESH_SECONDS.seconds(), refresh).await {
         Ok(finished) => finished.map_err(laravel::Error::from)?,
-        Err(_) => Ok(InRequest::TimedOut),
+        Err(_) => Ok(None),
     }
 }
 
-/// What a reader's "Fetch now" did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RefreshNow {
-    /// The press was admitted, and its refresh went as it says. One that couldn't start stays asked for,
-    /// so the poller's next tick runs it, unless the running tick holding the lock refreshes the feed and
-    /// so answers the press.
-    Ran(InRequest),
-    /// A refresh of the feed ended, or a reader asked for one, less than a minute ago, so the reader waits
-    /// `seconds` more.
-    TooSoon { seconds: i64 },
-}
-
-/// Refresh a feed now, for a reader who asked, unless any refresh of it, the poller's or another
-/// account's, ended, or a reader asked for one, in the last minute.
+/// Refresh a feed now, for a reader who asked, and answer whether the press was admitted: it isn't when any
+/// refresh of it, the poller's or another account's, ended, or a reader asked for one, in the last minute.
+/// An admitted press whose refresh couldn't start or finish in time stays asked for, so the poller's next
+/// tick runs it, unless the running tick holding the lock refreshes the feed and so answers the press.
 ///
 /// Admitting the press records it in `refresh_requested_at` before anything runs, in one statement, so of
 /// two presses at once, from any process, the second waits on the feed's row and then finds the first's
 /// time. The next refresh to end clears it and answers the press: the request's own, or a running tick's,
 /// whose lock the request meets, so none starts.
-pub async fn refresh_now(feed_id: i64) -> laravel::Result<RefreshNow> {
+pub async fn refresh_now(feed_id: i64) -> laravel::Result<bool> {
     let now = laravel::now().timestamp();
     let opens = now - REFRESH_NOW_AFTER_SECONDS.seconds();
     let admitted = db::query!(
@@ -254,24 +215,11 @@ pub async fn refresh_now(feed_id: i64) -> laravel::Result<RefreshNow> {
     .update()
     .await?;
     if admitted == 0 {
-        return too_soon(feed_id, now).await;
+        return Ok(false);
     }
+    refresh_in_request(feed_id).await?;
 
-    Ok(RefreshNow::Ran(refresh_in_request(feed_id).await?))
-}
-
-async fn too_soon(feed_id: i64, now: Timestamp) -> laravel::Result<RefreshNow> {
-    let latest = db::query!("SELECT GREATEST(last_refresh_at, refresh_requested_at) FROM feeds WHERE id = {feed_id}")
-        .scalar::<Option<Timestamp>>()
-        .await?
-        .flatten()
-        .unwrap_or(now);
-    let opens_at = latest + REFRESH_NOW_AFTER_SECONDS.seconds();
-    let seconds = (opens_at.as_microsecond() - now.as_microsecond() + 999_999) / 1_000_000;
-
-    Ok(RefreshNow::TooSoon {
-        seconds: seconds.max(1),
-    })
+    Ok(true)
 }
 
 /// Fetch one feed and store what changed, or back it off, record why it couldn't be and log a warning
@@ -349,11 +297,11 @@ fn last_error(reason: &str) -> String {
 /// A transaction-level lock ends with its transaction, and dropping an uncommitted transaction
 /// discards its connection, so a refresh that fails or panics can't hand a held lock back to the pool.
 /// The transaction is on a connection of its own, so the refreshes commit independently of it.
-pub struct PollerLock(Transaction<'static>);
+struct PollerLock(Transaction<'static>);
 
 impl PollerLock {
     /// Take the lock, or `None` when another process holds it.
-    pub async fn take() -> laravel::Result<Option<Self>> {
+    async fn take() -> laravel::Result<Option<Self>> {
         let mut lock = db::default_connection()?.outside_transaction().begin().await?;
         let acquired = db::query!(lock, "SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
             .scalar::<bool>()
@@ -367,7 +315,7 @@ impl PollerLock {
         Ok(Some(Self(lock)))
     }
 
-    pub async fn release(self) -> laravel::Result<()> {
+    async fn release(self) -> laravel::Result<()> {
         self.0.rollback().await
     }
 }

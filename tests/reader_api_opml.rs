@@ -121,9 +121,7 @@ async fn import_files_feeds_in_the_folder_of_their_top_outline_and_skips_what_it
 }
 
 #[laravel::test]
-async fn import_refuses_what_isnt_an_opml_document_of_at_most_1000_feeds_and_10_mib(
-    app: Application,
-) -> laravel::Result<()> {
+async fn import_refuses_what_isnt_an_opml_document_of_at_most_1000_feeds(app: Application) -> laravel::Result<()> {
     let auth = sign_in(&app, &User::factory().create().await?).await;
 
     for (document, case) in [
@@ -170,16 +168,6 @@ async fn import_refuses_what_isnt_an_opml_document_of_at_most_1000_feeds_and_10_
 
     assert_ok_body(&import(&app, &auth, opml(&feeds(1_000))).await);
     app.assert_database_count("subscriptions", 1_000).await;
-
-    let padded = |bytes: usize| {
-        let document = opml(&feeds(1).replace("feed-0", "padded"));
-        format!("{document}<!--{}-->", "x".repeat(bytes - document.len() - 7))
-    };
-    let largest = padded(10 * 1024 * 1024);
-    assert_ok_body(&import(&app, &auth, largest).await);
-    let too_large = import(&app, &auth, padded(10 * 1024 * 1024 + 1)).await;
-    assert_eq!(too_large.status(), StatusCode::PAYLOAD_TOO_LARGE);
-    app.assert_database_count("subscriptions", 1_001).await;
 
     Ok(())
 }

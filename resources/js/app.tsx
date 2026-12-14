@@ -10,11 +10,7 @@ import { leaveNothingBehind } from './starting-over';
 
 applyStoredAccent();
 
-const container = document.getElementById('app');
-
-if (container) {
-    const root = createRoot(container);
-    root.render(<StrictMode>{createApp()}</StrictMode>);
-    // Unmounting takes the page's dialogs and typed fields with it, at once.
-    leaveNothingBehind(() => root.unmount());
-}
+const root = createRoot(document.getElementById('app')!);
+root.render(<StrictMode>{createApp()}</StrictMode>);
+// Unmounting takes the page's dialogs and typed fields with it, at once.
+leaveNothingBehind(() => root.unmount());

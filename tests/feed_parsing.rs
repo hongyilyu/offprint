@@ -1,25 +1,11 @@
 mod support;
 
-use app::actions::feeds::parse::{ParsedFeed, parse};
+use app::actions::feeds::parse::parse;
 use app::models::Enclosure;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use support::fixture;
+use support::{now, parsed, parsed_body};
 use url::Url;
-
-fn now() -> Timestamp {
-    "2026-12-13T12:00:00Z".parse().unwrap()
-}
-
-fn parsed(name: &str, url: &str) -> ParsedFeed {
-    parsed_body(&fixture(name), url)
-}
-
-fn parsed_body(body: &str, url: &str) -> ParsedFeed {
-    let url = Url::parse(url).unwrap();
-
-    parse(body.as_bytes(), None, &url, &url, now()).unwrap()
-}
 
 fn at(time: &str) -> Option<Timestamp> {
     Some(time.parse().unwrap())

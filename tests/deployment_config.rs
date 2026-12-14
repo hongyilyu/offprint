@@ -95,7 +95,6 @@ fn a_production_server_refuses_to_start_without_a_key_a_url_or_a_database() {
     }
 }
 
-/// The framework's own advice, `cargo run -- key:generate`, works in neither the image nor on Railway.
 #[test]
 fn a_server_refuses_a_key_it_could_not_encrypt_with_says_how_to_make_one_and_never_prints_it() {
     // `openssl rand -base64 32` without the `base64:` prefix is 44 bytes, not 32...

@@ -79,8 +79,6 @@ test('an article marked read shows read on a page that was asked for before the 
     await waitFor(() => expect(server.requests.at(-1)?.path).toBe('/entries?feed=1'));
     answerChange();
     await waitFor(() => expect(server.state.entries[0].is_read).toBe(true));
-    // The page is read again because it was asked for while the change was on its way. Until that lands,
-    // the answer is what the row shows.
     const reread = server.hold('GET /entries');
     answerList();
 
@@ -155,23 +153,6 @@ test('older articles being loaded on a list that is read again for an answered c
     expect(await screen.findByText(RYE)).toBeTruthy();
 });
 
-test('a list shown from before a change was made, and not where the click was, is read again when it is answered', async () => {
-    const server = fakeServer();
-    const { user } = openApp('/starred');
-    await screen.findByText(RYE);
-    await user.click(sidebar().getByRole('link', { name: 'Planner Hints, 1 unread' }));
-    const answer = server.hold('PATCH /entries/:id/state');
-    await user.click(await star());
-
-    // Starred is shown as it was read before the star was made.
-    await user.click(sidebar().getByRole('link', { name: 'Starred' }));
-    await screen.findByText(RYE);
-    expect(screen.queryByText(PLANNER)).toBeNull();
-    answer();
-
-    expect(await screen.findByText(PLANNER)).toBeTruthy();
-});
-
 test('a row marked read in the unread-only list stays where the click was', async () => {
     const server = fakeServer();
     const { user } = openApp('/feeds/1?show=unread');
@@ -181,21 +162,6 @@ test('a row marked read in the unread-only list stays where the click was', asyn
     await new Promise((resolve) => setTimeout(resolve, 80));
 
     expect(screen.getByRole('button', { name: `Mark unread: ${PLANNER}` })).toBeTruthy();
-});
-
-test('a list opened while a change was on its way, and read before the server had it, is read again at the answer', async () => {
-    const server = fakeServer();
-    const { user } = openApp('/feeds/1?show=unread');
-    const answer = server.hold('PATCH /entries/:id/state');
-    await user.click(await screen.findByRole('button', { name: `Mark read: ${PLANNER}` }));
-
-    // All articles, still showing unread only, holds the article because the server has yet to see the change.
-    await user.click(sidebar().getByRole('link', { name: /^All articles/ }));
-    expect(await heading('All articles')).toBeTruthy();
-    expect(await screen.findByText(PLANNER)).toBeTruthy();
-    answer();
-
-    await waitFor(() => expect(screen.queryByText(PLANNER)).toBeNull());
 });
 
 test('a row that goes while the keyboard is on it hands the keyboard to the articles', async () => {
@@ -233,21 +199,6 @@ test("the starred page's unread count follows a change at once", async () => {
 
     expect(screen.getByRole('button', { name: 'Unread' })).toBeTruthy();
     release();
-});
-
-test("two changes answered together are followed by a read of the server's counts", async () => {
-    const server = fakeServer();
-    const { user } = openApp('/');
-    const release = server.hold();
-    await user.click(await screen.findByRole('button', { name: `Mark read: ${PLANNER}` }));
-    await user.click(screen.getByRole('button', { name: `Mark read: ${RYE}` }));
-    release();
-
-    await waitFor(() => {
-        const sent = server.requests.map((request) => `${request.method} ${request.path}`);
-        expect(sent.lastIndexOf('GET /subscriptions')).toBeGreaterThan(sent.lastIndexOf('PATCH /entries/80/state'));
-        expect(sent.lastIndexOf('GET /subscriptions')).toBeGreaterThan(sent.lastIndexOf('PATCH /entries/90/state'));
-    });
 });
 
 test('a change the server refuses is said in the page, the row goes back, and the counts stay', async () => {

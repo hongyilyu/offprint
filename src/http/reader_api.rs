@@ -55,7 +55,3 @@ pub fn text(status: StatusCode, body: impl Into<String>) -> Response {
 pub fn ok() -> Response {
     text(StatusCode::OK, "OK")
 }
-
-pub fn bad_request() -> Response {
-    text(StatusCode::BAD_REQUEST, "Bad Request!")
-}

@@ -6,6 +6,8 @@ import type { Entry, FeedStatus, Subscription } from '../api';
  * do, for one account at a time. */
 
 type Feed = Omit<Subscription, 'unread'>;
+/** An article as the server stores it, with the feed it came from, which a list leaves out. */
+type StoredEntry = Entry & { feed_id: number };
 /** `madeFor` is the account the request names, as the page's `X-Offprint-Account` header gives it. */
 type Sent = { method: string; path: string; body: Record<string, unknown>; madeFor: string | null };
 type Answer = [status: number, body?: unknown];
@@ -18,20 +20,18 @@ function feed(id: number, title: string, folder: string | null, status: FeedStat
         feed_id: id,
         title,
         url: `https://feeds.test/${id}.xml`,
-        site_url: `https://feeds.test/${id}/`,
         folder,
         status,
     };
 }
 
-function entry(id: number, feedId: number, title: string, state: Partial<Entry> = {}): Entry {
+function entry(id: number, feedId: number, title: string, state: Partial<Entry> = {}): StoredEntry {
     return {
         id,
         feed_id: feedId,
         feed_title: '',
         title,
         url: `https://feeds.test/posts/${id}`,
-        author: null,
         published_at: null,
         first_seen_at: new Date(Date.parse(AS_OF) - (100 - id) * 3_600_000).toISOString(),
         is_read: false,
@@ -49,7 +49,7 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
         signedIn,
         /** While true, "Fetch now" is put off to the next poll, as when another refresh holds the lock. */
         pollerBusy: false,
-        user: { id: 1, name: 'Alice', email: 'alice@example.org' },
+        user: { id: 1, email: 'alice@example.org' },
         folders: ['Systems', 'Empty'],
         feeds: [
             feed(1, 'Planner Hints', 'Systems'),
@@ -75,7 +75,7 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
     type Gate = { route: string | null; seen: boolean; open: Promise<void> };
     const gates = new Set<Gate>();
 
-    const unread = (keep: (item: Entry) => boolean) =>
+    const unread = (keep: (item: StoredEntry) => boolean) =>
         state.entries.filter((item) => keep(item) && !item.is_read).length;
     const feedsIn = (folder: string) =>
         state.feeds.filter((item) => item.folder === folder).map((item) => item.feed_id);
@@ -83,11 +83,11 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
         ...item,
         unread: unread((other) => other.feed_id === item.feed_id),
     });
-    const listed = (item: Entry): Entry => ({
+    const listed = ({ feed_id, ...item }: StoredEntry): Entry => ({
         ...item,
-        feed_title: state.feeds.find((other) => other.feed_id === item.feed_id)?.title ?? '',
+        feed_title: state.feeds.find((other) => other.feed_id === feed_id)?.title ?? '',
     });
-    const selected = (fields: Record<string, unknown>) => (item: Entry) =>
+    const selected = (fields: Record<string, unknown>) => (item: StoredEntry) =>
         (fields.feed === undefined || item.feed_id === Number(fields.feed)) &&
         (typeof fields.folder !== 'string' || feedsIn(fields.folder).includes(item.feed_id)) &&
         (!fields.starred || item.is_starred);
@@ -133,13 +133,12 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
                         'Enter the address of a feed on the public web, starting with http:// or https://.',
                     );
                 }
-                const folder = body.folder === null || body.folder === undefined ? null : folderName(body.folder);
-                if (typeof body.folder === 'string' && !folder) return refusal('folder', FOLDER_NAME);
+                const folder = body.folder === null ? null : folderName(body.folder);
                 if (folder) file(folder);
                 const added = { ...feed(state.feeds.length + 1, address, folder, { state: 'waiting' }), url: address };
                 state.feeds.push(added);
                 published.set(added.feed_id, added.title);
-                return [201, { feed_id: added.feed_id, title: added.title }];
+                return [201, { feed_id: added.feed_id }];
             }
             case 'PATCH /subscriptions/:id': {
                 const changed = state.feeds.find((item) => item.feed_id === Number(id));
@@ -156,7 +155,6 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
                 return [204];
             }
             case 'DELETE /subscriptions/:id':
-                if (!state.feeds.some((item) => item.feed_id === Number(id))) return notFound;
                 state.feeds = state.feeds.filter((item) => item.feed_id !== Number(id));
                 state.entries = state.entries.filter((item) => item.feed_id !== Number(id));
                 return [204];
@@ -164,7 +162,7 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
                 const refreshed = state.feeds.find((item) => item.feed_id === Number(id));
                 if (!refreshed) return notFound;
                 refreshed.status = state.pollerBusy ? { state: 'queued' } : { state: 'fetched', at: AS_OF };
-                return [state.pollerBusy ? 202 : 200, subscription(refreshed)];
+                return [200, subscription(refreshed)];
             }
             case 'GET /folders':
                 return [
@@ -179,7 +177,6 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
                 const from = decodeURIComponent(id);
                 const to = folderName(body.name);
                 if (!to) return refusal('name', FOLDER_NAME);
-                if (!state.folders.includes(from)) return notFound;
                 if (to !== from && state.folders.includes(to))
                     return refusal('name', 'You already have a folder with this name.');
                 state.folders = state.folders.map((name) => (name === from ? to : name));
@@ -188,7 +185,6 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
             }
             case 'DELETE /folders/:id': {
                 const removed = decodeURIComponent(id);
-                if (!state.folders.includes(removed)) return notFound;
                 state.folders = state.folders.filter((name) => name !== removed);
                 for (const item of state.feeds) if (item.folder === removed) item.folder = null;
                 return [204];
@@ -213,12 +209,6 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
                 return [200, listed(changed)];
             }
             case 'POST /stream-reads':
-                if (
-                    [body.feed !== undefined, body.folder !== undefined, body.starred, body.all].filter(Boolean)
-                        .length !== 1
-                ) {
-                    return refusal('all', 'Name one stream to mark read: a feed, a folder, the starred page, or all.');
-                }
                 for (const item of state.entries.filter(selected(body))) {
                     if (item.first_seen_at <= String(body.cutoff)) item.is_read = true;
                 }

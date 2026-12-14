@@ -1,34 +1,11 @@
 mod support;
 
-use app::models::{Entry, Feed, Subscription, User};
-use laravel::db;
+use app::models::{Subscription, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use laravel::time::Timestamp;
 use support::{
-    READ, ReaderRequest, STARRED, action_token, assert_ok_body, entries, library, long_id, set_state, sign_in,
+    READ, ReaderRequest, STARRED, State, action_token, assert_ok_body, library, long_id, set_state, sign_in, state,
 };
-
-#[derive(Debug, PartialEq, Eq, db::FromRow)]
-struct State {
-    is_read: bool,
-    is_starred: bool,
-}
-
-async fn state(user: &User, entry: &Entry) -> Option<State> {
-    db::query!("SELECT is_read, is_starred FROM entry_states WHERE user_id = {user.id} AND entry_id = {entry.id}")
-        .select_one_as()
-        .await
-        .unwrap()
-}
-
-async fn starred_at(user: &User, entry: &Entry) -> Option<Timestamp> {
-    db::query!("SELECT starred_at FROM entry_states WHERE user_id = {user.id} AND entry_id = {entry.id}")
-        .scalar::<Option<Timestamp>>()
-        .await
-        .unwrap()
-        .flatten()
-}
 
 const fn stored_state(is_read: bool, is_starred: bool) -> Option<State> {
     Some(State { is_read, is_starred })
@@ -59,7 +36,7 @@ async fn edit_tag_marks_read_unread_starred_and_unstarred(app: Application) -> l
 }
 
 #[laravel::test]
-async fn marking_read_keeps_a_star_and_starring_records_when(app: Application) -> laravel::Result<()> {
+async fn marking_read_keeps_a_star(app: Application) -> laravel::Result<()> {
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;
     let t = action_token(&app, &auth).await;
@@ -69,21 +46,13 @@ async fn marking_read_keeps_a_star_and_starring_records_when(app: Application) -
     edit(format!("T={t}&i={}&a={STARRED}", long_id(item.id)))
         .await
         .assert_ok();
-    let first_starred = starred_at(&lib.alice, item).await.unwrap();
     edit(format!("T={t}&i={}&a={READ}", long_id(item.id))).await.assert_ok();
-    app.travel(5.minutes());
-    edit(format!("T={t}&i={}&a={STARRED}", long_id(item.id)))
-        .await
-        .assert_ok();
-
     assert_eq!(state(&lib.alice, item).await, stored_state(true, true));
-    assert_eq!(starred_at(&lib.alice, item).await, Some(first_starred));
 
     edit(format!("T={t}&i={}&r={STARRED}", long_id(item.id)))
         .await
         .assert_ok();
     assert_eq!(state(&lib.alice, item).await, stored_state(true, false));
-    assert_eq!(starred_at(&lib.alice, item).await, None);
 
     Ok(())
 }
@@ -242,16 +211,12 @@ async fn marking_a_feed_read_covers_every_entry_so_far_for_this_account_only(app
     Ok(())
 }
 
+/// Which entries each stream marks is in reader_api_agreement.rs; these are the streams that mark none.
 #[laravel::test]
-async fn marking_folder_starred_and_reading_list_streams_read(app: Application) -> laravel::Result<()> {
+async fn marking_a_stream_the_account_cant_see_changes_nothing_and_junk_is_refused(
+    app: Application,
+) -> laravel::Result<()> {
     let lib = library().await;
-    let other = Feed::factory().create().await?;
-    create!(Subscription {
-        user: &lib.alice,
-        feed: &other
-    })
-    .await?;
-    let loose = entries(&other, 1).await.remove(0);
     let auth = sign_in(&app, &lib.alice).await;
     let t = action_token(&app, &auth).await;
     let mark = async |stream: &str| {
@@ -261,21 +226,9 @@ async fn marking_folder_starred_and_reading_list_streams_read(app: Application) 
             .await
     };
 
-    assert_ok_body(&mark(STARRED).await);
-    assert_eq!(state(&lib.alice, &lib.items[4]).await, stored_state(true, true));
-    assert_eq!(state(&lib.alice, &lib.items[0]).await, None);
-
     assert_ok_body(&mark("user/-/label/Nope").await);
     assert_ok_body(&mark(&format!("feed/{}", lib.bob_feed.id)).await);
     assert_eq!(state(&lib.alice, &lib.items[0]).await, None);
-    assert_eq!(state(&lib.bob, &lib.bob_items[0]).await, None);
-
-    assert_ok_body(&mark("user/-/label/Tech").await);
-    assert_eq!(state(&lib.alice, &lib.items[0]).await, stored_state(true, false));
-    assert_eq!(state(&lib.alice, &loose).await, None);
-
-    assert_ok_body(&mark("user/-/state/com.google/reading-list").await);
-    assert_eq!(state(&lib.alice, &loose).await, stored_state(true, false));
     assert_eq!(state(&lib.bob, &lib.bob_items[0]).await, None);
 
     for junk in [
@@ -287,7 +240,6 @@ async fn marking_folder_starred_and_reading_list_streams_read(app: Application) 
     ] {
         let response = mark(junk).await;
         response.assert_bad_request();
-        assert_eq!(response.text(), "Bad Request!");
     }
     app.post("/reader/api/0/mark-all-as-read")
         .reader(&auth)

@@ -15,8 +15,7 @@
 
 Everything runs on a private network. Only the app port is published, on 127.0.0.1, and the database isn't.
 The run removes the containers, the network and the volume it created, and nothing else, when it ends, fails,
-or stops on SIGTERM, SIGHUP or SIGINT, also when SIGHUP comes from a terminal that has gone; a signal after
-teardown sets its ignores is ignored. The database's volume is unnamed, so a run never mounts or removes an
+or stops on SIGTERM, SIGHUP or SIGINT. The database's volume is unnamed, so a run never mounts or removes an
 existing one. Each container, the network and the volume carry the label `offprint.acceptance=<prefix>`, and
 the run prints its prefix first, so what a run killed with SIGKILL left behind is listed by
 `docker ps -a --filter label=offprint.acceptance=<prefix>` and the same filter on `docker volume ls` and
@@ -467,8 +466,7 @@ def one_off(suffix, *args, stderr=False):
 
 
 def teardown():
-    # Ignored rather than handled, so a second signal after this can't cut the removals short. The docker commands run
-    # in their own session, so a signal sent to this process group or a terminal's hangup doesn't reach them.
+    # Ignored rather than handled, so a second signal after this can't cut the removals short.
     for stop in STOPS:
         signal.signal(stop, signal.SIG_IGN)
     for kind, made in reversed(CREATED):

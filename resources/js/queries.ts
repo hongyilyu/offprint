@@ -30,23 +30,28 @@ import {
     type AskedPage,
     type ConfirmedEntries,
     type EntryChange,
+    nextMoment,
     type ShownEntry,
     shownEntries,
 } from './entry-changes';
 import type { Library } from './library';
-import { nextMoment } from './moments';
 import { type Stream, streamKey } from './stream';
 
 const LIBRARY_REFRESH_MS = 60_000;
-const SESSION = ['session'] as const;
 const ENTRIES = ['entries'] as const;
 const ENTRY_STATE = ['entry-state'] as const;
 
 // Who is signed in doesn't go stale with time. It is asked again each time the page is shown again, which is
-// when another tab may have changed it.
+// when another tab may have changed it. The page's requests are pinned to the account it names, and the server
+// refuses a pinned request from any other, so the pin never changes. It stays when the session ends: a page that
+// is leaving, or that a browser shows again after it left, must not make a request as whoever is signed in by then.
 export const sessionQuery = queryOptions({
-    queryKey: SESSION,
-    queryFn: api.session,
+    queryKey: ['session'],
+    queryFn: async () => {
+        const session = await api.session();
+        pinAccount(session.user.id);
+        return session;
+    },
     staleTime: Infinity,
     refetchOnWindowFocus: 'always',
     retry: false,
@@ -103,32 +108,6 @@ export function entriesQuery(stream: Stream, unreadOnly: boolean) {
     });
 }
 
-const NOTHING_CONFIRMED: ConfirmedEntries = {};
-
-const CONFIRMED = ['confirmed'] as const;
-
-/** What the server has confirmed to this page about each article changed here, with when it answered.
- *
- * A list can be asked for before the server sees a change and arrive after the change is confirmed. The
- * cache can't restart every such read: a first read isn't restarted, and restarting a load of older articles
- * throws those articles away. So no read is stopped or restarted for a change. Each page says when it was
- * asked for, each confirmed change says when it was answered, and the later of the two is what a row shows,
- * as `entry-changes.ts` works out.
- *
- * Kept in the cache so it is watched like any other data and emptied with it. Nothing fetches it, and a fetch
- * would give back what it holds. */
-const confirmedQuery = queryOptions({
-    queryKey: CONFIRMED,
-    queryFn: ({ client }) => client.getQueryData<ConfirmedEntries>(CONFIRMED) ?? NOTHING_CONFIRMED,
-    initialData: NOTHING_CONFIRMED,
-    staleTime: Infinity,
-    gcTime: Infinity,
-});
-
-function confirm(client: QueryClient, change: (confirmed: ConfirmedEntries) => ConfirmedEntries) {
-    client.setQueryData(confirmedQuery.queryKey, (confirmed) => change(confirmed ?? NOTHING_CONFIRMED));
-}
-
 /** A change made from a row or a toolbar has no form to show its failure in, so it names the sentence the
  * page shows instead. */
 declare module '@tanstack/react-query' {
@@ -143,12 +122,15 @@ type Refusals = { sessionEnded: () => void; accountChanged: () => void };
  * request is refused as signed out, because it signed out in another tab or its session ran out.
  * `accountChanged` runs when a request is refused because another account signed in from another tab. Both
  * are expected to start the page over. */
-export function createQueryClient(onRefusal: Refusals): QueryClient {
+export function createQueryClient({ sessionEnded, accountChanged }: Refusals): QueryClient {
+    // Only a page that had a session can lose it. One signed out from the start is sent to sign in by its route.
+    const refused = (error: Error) => {
+        if (isSignedOut(error) && client.getQueryData(sessionQuery.queryKey)) sessionEnded();
+        if (isOtherAccount(error)) accountChanged();
+    };
     const client: QueryClient = new QueryClient({
-        queryCache: new QueryCache({
-            onError: (error) => account.refused(error),
-        }),
-        mutationCache: new MutationCache({ onError: (error) => account.refused(error) }),
+        queryCache: new QueryCache({ onError: refused }),
+        mutationCache: new MutationCache({ onError: refused }),
         defaultOptions: {
             queries: {
                 staleTime: 20_000,
@@ -156,43 +138,22 @@ export function createQueryClient(onRefusal: Refusals): QueryClient {
             },
         },
     });
-    const account = followAccount(client, onRefusal);
     followArticleChanges(client);
 
     return client;
 }
 
-/** Pin the page's requests to whoever the session first names, for as long as the page lives. A page is
- * drawn for one account, and starts over for the next. Returns what to do when a request is refused. */
-function followAccount(
-    client: QueryClient,
-    { sessionEnded, accountChanged }: Refusals,
-): { refused: (error: Error) => void } {
-    let account: number | null = null;
-    client.getQueryCache().subscribe((event) => {
-        if (account !== null || event.query.queryKey[0] !== SESSION[0]) return;
-        // Only the first account is pinned, and the pin stays when the session ends. A page that is leaving,
-        // or that a browser shows again after it left, must not make a request as whoever is signed in by then.
-        account = client.getQueryData(sessionQuery.queryKey)?.user.id ?? null;
-        pinAccount(account);
-    });
+/** What the server answered to a change to an article: the article as it now stands, and the moment it came. */
+type Answer = { entry: Entry; at: number };
 
-    return {
-        refused(error) {
-            if (isSignedOut(error) && account !== null) sessionEnded();
-            if (isOtherAccount(error)) accountChanged();
-        },
-    };
-}
-
-/** What a mutation under `ENTRY_STATE` carries: the change, and once answered the article as the server has
- * it. The mutation cache's types say neither. */
+/** What a mutation under `ENTRY_STATE` carries: the change, and once answered the server's answer. The
+ * mutation cache's types say neither. */
 function entryChange(mutation: Mutation): EntryChange {
     return mutation.state.variables as EntryChange;
 }
 
-function answeredEntry(mutation: Mutation): Entry {
-    return mutation.state.data as Entry;
+function answer(mutation: Mutation): Answer {
+    return mutation.state.data as Answer;
 }
 
 /** What follows each step of a change to an article, in one place. */
@@ -201,10 +162,7 @@ function followArticleChanges(client: QueryClient) {
         if (event.type !== 'updated' || event.mutation.options.mutationKey?.[0] !== ENTRY_STATE[0]) return;
         const step = event.action.type;
 
-        // This runs in the step that takes the change out of those still on their way, so a row never shows it
-        // twice or not at all.
-        if (step === 'success')
-            articleChangeAnswered(client, entryChange(event.mutation), answeredEntry(event.mutation));
+        if (step === 'success') articleChangeAnswered(client, entryChange(event.mutation));
         // A refused change may mean the article is gone, so the lists are due a re-read.
         if (step === 'error') void client.invalidateQueries({ queryKey: ENTRIES }, { cancelRefetch: false });
         // The counts are the server's, read again once the last change in flight is answered.
@@ -213,13 +171,7 @@ function followArticleChanges(client: QueryClient) {
     });
 }
 
-/** The server answered a change to an article with the article as it now stands. */
-function articleChangeAnswered(client: QueryClient, made: EntryChange, saved: Entry) {
-    const at = nextMoment();
-    confirm(client, (confirmed) => ({
-        ...confirmed,
-        [saved.id]: { is_read: saved.is_read, is_starred: saved.is_starred, at },
-    }));
+function articleChangeAnswered(client: QueryClient, made: EntryChange) {
     // The article may now belong in a list that lacks it, or not belong in one that holds it. Every list is
     // due a re-read the next time it is opened. The list the change was made from keeps its rows, so the
     // clicked row stays under the pointer. Another list on screen has no clicked row, so it is read again now,
@@ -284,11 +236,25 @@ function usePendingEntryChanges(): EntryChange[] {
     return useMutationState({ filters: { mutationKey: ENTRY_STATE, status: 'pending' }, select: entryChange });
 }
 
+/** The server's latest answer about each article changed here, with the moment it came.
+ *
+ * A list can be asked for before the server sees a change and arrive after the change is answered. The cache
+ * can't restart every such read: a first read isn't restarted, and restarting a load of older articles throws
+ * those articles away. So no read is stopped or restarted for a change. Each page says when it was asked for,
+ * each answer says when it came, and the later of the two is what a row shows, as `entry-changes.ts` works out. */
+function useConfirmedEntries(): ConfirmedEntries {
+    const answers = useMutationState({ filters: { mutationKey: ENTRY_STATE, status: 'success' }, select: answer });
+
+    return Object.fromEntries(
+        answers.map(({ entry, at }) => [entry.id, { is_read: entry.is_read, is_starred: entry.is_starred, at }]),
+    );
+}
+
 /** A stream's loaded articles as the page shows them. */
 export function useShownEntries(stream: Stream, unreadOnly: boolean, pages: AskedPage[] | undefined): ShownEntry[] {
     const list = hashKey(entriesQuery(stream, unreadOnly).queryKey);
 
-    return shownEntries(list, pages ?? [], useQuery(confirmedQuery).data, usePendingEntryChanges());
+    return shownEntries(list, pages ?? [], useConfirmedEntries(), usePendingEntryChanges());
 }
 
 /** Mark one article read or unread, or star or unstar it, from a row `useShownEntries` gave. Changes to one
@@ -298,7 +264,12 @@ export function useChangeEntryState({ list, shown }: ShownEntry): (change: State
     const { mutate } = useMutation({
         mutationKey: ENTRY_STATE,
         scope: { id: `entry-${shown.id}` },
-        mutationFn: ({ entryId, change }: EntryChange) => api.changeState(entryId, change),
+        mutationFn: async ({ entryId, change }: EntryChange): Promise<Answer> => {
+            const entry = await api.changeState(entryId, change);
+            return { entry, at: nextMoment() };
+        },
+        // A row shows the answer over a page asked for before it for as long as the page is open.
+        gcTime: Infinity,
         meta: { failure: "That change wasn't saved." },
     });
 
@@ -340,21 +311,12 @@ export function useRefreshFeed(feedId: number) {
     });
 }
 
-/** Rename a feed or move it. Its row changes as soon as the server accepts, except for a name given back to
- * the publisher, which the read that follows brings. */
 export function useChangeSubscription(feedId: number) {
     const client = useQueryClient();
 
     return useMutation({
         mutationFn: (change: SubscriptionChange) => api.changeSubscription(feedId, change),
-        onSuccess: (_, { title, ...moved }) => {
-            editSubscriptions(client, (subscription) =>
-                subscription.feed_id === feedId
-                    ? { ...subscription, ...moved, title: title ?? subscription.title }
-                    : subscription,
-            );
-            void refreshEverything(client);
-        },
+        onSuccess: () => void refreshEverything(client),
     });
 }
 

@@ -4,7 +4,6 @@ import {
     createRoute,
     createRouter,
     type ErrorComponentProps,
-    Link,
     Outlet,
     redirect,
     type RouterHistory,
@@ -18,7 +17,7 @@ import { ReaderLayout } from './pages/reader-layout';
 import { StreamPage } from './pages/stream';
 import { sessionQuery } from './queries';
 import { ALL, STARRED } from './stream';
-import { Button, BUTTON, PageMessage } from './ui';
+import { Button, BUTTON, NotFound, PageMessage } from './ui';
 
 /** Whether an account is signed in. Any failure other than "signed out" is left to the error page. */
 async function signedIn(client: QueryClient): Promise<boolean> {
@@ -90,21 +89,6 @@ const folderRoute = createRoute({
         return <StreamPage stream={{ kind: 'folder', name: folderRoute.useParams().name }} />;
     },
 });
-
-function NotFound() {
-    return (
-        <PageMessage
-            title="There's no page here"
-            action={
-                <Link to="/" className={BUTTON}>
-                    Go to all articles
-                </Link>
-            }
-        >
-            The address may be mistyped, or the feed or folder may be gone.
-        </PageMessage>
-    );
-}
 
 function Failed({ error }: ErrorComponentProps) {
     const router = useRouter();

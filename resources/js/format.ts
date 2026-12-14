@@ -70,11 +70,9 @@ export function describeStatus(status: FeedStatus, now = Date.now()): string {
     }
 }
 
-/** The server's reason as a sentence of its own. */
+/** The server's reason, a lowercase clause, as a sentence of its own. */
 function sentence(text: string): string {
-    const capitalized = text.charAt(0).toUpperCase() + text.slice(1);
-
-    return /[.!?]$/.test(capitalized) ? capitalized : `${capitalized}.`;
+    return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
 }
 
 export function plural(count: number, noun: string): string {

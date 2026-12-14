@@ -156,7 +156,7 @@ Each minute that refreshes at least one feed logs one `info` line, such as `Poll
 - App passwords are 32 random characters, and offprint stores only their SHA-256 hashes. Browser passwords are hashed with bcrypt. Failed browser sign-ins are limited to 5 a minute per account and client address; app passwords are too long to guess, so ClientLogin needs no limit.
 - Each account sees and changes only the articles of feeds it subscribes to.
 - The server fetches only public HTTP and HTTPS addresses, checked again after every redirect and DNS lookup, and it reads at most 10 MiB per feed with a 30-second limit. It never fetches private, loopback or link-local addresses, so a subscription can't reach your internal network.
-- Feed HTML is sanitized when it's stored, so native clients receive only sanitized HTML. The web reader's API sends no article HTML, only titles, authors and links, and the reader's page may run only its own scripts.
+- Feed HTML is sanitized when it's stored, so native clients receive only sanitized HTML. The web reader's API sends no article HTML, only titles and links, and the reader's page may run only its own scripts.
 - The image runs as an unprivileged user and holds no secrets. Pass them as environment variables.
 
 ## Known client limitations

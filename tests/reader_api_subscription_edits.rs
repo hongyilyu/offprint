@@ -227,20 +227,8 @@ async fn a_late_subscriber_starts_with_only_the_last_weeks_entries_unread(app: A
 async fn quickadd_refuses_urls_that_are_not_public_web_feeds(app: Application) -> laravel::Result<()> {
     let alice = User::factory().create().await?;
     let client = Client::new(&app, &alice).await;
-    let long = format!("https:%2F%2Fexample.org%2F{}", "a".repeat(2_048));
 
-    for url in [
-        "ftp:%2F%2Fexample.org%2Ffeed.xml",
-        "file:%2F%2F%2Fetc%2Fpasswd",
-        "http:%2F%2F127.0.0.1:8000%2Ffeed",
-        "http:%2F%2Flocalhost%2Ffeed",
-        "http:%2F%2F169.254.169.254%2Flatest%2Fmeta-data%2F",
-        "http:%2F%2F%5Bfd00::1%5D%2Ffeed",
-        "http:%2F%2F10.0.0.7%2Ffeed",
-        "not a url",
-        "https:%2F%2Fexample.org%2Ffeed%00.xml",
-        long.as_str(),
-    ] {
+    for url in ["http:%2F%2F169.254.169.254%2Flatest%2Fmeta-data%2F", "not a url"] {
         let refused = client.post("subscription/quickadd", format!("quickadd={url}")).await;
         assert_bad_request(&refused, url);
     }
@@ -368,33 +356,37 @@ async fn subscription_edit_rejects_bad_requests_and_other_accounts_feeds(app: Ap
     Ok(())
 }
 
+/// Every write that names a folder reads it through `FolderName`, whose rules tests/subscriptions.rs holds,
+/// so each one here refuses one name no folder can hold, as decoded, and trims the names it takes.
 #[laravel::test]
-async fn folder_names_are_capped_at_255_characters_in_every_write(app: Application) -> laravel::Result<()> {
+async fn every_folder_write_refuses_a_name_no_folder_can_hold_and_trims_the_rest(
+    app: Application,
+) -> laravel::Result<()> {
     let lib = library().await;
     let alice = Client::new(&app, &lib.alice).await;
     let blog = format!("feed/{}", lib.blog.id);
     let longest = "é".repeat(255);
     let too_long = "é".repeat(256);
-    let huge = laravel::str::random(3_000);
 
-    for body in [
-        format!("s={blog}&ac=edit&a=user/-/label/{too_long}"),
-        format!("s={blog}&ac=edit&a=user/-/label/{huge}"),
-        format!("s={blog}&ac=edit&r=user/-/label/{too_long}"),
+    for (path, body) in [
+        ("subscription/edit", format!("s={blog}&ac=edit&a=user/-/label/%2E%2E")),
+        (
+            "subscription/edit",
+            format!("s={blog}&ac=edit&r=user/-/label/{too_long}"),
+        ),
+        (
+            "rename-tag",
+            format!("s=user/-/label/Tech&dest=user/-/label/{too_long}"),
+        ),
+        (
+            "rename-tag",
+            "s=user/-/label/%20..%20&dest=user/-/label/Other".to_owned(),
+        ),
+        ("disable-tag", "s=user%2F-%2Flabel%2F.".to_owned()),
+        ("disable-tag", "s=user/-/label/ .. ".to_owned()),
     ] {
-        assert_bad_request(&alice.post("subscription/edit", &body).await, "subscription/edit");
+        assert_bad_request(&alice.post(path, &body).await, &body);
     }
-    for body in [
-        format!("s=user/-/label/Tech&dest=user/-/label/{too_long}"),
-        format!("s=user/-/label/Tech&dest=user/-/label/{huge}"),
-        format!("s=user/-/label/{too_long}&dest=user/-/label/Other"),
-    ] {
-        assert_bad_request(&alice.post("rename-tag", &body).await, "rename-tag");
-    }
-    assert_bad_request(
-        &alice.post("disable-tag", format!("s=user/-/label/{too_long}")).await,
-        "disable-tag",
-    );
     assert_eq!(categories(&alice.subscription(&blog).await.unwrap()), ["Tech"]);
     assert_eq!(alice.folders().await, ["user/-/label/Empty", "user/-/label/Tech"]);
 
@@ -412,22 +404,13 @@ async fn folder_names_are_capped_at_255_characters_in_every_write(app: Applicati
     );
     assert_ok_body(
         &alice
-            .post("rename-tag", format!("s=user/-/label/{longest}&dest=user/-/label/Long"))
+            .post(
+                "rename-tag",
+                format!("s=user/-/label/{longest}&dest=user/-/label/%09Long%20"),
+            )
             .await,
     );
     assert_eq!(categories(&alice.subscription(&blog).await.unwrap()), ["Long"]);
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn folder_names_lose_surrounding_whitespace_and_cant_be_dot_segments_in_every_write(
-    app: Application,
-) -> laravel::Result<()> {
-    let lib = library().await;
-    let alice = Client::new(&app, &lib.alice).await;
-    let blog = format!("feed/{}", lib.blog.id);
-
     assert_ok_body(
         &alice
             .post(
@@ -437,36 +420,8 @@ async fn folder_names_lose_surrounding_whitespace_and_cant_be_dot_segments_in_ev
             .await,
     );
     assert_eq!(categories(&alice.subscription(&blog).await.unwrap()), ["Tech"]);
-    assert_ok_body(
-        &alice
-            .post("rename-tag", "s=user/-/label/%20Empty&dest=user/-/label/%09Later%20")
-            .await,
-    );
-    assert_eq!(alice.folders().await, ["user/-/label/Later", "user/-/label/Tech"]);
-
-    for name in [".", "..", "%2E%2E", "%20..%20", "%20"] {
-        for body in [
-            format!("s={blog}&ac=edit&a=user/-/label/{name}"),
-            format!("s={blog}&ac=edit&r=user/-/label/{name}"),
-        ] {
-            assert_bad_request(&alice.post("subscription/edit", &body).await, &body);
-        }
-        for (path, body) in [
-            ("rename-tag", format!("s=user/-/label/Later&dest=user/-/label/{name}")),
-            ("rename-tag", format!("s=user/-/label/{name}&dest=user/-/label/Other")),
-            ("disable-tag", format!("s=user%2F-%2Flabel%2F{name}")),
-        ] {
-            assert_bad_request(&alice.post(path, &body).await, &body);
-        }
-    }
-    for raw in [".", "..", " .. "] {
-        let body = format!("s=user/-/label/{raw}");
-        assert_bad_request(&alice.post("disable-tag", &body).await, &body);
-    }
-    assert_eq!(alice.folders().await, ["user/-/label/Later", "user/-/label/Tech"]);
-
-    assert_ok_body(&alice.post("disable-tag", "s=user/-/label/Later \t\r\n").await);
-    assert_eq!(alice.folders().await, ["user/-/label/Tech"]);
+    assert_ok_body(&alice.post("disable-tag", "s=user/-/label/Long \t\r\n").await);
+    assert_eq!(alice.folders().await, ["user/-/label/Empty", "user/-/label/Tech"]);
 
     Ok(())
 }

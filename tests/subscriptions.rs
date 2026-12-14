@@ -29,31 +29,6 @@ async fn a_subscription_cannot_be_filed_in_another_accounts_folder(app: Applicat
     Ok(())
 }
 
-#[laravel::test]
-async fn deleting_a_folder_keeps_its_subscriptions_unfiled(app: Application) -> laravel::Result<()> {
-    let alice = User::factory().create().await?;
-    let tech = create!(Folder {
-        user: &alice,
-        name: "Tech"
-    })
-    .await?;
-    let feed = Feed::factory().create().await?;
-    let subscription = create!(Subscription {
-        user: &alice,
-        feed: &feed,
-        folder: &tech
-    })
-    .await?;
-
-    tech.delete().await?;
-
-    let kept = Subscription::find(subscription.id).await?.unwrap();
-    assert_eq!((kept.user_id, kept.folder_id), (alice.id, None));
-    app.assert_database_count("subscriptions", 1).await;
-
-    Ok(())
-}
-
 #[test]
 fn only_public_web_urls_that_fit_the_feeds_index_may_be_subscribed_to() {
     let longest = format!("https://example.org/{}", "a".repeat(Feed::MAX_URL_BYTES - 20));

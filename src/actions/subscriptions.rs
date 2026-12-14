@@ -3,10 +3,13 @@ use laravel::prelude::*;
 use laravel::time::{Span, Timestamp};
 use url::Url;
 
-use crate::actions::feeds::{self, InRequest, Polling, outbound};
+use crate::actions::feeds::{self, outbound};
 use crate::actions::folders::{self, FolderName};
-use crate::actions::{DEADLOCK_ATTEMPTS, sql_text};
+use crate::actions::sql_text;
 use crate::models::{FailureKind, Feed, Subscription};
+
+/// How many times a write that can deadlock with another of the account's writes runs before it fails.
+const DEADLOCK_ATTEMPTS: u32 = 3;
 
 /// One of the account's subscriptions, with its feed's polling state.
 #[derive(Debug, db::FromRow)]
@@ -21,18 +24,6 @@ pub struct Listing {
     pub refresh_requested_at: Option<Timestamp>,
     pub failure_kind: Option<FailureKind>,
     pub failing_since: Option<Timestamp>,
-}
-
-impl Listing {
-    pub fn polling(&self) -> Polling {
-        Polling {
-            last_fetched_at: self.last_fetched_at,
-            next_fetch_at: self.next_fetch_at,
-            refresh_requested_at: self.refresh_requested_at,
-            failure_kind: self.failure_kind,
-            failing_since: self.failing_since,
-        }
-    }
 }
 
 pub async fn list(user_id: i64) -> laravel::Result<Vec<Listing>> {
@@ -102,7 +93,7 @@ pub async fn add(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> la
     let (feed_id, first_reader) = shared_feed(url.as_str()).await?;
     if first_reader {
         match feeds::refresh_in_request(feed_id).await {
-            Ok(InRequest::Failed(FailureKind::NotAFeed)) => return Ok(None),
+            Ok(Some(FailureKind::NotAFeed)) => return Ok(None),
             Ok(_) => {}
             Err(error) => laravel::report(error),
         }
@@ -252,7 +243,7 @@ pub enum Filing<'a> {
 /// nothing, when the account doesn't subscribe to the feed.
 ///
 /// It locks the subscription and then the folder, the reverse of deleting a folder, so the two can
-/// deadlock; PostgreSQL then aborts one, and it runs again.
+/// deadlock; PostgreSQL then aborts one, and a change it aborts runs again.
 pub async fn change(user_id: i64, feed_id: i64, retitle: Retitle<'_>, change: &Change<'_>) -> laravel::Result<bool> {
     db::transaction_with_attempts(DEADLOCK_ATTEMPTS, async |_| {
         let now = laravel::now().timestamp();
@@ -310,10 +301,12 @@ async fn file(user_id: i64, feed_id: i64, folder_id: Option<i64>) -> laravel::Re
     Ok(())
 }
 
-/// Remove the account's subscription to this feed, if it has one, and return how many it removed. Its
-/// read and starred states stay, so subscribing again restores them, and other accounts keep the feed.
-pub async fn unsubscribe(user_id: i64, feed_id: i64) -> laravel::Result<u64> {
+/// Remove the account's subscription to this feed, if it has one. Its read and starred states stay, so
+/// subscribing again restores them, and other accounts keep the feed.
+pub async fn unsubscribe(user_id: i64, feed_id: i64) -> laravel::Result<()> {
     db::query!("DELETE FROM subscriptions WHERE user_id = {user_id} AND feed_id = {feed_id}")
         .delete()
-        .await
+        .await?;
+
+    Ok(())
 }

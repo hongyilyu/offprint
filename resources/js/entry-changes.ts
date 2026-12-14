@@ -6,8 +6,18 @@ import type { Entry, EntryPage, StateChange } from './api';
  * what the server answered to a change made here, with when it answered; and the changes made here that it
  * hasn't answered yet. The first two are the server's word, and the later of them is the article as it stands,
  * "settled". The third is laid over it in the order the changes were made. Nothing here is undone: a change
- * the server refuses just stops being laid over.
- * `moments.ts` says what a moment is. */
+ * the server refuses just stops being laid over. */
+
+let moments = 0;
+
+/** The order things happened in on this page: a list asked for, an answer received. A moment is a count, not a
+ * clock reading. A browser may round its clock until two moments read the same, and only their order is ever
+ * compared. */
+export function nextMoment(): number {
+    moments += 1;
+
+    return moments;
+}
 
 /** A page of articles, with the moment it was asked for. */
 export type AskedPage = EntryPage & { askedAt: number };

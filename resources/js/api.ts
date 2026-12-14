@@ -2,7 +2,7 @@
 
 import { type Stream, streamScope, streamSelection } from './stream';
 
-type User = { id: number; name: string; email: string };
+type User = { id: number; email: string };
 
 export type Session = { user: User };
 
@@ -10,7 +10,6 @@ export type Subscription = {
     feed_id: number;
     title: string;
     url: string;
-    site_url: string | null;
     folder: string | null;
     unread: number;
     status: FeedStatus;
@@ -28,11 +27,9 @@ export type Folder = { name: string; unread: number };
 
 export type Entry = {
     id: number;
-    feed_id: number;
     feed_title: string;
     title: string;
     url: string | null;
-    author: string | null;
     published_at: string | null;
     first_seen_at: string;
     is_read: boolean;

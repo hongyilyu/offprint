@@ -41,13 +41,11 @@ pub async fn index(
         (None, Some(name)) => Scope::Folder(name),
         (None, None) => Scope::All,
     };
-    let mut selection = Selection::of(scope);
-    if filters.starred {
-        selection = selection.starred(true);
-    }
-    if filters.unread {
-        selection = selection.read(false);
-    }
+    let selection = Selection {
+        scope,
+        unread: filters.unread,
+        starred: filters.starred,
+    };
     let window = Window {
         since: None,
         after: filters.after,

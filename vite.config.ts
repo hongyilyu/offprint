@@ -14,14 +14,13 @@ const toServer = { target: `http://127.0.0.1:${SERVER_PORT || PORT || '8000'}` }
 export default defineConfig({
     base,
     lint: {
-        ignorePatterns: ['dist/**', 'public/**', 'storage/**', 'target/**'],
         options: { denyWarnings: true, typeAware: true, typeCheck: true },
     },
     fmt: {
         printWidth: 120,
         tabWidth: 4,
         singleQuote: true,
-        ignorePatterns: ['**/*.md', 'dist/**'],
+        ignorePatterns: ['**/*.md'],
     },
     publicDir: false,
     plugins: lazyPlugins(() => [react(), tailwindcss(), readerPages(), shellApart()]),
