@@ -82,16 +82,14 @@ impl FeedUrl {
     }
 }
 
-/// The account's subscription to a feed, as quickadd reports it. `new_feed` says no account reads the
-/// feed yet: the subscribe created it, or found it with no subscriber and never fetched, as a page that
-/// a browser subscribe was refused for leaves it. `first_fetch` is how [`quickadd`]'s fetch of such a
-/// feed during the request went.
+/// The account's subscription to a feed, as quickadd and the browser's add report it. `new_feed` says
+/// no account reads the feed yet: the subscribe created it, or found it with no subscriber and never
+/// fetched, as a page that a browser subscribe was refused for leaves it.
 #[derive(Debug)]
 pub struct Subscribed {
     pub feed_id: i64,
     pub title: String,
     new_feed: bool,
-    pub first_fetch: Option<InRequest>,
 }
 
 /// Subscribe the account to the feed at `url`, unfiled, for a person adding one feed, and fetch a feed
@@ -103,12 +101,8 @@ pub async fn quickadd(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribed
     let mut subscribed = subscribe(user_id, url, None).await?;
     if subscribed.new_feed {
         match feeds::refresh_in_request(user_id, subscribed.feed_id).await {
-            Ok(fetched) => {
-                if fetched == InRequest::Fetched {
-                    subscribed.title = title(user_id, subscribed.feed_id).await?;
-                }
-                subscribed.first_fetch = Some(fetched);
-            }
+            Ok(InRequest::Fetched) => subscribed.title = title(user_id, subscribed.feed_id).await?,
+            Ok(_) => {}
             Err(error) => laravel::report(error),
         }
     }
@@ -200,7 +194,6 @@ pub async fn subscribe(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>)
         feed_id,
         title,
         new_feed,
-        first_fetch: None,
     })
 }
 
