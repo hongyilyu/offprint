@@ -18,7 +18,6 @@ const LONG_ITEM_ID_PREFIX: &str = "tag:google.com,2005:reader/item/";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamId {
     Feed(i64),
-    Label(FolderName),
     ReadingList,
     Read,
     Starred,
@@ -30,15 +29,10 @@ impl StreamId {
             return positive_decimal(id).map(Self::Feed);
         }
 
-        let rest = raw.strip_prefix("user/-/")?;
-        if let Some(name) = rest.strip_prefix("label/") {
-            return FolderName::parse(name).map(Self::Label);
-        }
-
-        match rest {
-            "state/com.google/reading-list" => Some(Self::ReadingList),
-            "state/com.google/read" => Some(Self::Read),
-            "state/com.google/starred" => Some(Self::Starred),
+        match raw.strip_prefix("user/-/state/com.google/")? {
+            "reading-list" => Some(Self::ReadingList),
+            "read" => Some(Self::Read),
+            "starred" => Some(Self::Starred),
             _ => None,
         }
     }
@@ -49,7 +43,6 @@ impl StreamId {
 
         match self {
             Self::Feed(feed_id) => Some(Selection::of(Scope::Feed(feed_id))),
-            Self::Label(name) => Some(Selection::of(Scope::Folder(name))),
             Self::ReadingList => Some(all),
             Self::Starred => Some(all.starred()),
             Self::Read => None,

@@ -1,6 +1,6 @@
 mod support;
 
-use app::models::{Enclosure, Entry, Feed, Folder, Subscription, User};
+use app::models::{Enclosure, Entry, Feed, Subscription, User};
 use laravel::db::Json;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -196,6 +196,7 @@ async fn unreadable_streams_are_bad_requests_and_foreign_feeds_are_empty(app: Ap
         "s=user/-/state/org.freshrss/important".to_owned(),
         format!("s=user/{bob}/state/com.google/starred"),
         "s=user/bob/label/Tech".to_owned(),
+        "s=user/-/label/Tech".to_owned(),
     ] {
         let response = app
             .get(format!("/reader/api/0/stream/items/ids?{query}"))
@@ -204,12 +205,7 @@ async fn unreadable_streams_are_bad_requests_and_foreign_feeds_are_empty(app: Ap
         response.assert_bad_request();
     }
 
-    for query in [
-        format!("s=feed/{}", lib.bob_feed.id),
-        "s=feed/999999999".to_owned(),
-        "s=user/-/label/Nope".to_owned(),
-        "s=user/-/label/Empty".to_owned(),
-    ] {
+    for query in [format!("s=feed/{}", lib.bob_feed.id), "s=feed/999999999".to_owned()] {
         app.get(format!("/reader/api/0/stream/items/ids?{query}"))
             .reader(&auth)
             .await
@@ -395,31 +391,21 @@ async fn items_fall_back_to_crawl_time(app: Application) -> laravel::Result<()> 
 }
 
 #[laravel::test]
-async fn stream_contents_reads_the_starred_label_and_reading_list_streams(app: Application) -> laravel::Result<()> {
+async fn stream_contents_reads_the_starred_and_reading_list_streams(app: Application) -> laravel::Result<()> {
     let lib = library().await;
-    let daily = create!(Folder {
-        user: &lib.alice,
-        name: "Daily News"
-    })
-    .await?;
     let news = Feed::factory().create().await?;
     create!(Subscription {
         user: &lib.alice,
-        feed: &news,
-        folder: &daily
+        feed: &news
     })
     .await?;
-    let headline = entries(&news, 1).await.remove(0);
+    entries(&news, 1).await;
     let auth = sign_in(&app, &lib.alice).await;
     let ids_of = async |path: &str| item_ids(&app.get(path).reader(&auth).await.json()["items"]);
 
     assert_eq!(
         ids_of("/reader/api/0/stream/contents/user/-/state/com.google/starred?n=20").await,
         [long_id(lib.items[4].id)]
-    );
-    assert_eq!(
-        ids_of("/reader/api/0/stream/contents/user/-/label/Daily%20News").await,
-        [long_id(headline.id)]
     );
     assert_eq!(
         ids_of("/reader/api/0/stream/contents/user/-/state/com.google/reading-list")

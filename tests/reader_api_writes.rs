@@ -226,7 +226,6 @@ async fn marking_a_stream_the_account_cant_see_changes_nothing_and_junk_is_refus
             .await
     };
 
-    assert_ok_body(&mark("user/-/label/Nope").await);
     assert_ok_body(&mark(&format!("feed/{}", lib.bob_feed.id)).await);
     assert_eq!(state(&lib.alice, &lib.items[0]).await, None);
     assert_eq!(state(&lib.bob, &lib.bob_items[0]).await, None);
@@ -236,6 +235,7 @@ async fn marking_a_stream_the_account_cant_see_changes_nothing_and_junk_is_refus
         "",
         "user/-/state/com.google/kept-unread",
         "user/-/state/org.freshrss/important",
+        "user/-/label/Tech",
         "feed/0",
     ] {
         let response = mark(junk).await;

@@ -81,18 +81,11 @@ async fn every_scope_lists_and_marks_the_same_unread_entries(app: Application) -
             .iter()
             .map(|subscription| subscription["id"].as_str().unwrap().to_owned())
             .collect::<Vec<_>>();
-        let folders = get("/reader/api/0/tag/list").await["tags"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|tag| tag["id"].as_str().unwrap().to_owned())
-            .collect::<Vec<_>>();
         let scopes: Vec<String> = feeds
             .into_iter()
-            .chain(folders)
             .chain([READING_LIST.to_owned(), STARRED.to_owned()])
             .collect();
-        assert_eq!(scopes.len(), if user.id == alice.id { 6 } else { 4 });
+        assert_eq!(scopes.len(), if user.id == alice.id { 4 } else { 3 });
 
         for scope in scopes {
             let unread = unread_ids(&app, &auth, &scope).await;
