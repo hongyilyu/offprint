@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use app::actions::feeds::{self, InRequest, POLLER_LOCK, backoff};
 use app::actions::subscriptions::{self, FeedUrl};
-use app::models::{FailureKind, Feed, Folder, User};
+use app::models::{FailureKind, Feed, Folder, Subscription, User};
 use laravel::db;
 use laravel::http::client;
 use laravel::model::create;
@@ -198,10 +198,10 @@ async fn a_second_account_adding_a_feed_the_first_just_fetched_sends_no_second_r
     Ok(())
 }
 
-/// An add that meets another refresh holding the poller's lock fetches nothing, so it leaves the account
-/// its in-request fetch: its next new feed in the same minute still gets its first fetch. The test
-/// session holds the lock as another process would, in a session lock it can let go of before the test
-/// ends.
+/// An add that meets another refresh holding the poller's lock fetches nothing: it answers at once, filed,
+/// and leaves the feed due for the tick. It also leaves the account its in-request fetch, so its next new
+/// feed in the same minute still gets its first fetch. The test session holds the lock as another process
+/// would, in a session lock it can let go of before the test ends.
 #[laravel::test]
 async fn an_add_that_met_a_held_lock_leaves_the_account_its_fetch_for_the_minute(
     app: Application,
@@ -213,7 +213,7 @@ async fn an_add_that_met_a_held_lock_leaves_the_account_its_fetch_for_the_minute
     let add = async |url: &str| {
         app.post("/web-api/subscriptions")
             .acting_as(&user)
-            .json(json!({ "url": url }))
+            .json(json!({ "url": url, "folder": "News" }))
             .await
     };
 
@@ -230,12 +230,56 @@ async fn an_add_that_met_a_held_lock_leaves_the_account_its_fetch_for_the_minute
         .assert_nothing_reported()
         .assert_json_path("title", "https://one.example.org/feed.xml");
     http.assert_nothing_sent();
+    assert_filed_and_due(&user, "https://one.example.org/feed.xml").await?;
     add("https://two.example.org/feed.xml")
         .await
         .assert_created()
         .assert_json_path("title", "Fixture");
 
     http.assert_sent_count(1);
+
+    Ok(())
+}
+
+/// An add after the account's in-request fetch for the minute is spent fetches nothing: it answers at once
+/// with the feed's URL as its title, filed, and leaves the feed due for the tick.
+#[laravel::test]
+async fn an_add_over_the_accounts_fetch_for_the_minute_answers_with_the_url_and_leaves_the_feed_due(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let user = User::factory().create().await?;
+    let url = "https://two.example.org/feed.xml";
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+    let add = async |url: &str| {
+        app.post("/web-api/subscriptions")
+            .acting_as(&user)
+            .json(json!({ "url": url, "folder": "News" }))
+            .await
+    };
+
+    add("https://one.example.org/feed.xml")
+        .await
+        .assert_created()
+        .assert_json_path("title", "Fixture");
+    add(url).await.assert_created().assert_json_path("title", url);
+
+    http.assert_sent_count(1);
+    assert_filed_and_due(&user, url).await
+}
+
+/// The account's subscription to `url` is filed in its News folder, and the feed is due for the next tick.
+async fn assert_filed_and_due(user: &User, url: &str) -> laravel::Result<()> {
+    let feed = Feed::first_where(Feed::url.eq(url)).await?.unwrap();
+    assert!(feed.next_fetch_at <= laravel::now().timestamp(), "{url} is due");
+    let news = Folder::first_where(Folder::user_id.eq(user.id) & Folder::name.eq("News"))
+        .await?
+        .unwrap();
+    let subscription = Subscription::first_where(Subscription::user_id.eq(user.id) & Subscription::feed_id.eq(feed.id))
+        .await?
+        .unwrap();
+    assert_eq!(subscription.folder_id, Some(news.id), "{url} is filed in News");
 
     Ok(())
 }
