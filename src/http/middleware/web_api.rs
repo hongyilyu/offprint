@@ -11,10 +11,10 @@ struct Message {
     message: &'static str,
 }
 
-/// Answer every request under `/web-api` and `/reader/api` in JSON, errors included. The framework renders a guest's 401, a
-/// CSRF 403, a validation 422 or an unknown path's 404 as JSON only for a client that asks for JSON, so the
-/// request asks for it here. The router's 405 still arrives unrendered and would become a page, so it gets
-/// a JSON body here, keeping its `Allow` header.
+/// Answer every request under `/web-api` and `/reader/api` in JSON, errors included. The framework renders
+/// a guest's 401, a CSRF 403, a validation 422 or an unknown path's 404 as JSON only for a client that asks
+/// for JSON, so the request asks for it here. The router's 405 still arrives unrendered and would become a
+/// page, so it gets a JSON body here, keeping its `Allow` header.
 ///
 /// It runs globally because CSRF protection and the router's 404 and 405 answer before any route middleware.
 #[middleware]

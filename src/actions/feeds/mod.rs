@@ -172,8 +172,8 @@ fn wanted(now: Timestamp) -> db::Condition {
     Feed::next_fetch_at.le(now) | Feed::refresh_requested_at.is_not_null()
 }
 
-/// Refresh one feed while a request from the account waits, at most `REQUEST_REFRESH_SECONDS`: for the
-/// first subscriber of a feed, so its first sync finds the feed's entries, or for a reader's "Fetch now".
+/// Refresh one feed while a request waits, at most `REQUEST_REFRESH_SECONDS`: for the first subscriber of
+/// a feed, so its first sync finds the feed's entries, or for a reader's "Fetch now".
 /// When another refresh holds the poller's lock none starts, and while this one holds it a tick skips its
 /// turn. It answers the kind of failure the refresh ended with, if it ended within the wait with one.
 pub async fn refresh_in_request(feed_id: i64) -> laravel::Result<Option<FailureKind>> {
@@ -432,9 +432,9 @@ struct Backoff {
 }
 
 impl Backoff {
-    /// A refresh of a due feed is one more failure in a row. One before then is a reader's extra try,
-    /// which keeps the feed's step, at least 1, and its next try, so pressing "Fetch now"
-    /// can't push the poller's next try later for every account that reads the feed.
+    /// A refresh of a due feed is one more failure in a row. One before then is a reader's extra try, which
+    /// keeps the feed's step, at least 1, and its next try, so pressing "Fetch now" can't push the poller's
+    /// next try later for every account that reads the feed.
     fn of(feed: &Feed, now: Timestamp) -> Self {
         if feed.next_fetch_at <= now {
             Self {

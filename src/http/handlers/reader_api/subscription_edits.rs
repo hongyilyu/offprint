@@ -35,7 +35,6 @@ async fn edit(user: &User, feed_id: i64, form: &Form) -> laravel::Result<Respons
         leave: leave.as_ref(),
         file: file.as_ref().map_or(Filing::Keep, Filing::In),
     };
-
     let retitle = title.as_ref().map_or(Retitle::Keep, Retitle::Own);
 
     let subscribed = subscriptions::change(user.id, feed_id, retitle, &change).await?;
