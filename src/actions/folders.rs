@@ -1,6 +1,6 @@
 use laravel::db;
 
-use crate::actions::{DEADLOCK_ATTEMPTS, sql_text};
+use crate::actions::sql_text;
 use crate::models::Folder;
 
 /// A name a folder can have, without surrounding whitespace: not empty, `.` or `..`, at most
@@ -53,58 +53,29 @@ pub enum Rename {
 }
 
 /// Rename one of the account's folders, changing nothing unless it can.
-///
-/// It locks the folders named `from` and `to` in id order before renaming, so a rename of `A` onto `B`
-/// and one of `B` onto `A` queue on the same first row. Renaming straight away, each would lock its own
-/// row and then wait on the other's unique-index entry, a deadlock. Deleting folders locks them in its
-/// own order, so a rename and a delete can still deadlock; PostgreSQL then aborts one, and it runs again.
 pub async fn rename(user_id: i64, from: &FolderName, to: &FolderName) -> laravel::Result<Rename> {
     let now = laravel::now().timestamp();
     let (from, to) = (from.as_str(), to.as_str());
 
-    // Its own transaction, a savepoint inside a caller's, so a unique violation rolls back only this
-    // rename instead of aborting the enclosing transaction...
-    let renamed = db::transaction_with_attempts(DEADLOCK_ATTEMPTS, async |_| {
-        let names = db::query!(
-            "SELECT name FROM folders WHERE user_id = {user_id} AND name IN ({from}, {to}) ORDER BY id FOR UPDATE"
-        )
-        .select_as::<String>()
-        .await?;
-        if !names.iter().any(|name| name == from) {
-            return Ok(Rename::Missing);
-        }
-        if from != to && names.iter().any(|name| name == to) {
-            return Ok(Rename::Taken);
-        }
+    let renamed =
         db::query!("UPDATE folders SET name = {to}, updated_at = {now} WHERE user_id = {user_id} AND name = {from}")
             .update()
-            .await?;
-
-        Ok(Rename::Renamed)
-    })
-    .await;
+            .await;
 
     match renamed {
+        Ok(0) => Ok(Rename::Missing),
+        Ok(_) => Ok(Rename::Renamed),
         Err(error) if db::is_unique_violation(&error) => Ok(Rename::Taken),
-        renamed => renamed,
+        Err(error) => Err(error),
     }
 }
 
-/// Delete the account's folders with these names, returning how many it had. Their subscriptions
-/// stay, unfiled.
-///
-/// Unfiling them locks their subscriptions after the folders, the reverse of filing, so the two can
-/// deadlock; PostgreSQL then aborts one, and it runs again.
-pub async fn delete(user_id: i64, names: &[FolderName]) -> laravel::Result<u64> {
-    if names.is_empty() {
-        return Ok(0);
-    }
-    let names: Vec<&str> = names.iter().map(FolderName::as_str).collect();
+/// Delete the account's folder with this name, returning how many it had. Its subscriptions stay,
+/// unfiled.
+pub async fn delete(user_id: i64, name: &FolderName) -> laravel::Result<u64> {
+    let name = name.as_str();
 
-    db::transaction_with_attempts(DEADLOCK_ATTEMPTS, async |_| {
-        db::query!("DELETE FROM folders WHERE user_id = {user_id} AND name IN ({...names})")
-            .delete()
-            .await
-    })
-    .await
+    db::query!("DELETE FROM folders WHERE user_id = {user_id} AND name = {name}")
+        .delete()
+        .await
 }

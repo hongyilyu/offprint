@@ -53,7 +53,6 @@ pub async fn change(user_id: i64, entry_ids: &[i64], change: StateChange) -> lar
 /// that arrive after the reader asked stay unread.
 pub async fn mark_read(user_id: i64, selection: &Selection, cutoff: Timestamp) -> laravel::Result<()> {
     let (feed_id, folder) = match &selection.scope {
-        Scope::Nothing => return Ok(()),
         Scope::All => (None, None),
         Scope::Feed(feed_id) => (Some(*feed_id), None),
         Scope::Folder(name) => (None, Some(name.as_str())),

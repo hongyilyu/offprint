@@ -59,7 +59,6 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
                 error: 'the address answered 404 Not Found',
                 retry_at: '2026-12-13T14:00:00Z',
                 since: '2026-12-10T12:00:00Z',
-                fetched_at: '2026-12-09T12:00:00Z',
             }),
         ],
         entries: [
@@ -145,12 +144,6 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
             case 'PATCH /subscriptions/:id': {
                 const changed = state.feeds.find((item) => item.feed_id === Number(id));
                 if (!changed) return notFound;
-                if ('title' in body && body.title !== null && (typeof body.title !== 'string' || !body.title.trim())) {
-                    return refusal(
-                        'title',
-                        "A title can't be empty, and can have at most 255 characters and no NUL character.",
-                    );
-                }
                 if ('folder' in body && body.folder !== null && !folderName(body.folder)) {
                     return refusal('folder', FOLDER_NAME);
                 }
@@ -202,7 +195,6 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
             }
             case 'GET /entries': {
                 const fields = Object.fromEntries(url.searchParams);
-                if (fields.folder !== undefined && !folderName(fields.folder)) return refusal('folder', FOLDER_NAME);
                 const after = fields.after === undefined ? Infinity : Number(fields.after);
                 const matching = state.entries
                     .filter(selected(fields))
@@ -221,7 +213,6 @@ export function fakeServer({ signedIn = true, pageSize = 50 }: { signedIn?: bool
                 return [200, listed(changed)];
             }
             case 'POST /stream-reads':
-                if (body.folder !== undefined && !folderName(body.folder)) return refusal('folder', FOLDER_NAME);
                 if (
                     [body.feed !== undefined, body.folder !== undefined, body.starred, body.all].filter(Boolean)
                         .length !== 1

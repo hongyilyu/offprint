@@ -20,7 +20,6 @@ pub struct StreamRead {
     starred: bool,
     #[serde(default)]
     all: bool,
-    #[validate(required)]
     cutoff: Timestamp,
 }
 

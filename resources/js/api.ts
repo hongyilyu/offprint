@@ -17,13 +17,11 @@ export type Subscription = {
 };
 
 /** Where a feed's polling stands. `waiting` has never been fetched, and `queued` has and is due again or was
- * asked for. `refreshing` began at `since`; one that never finished reads as failing. A failing feed says
- * when its failures began and when it last succeeded, if it ever did. */
+ * asked for. A failing feed says when its failures began. */
 export type FeedStatus =
     | { state: 'waiting' }
     | { state: 'queued' }
-    | { state: 'refreshing'; since: string }
-    | { state: 'failing'; error: string; retry_at: string; since: string; fetched_at: string | null }
+    | { state: 'failing'; error: string; retry_at: string; since: string }
     | { state: 'fetched'; at: string };
 
 export type Folder = { name: string; unread: number };
@@ -82,12 +80,6 @@ export function isSignedOut(error: unknown): boolean {
     return error instanceof ApiError && error.status === 401;
 }
 
-/** The article's address when it is a web page. A feed can carry any scheme, and only these are safe to
- * offer as a link. */
-export function entryLink(entry: Entry): string | null {
-    return entry.url && /^https?:\/\//i.test(entry.url) ? entry.url : null;
-}
-
 export const api = {
     session: () => request<Session>('GET', '/session'),
     signIn: (credentials: { email: string; password: string; remember: boolean }) =>
@@ -97,7 +89,7 @@ export const api = {
     subscriptions: async () =>
         (await request<{ subscriptions: Subscription[] }>('GET', '/subscriptions')).subscriptions,
     subscribe: (input: { url: string; folder: string | null }) =>
-        request<{ feed_id: number; title: string }>('POST', '/subscriptions', input),
+        request<{ feed_id: number }>('POST', '/subscriptions', input),
     changeSubscription: (feedId: number, change: SubscriptionChange) =>
         send('PATCH', `/subscriptions/${feedId}`, change),
     unsubscribe: (feedId: number) => send('DELETE', `/subscriptions/${feedId}`),
@@ -121,8 +113,8 @@ export const api = {
         send('POST', '/stream-reads', { ...streamScope(stream), cutoff }),
 };
 
-/** A request whose 2xx answer is JSON. The server and this file ship in one binary, so the shape is trusted
- * here and nowhere else. */
+/** A request whose 2xx answer is JSON. The server and this file ship in one binary, so the shape of an answer
+ * is trusted, as is a refusal's. */
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const response = await call(method, path, body);
 
@@ -150,26 +142,11 @@ async function call(method: string, path: string, body?: unknown): Promise<Respo
     return response;
 }
 
+/** A proxy in front of the server answers with a page of its own, which isn't JSON. */
 async function apiError(response: Response): Promise<ApiError> {
-    const json: unknown = await response.json().catch(() => null);
-    const body = typeof json === 'object' && json !== null ? json : {};
-    const message =
-        'message' in body && typeof body.message === 'string'
-            ? body.message
-            : `The server answered ${response.status}.`;
+    const body = (await response.json().catch(() => ({}))) as { message?: string; errors?: Record<string, string[]> };
 
-    return new ApiError(response.status, message, 'errors' in body ? fieldErrors(body.errors) : {});
-}
-
-function fieldErrors(errors: unknown): Record<string, string[]> {
-    if (typeof errors !== 'object' || errors === null) return {};
-
-    return Object.fromEntries(
-        Object.entries(errors).map(([field, messages]) => [
-            field,
-            Array.isArray(messages) ? messages.filter((message) => typeof message === 'string') : [],
-        ]),
-    );
+    return new ApiError(response.status, body.message ?? `The server answered ${response.status}.`, body.errors);
 }
 
 /** Whether the server refused this field, so a form can mark the field and not its neighbours. */

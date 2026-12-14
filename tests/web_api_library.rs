@@ -7,10 +7,11 @@ mod support;
 use app::models::{Folder, Subscription};
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use support::{Client, assert_bad_request, assert_json_error, assert_ok_body, library};
+use support::{assert_json_error, library};
 
-/// Every endpoint here, with a body for the ones that write. `{feed}` stands for a feed's id.
-const ENDPOINTS: [(&str, &str, Option<&str>); 8] = [
+/// Every endpoint behind the browser's sign-in but the session's, with a body for the ones that write.
+/// `{feed}` stands for a feed's id.
+const ENDPOINTS: [(&str, &str, Option<&str>); 11] = [
     ("GET", "/web-api/subscriptions", None),
     (
         "POST",
@@ -23,6 +24,13 @@ const ENDPOINTS: [(&str, &str, Option<&str>); 8] = [
     ("GET", "/web-api/folders", None),
     ("PATCH", "/web-api/folders/Tech", Some(r#"{"name":"Renamed"}"#)),
     ("DELETE", "/web-api/folders/Tech", None),
+    ("GET", "/web-api/entries", None),
+    ("PATCH", "/web-api/entries/1/state", Some(r#"{"starred":true}"#)),
+    (
+        "POST",
+        "/web-api/stream-reads",
+        Some(r#"{"all":true,"cutoff":"2030-01-01T00:00:00Z"}"#),
+    ),
 ];
 
 #[laravel::test]
@@ -100,65 +108,35 @@ async fn subscriptions_list_the_accounts_own_feeds_with_folders_and_unread_count
         .assert_json_path("subscriptions.0.folder", json!(null));
 }
 
-/// Both APIs parse text into the same types, so a native client and the browser are refused the same
-/// input.
+/// The browser is refused what no folder or subscription can hold. The rule is one parse type for both
+/// APIs (tests/subscriptions.rs), and the Reader API's refusals are in reader_api_subscription_edits.rs.
 #[laravel::test]
-async fn the_browser_is_refused_what_the_reader_api_refuses(app: Application) -> laravel::Result<()> {
+async fn the_browser_is_refused_names_and_titles_no_folder_or_subscription_can_hold(
+    app: Application,
+) -> laravel::Result<()> {
     let library = library().await;
-    let native = Client::new(&app, &library.alice).await;
-    let blog = format!("feed/{}", library.blog.id);
     let subscription = format!("/web-api/subscriptions/{}", library.blog.id);
     let browser_patch =
         async |path: &str, body: serde_json::Value| app.patch(path).acting_as(&library.alice).json(body).await;
     let too_long = "é".repeat(256);
 
-    for (encoded, url) in [
-        ("http:%2F%2F10.0.0.8%2Ffeed.xml", "http://10.0.0.8/feed.xml"),
-        ("https:%2F%2Fexample.org%2F%00.xml", "https://example.org/\u{0}.xml"),
-    ] {
-        assert_eq!(native.quickadd(encoded).await["numResults"], json!(0), "{url}");
-        app.post("/web-api/subscriptions")
-            .acting_as(&library.alice)
-            .json(json!({ "url": url }))
-            .await
-            .assert_invalid(&["url"]);
-    }
-    app.assert_database_count("feeds", 2).await;
-
-    for (encoded, text) in [(too_long.as_str(), too_long.as_str()), ("Te%00ch", "Te\u{0}ch")] {
-        let filed = native
-            .post(
-                "subscription/edit",
-                format!("s={blog}&ac=edit&a=user/-/label/{encoded}"),
-            )
-            .await;
-        assert_bad_request(&filed, "filing in the folder");
+    for text in [too_long.as_str(), "Te\u{0}ch"] {
         browser_patch(&subscription, json!({ "folder": text }))
             .await
             .assert_invalid(&["folder"]);
-
-        let renamed = native
-            .post("rename-tag", format!("s=user/-/label/Tech&dest=user/-/label/{encoded}"))
-            .await;
-        assert_bad_request(&renamed, "renaming the folder");
         browser_patch("/web-api/folders/Tech", json!({ "name": text }))
             .await
             .assert_invalid(&["name"]);
-
-        let titled = native
-            .post("subscription/edit", format!("s={blog}&ac=edit&t={encoded}"))
-            .await;
-        assert_bad_request(&titled, "renaming the subscription");
         browser_patch(&subscription, json!({ "title": text }))
             .await
             .assert_invalid(&["title"]);
     }
-    // An empty name is refused too; `folder: null` is how the browser unfiles...
     for dots in [".", "..", "", "   "] {
-        let filed = native
-            .post("subscription/edit", format!("s={blog}&ac=edit&a=user/-/label/{dots}"))
-            .await;
-        assert_bad_request(&filed, "filing in a dot-segment or empty folder");
+        browser_patch("/web-api/folders/Tech", json!({ "name": dots }))
+            .await
+            .assert_invalid(&["name"]);
+    }
+    for dots in [".", ".."] {
         browser_patch(&subscription, json!({ "folder": dots }))
             .await
             .assert_invalid(&["folder"]);
@@ -167,68 +145,38 @@ async fn the_browser_is_refused_what_the_reader_api_refuses(app: Application) ->
             .json(json!({ "url": "https://example.org/other.xml", "folder": dots }))
             .await
             .assert_invalid(&["folder"]);
-
-        let renamed = native
-            .post("rename-tag", format!("s=user/-/label/Tech&dest=user/-/label/{dots}"))
-            .await;
-        assert_bad_request(&renamed, "renaming the folder to a dot segment");
-        browser_patch("/web-api/folders/Tech", json!({ "name": dots }))
-            .await
-            .assert_invalid(&["name"]);
     }
     app.assert_database_has(
         "subscriptions",
         json!({ "user_id": library.alice.id, "feed_id": library.blog.id, "title": null }),
     )
     .await;
-    assert_eq!(native.folders().await, ["user/-/label/Empty", "user/-/label/Tech"]);
+    app.assert_database_count("folders", 2).await;
 
     Ok(())
 }
 
-/// Both APIs trim a folder name the same way and allow the same longest folder name and title.
+/// The browser trims a folder name and allows the longest folder name and title, as the Reader API does.
 #[laravel::test]
-async fn the_browser_is_allowed_what_the_reader_api_allows(app: Application) -> laravel::Result<()> {
+async fn the_browser_trims_folder_names_and_allows_the_longest_name_and_title(app: Application) -> laravel::Result<()> {
     let library = library().await;
-    let native = Client::new(&app, &library.alice).await;
-    let blog = format!("feed/{}", library.blog.id);
     let subscription = format!("/web-api/subscriptions/{}", library.blog.id);
     let browser_patch =
         async |path: &str, body: serde_json::Value| app.patch(path).acting_as(&library.alice).json(body).await;
     let longest = "é".repeat(255);
 
-    let folder = async || {
-        app.get("/web-api/subscriptions").acting_as(&library.alice).await.json()["subscriptions"][0]["folder"].clone()
-    };
-    browser_patch(&subscription, json!({ "folder": null }))
-        .await
-        .assert_no_content();
-    assert_ok_body(
-        &native
-            .post(
-                "subscription/edit",
-                format!("s={blog}&ac=edit&a=user/-/label/%20Tech%20"),
-            )
-            .await,
-    );
-    assert_eq!(folder().await, "Tech");
     browser_patch(&subscription, json!({ "folder": null }))
         .await
         .assert_no_content();
     browser_patch(&subscription, json!({ "folder": " Tech " }))
         .await
         .assert_no_content();
-    assert_eq!(folder().await, "Tech");
-    assert_eq!(native.folders().await, ["user/-/label/Empty", "user/-/label/Tech"]);
+    app.get("/web-api/subscriptions")
+        .acting_as(&library.alice)
+        .await
+        .assert_json_path("subscriptions.0.folder", "Tech");
+    app.assert_database_count("folders", 2).await;
 
-    assert_ok_body(
-        &native
-            .post(
-                "subscription/edit",
-                format!("s={blog}&ac=edit&a=user/-/label/{longest}&t={longest}"),
-            )
-            .await,
-    );
     browser_patch(&subscription, json!({ "folder": longest, "title": longest }))
         .await
         .assert_no_content();
@@ -282,23 +230,6 @@ async fn a_subscription_is_renamed_refiled_and_unfiled(app: Application) -> lara
         .await
         .assert_no_content();
     assert_eq!(subscription().await.folder_id, None);
-
-    for body in [
-        json!({ "title": "" }),
-        json!({ "title": "x\u{0}y" }),
-        json!({ "folder": "y\u{0}z" }),
-    ] {
-        let response = app.patch(&path).acting_as(&library.alice).json(&body).await;
-        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    }
-    for blank in ["", "   "] {
-        app.patch(&path)
-            .acting_as(&library.alice)
-            .json(json!({ "title": blank }))
-            .await
-            .assert_invalid_messages(&[("title", "A title can't be empty")]);
-    }
-    assert_eq!(subscription().await.title.as_deref(), Some("My Blog"));
 
     app.patch(&path)
         .acting_as(&library.alice)

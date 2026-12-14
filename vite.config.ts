@@ -6,10 +6,10 @@ import { defineConfig, lazyPlugins, loadEnv, type Plugin } from 'vite-plus';
 // dist/shell/index.html, which therefore stays out of the served directory.
 const base = '/vendor/';
 
-// In development, Vite serves the reader and forwards everything else to the Rust server...
-const toServer = {
-    target: `http://127.0.0.1:${serverPort(loadEnv('development', process.cwd(), ['SERVER_PORT', 'PORT']))}`,
-};
+// In development, Vite serves the reader and forwards everything else to the Rust server, on the port
+// src/config/server.rs picks: SERVER_PORT, else PORT, else 8000.
+const { SERVER_PORT, PORT } = loadEnv('development', process.cwd(), ['SERVER_PORT', 'PORT']);
+const toServer = { target: `http://127.0.0.1:${SERVER_PORT || PORT || '8000'}` };
 
 export default defineConfig({
     base,
@@ -28,7 +28,7 @@ export default defineConfig({
     // The page's policy has no `data:` source for fonts or images, so nothing is inlined.
     build: { outDir: 'dist', assetsDir: 'reader/assets', assetsInlineLimit: 0 },
     test: {
-        include: ['resources/js/**/*.test.{ts,tsx}', 'vite.config.test.ts'],
+        include: ['resources/js/**/*.test.{ts,tsx}'],
         environment: 'jsdom',
         setupFiles: ['resources/js/testing/setup.ts'],
     },
@@ -72,14 +72,4 @@ function shellApart(): Plugin {
             if (shell) shell.fileName = 'shell/index.html';
         },
     };
-}
-
-/**
- * The port the Rust server listens on, as src/config/server.rs picks it: SERVER_PORT, else a PORT that is a port,
- * else 8000.
- */
-export function serverPort({ SERVER_PORT, PORT = '' }: Record<string, string | undefined>): string {
-    const port = /^\d+$/.test(PORT) ? Number(PORT) : 0;
-
-    return SERVER_PORT || (port >= 1 && port <= 65535 ? String(port) : '8000');
 }

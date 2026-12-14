@@ -44,7 +44,3 @@ export function streamSelection(stream: Stream): StreamSelection {
 export function streamScope(stream: Stream): StreamSelection | { all: true } {
     return stream.kind === 'all' ? { all: true } : streamSelection(stream);
 }
-
-export function parseFeedId(raw: string): number | null {
-    return /^[1-9]\d*$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : null;
-}

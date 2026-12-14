@@ -70,30 +70,6 @@ fn atom_xhtml_keeps_escaped_markup_as_text() {
 }
 
 #[test]
-fn cdata_in_atom_xhtml_stays_text() {
-    let body = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>CDATA</title>
-        <entry><id>1</id><title>One</title><updated>2026-11-10T18:00:00Z</updated>
-        <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>Literally <![CDATA[<b>b</b> & <script>x</script>]]> here</p></div></content></entry>
-        <entry><id>2</id><title>Two</title><updated>2026-11-11T18:00:00Z</updated>
-        <content type="html"><![CDATA[<p>a <b>b</b> &amp; c</p>]]></content></entry>
-        </feed>"#;
-
-    let feed = parsed_body(body, "https://cdata.example.org/feed.atom");
-    let [one, two] = &feed.entries[..] else {
-        panic!("{feed:?}")
-    };
-
-    assert_eq!(
-        one.content_html,
-        "<div><p>Literally &lt;b&gt;b&lt;/b&gt; &amp; &lt;script&gt;x&lt;/script&gt; here</p></div>"
-    );
-    assert_eq!(
-        two.content_html, "<p>a <b>b</b> &amp; c</p>",
-        "CDATA outside xhtml is left as written"
-    );
-}
-
-#[test]
 fn xml_with_bare_ampersands_or_stray_bytes_reads_as_other_readers_read_it() {
     let rss = b"<?xml version=\"1.0\"?>\n<rss version=\"2.0\"><channel><title>Ben & Jerry</title><link>https://amp.example.org/?a=1&b=2</link>
         <item><guid>https://amp.example.org/?p=1&lang=en</guid><title>AT&T</title><link>https://amp.example.org/?p=1&lang=en</link>
@@ -182,42 +158,11 @@ fn an_encoding_declared_after_whitespace_a_comment_or_a_bare_declaration_is_read
 
 #[test]
 fn a_body_that_declares_no_encoding_is_read_as_utf8_when_it_is_utf8_text_else_in_its_response_charset() {
-    let utf16 = |text: &str| text.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
-    let ascii_utf16 = utf16(r#"<rss version="2.0"><channel><title>Cafe</title></channel></rss>"#);
-    let jp = |text: &str| encoding_rs::ISO_2022_JP.encode(text).0.into_owned();
-    let escaped = rss("", "Café \u{1b}".as_bytes());
-
     let wrong: Vec<String> = [
         (rss("", "Café".as_bytes()), "ISO-8859-1", "Café"),
         (rss("", "Café".as_bytes()), "utf-16", "Café"),
         (rss("", b"Caf\xe9"), "ISO-8859-1", "Café"),
         (rss("", "Café\0".as_bytes()), "ISO-8859-1", "Café"),
-        (ascii_utf16.clone(), "utf-16le", "Cafe"),
-        ([ascii_utf16.clone(), vec![b'\n']].concat(), "utf-16le", "Cafe"),
-        ([b"\n\n".to_vec(), ascii_utf16].concat(), "utf-16", "Cafe"),
-        (escaped.clone(), "utf-16", "Café \u{1b}"),
-        ([escaped, vec![b'\n']].concat(), "utf-16", "Café \u{1b}"),
-        (rss("", "Café\0".as_bytes()), "utf-16", "Café"),
-        ([rss("", "Café\0".as_bytes()), vec![b'\n']].concat(), "utf-16", "Café"),
-        (rss("", "Café\0".as_bytes()), "utf-16be", "Café"),
-        (rss("", &jp("日本")), "iso-2022-jp", "日本"),
-        (
-            rss("", &[jp("日本"), jp("語")].concat()),
-            "iso-2022-jp",
-            "日本\u{fffd}語",
-        ),
-        (
-            rss("", &[jp("日本語"), b" \x1b$B\x1b(B ok".to_vec()].concat()),
-            "iso-2022-jp",
-            "日本語 \u{fffd} ok",
-        ),
-        (
-            rss("", &[jp("日本語"), b" \x1b$(Dxx\x1b(B".to_vec()].concat()),
-            "iso-2022-jp",
-            "日本語 \u{fffd}$(Dxx",
-        ),
-        (rss("", b"\x1b$BF|K\\\n8l\x1b(B"), "iso-2022-jp", "日本\u{fffd}語"),
-        (rss("", "Café \u{1b}(B".as_bytes()), "iso-2022-jp", "Café \u{1b}(B"),
     ]
     .into_iter()
     .filter_map(|(body, charset, read)| {

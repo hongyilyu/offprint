@@ -15,7 +15,7 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
     }
 
     let ids: Vec<i64> = sent.into_iter().filter_map(wire::item_id).collect();
-    let change = wire::state_change(form.all("a"), form.all("r"), user.id);
+    let change = wire::state_change(form.all("a"), form.all("r"));
     entry_states::change(user.id, &ids, change).await?;
 
     Ok(ok())

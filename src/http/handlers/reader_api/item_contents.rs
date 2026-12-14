@@ -22,7 +22,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
     }
 
     let ids: Vec<i64> = sent.into_iter().filter_map(wire::item_id).collect();
-    let entries = streams::entries_by_id(user.id, &ids, wire::order(&form)).await?;
+    let entries = streams::entries_by_id(user.id, &ids).await?;
 
     Ok(Json(ItemContents {
         id: READING_LIST,

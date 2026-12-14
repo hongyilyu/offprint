@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest';
 
-import { api, ApiError, type Entry, entryLink, errorMessage, refusedField, xsrfToken } from './api';
+import { api, ApiError, errorMessage, refusedField, xsrfToken } from './api';
 
 test('the CSRF token is read from its cookie and decoded', () => {
     expect(xsrfToken('laravel_session=abc; XSRF-TOKEN=to%3Dken%3D; other=1')).toBe('to=ken=');
@@ -56,14 +56,6 @@ test('marking a stream read sends the feed as a number', async () => {
         '/web-api/stream-reads',
         { body: '{"feed":7,"cutoff":"2026-12-13T12:00:00Z"}' },
     ]);
-});
-
-test('only a web address is offered as an article link', () => {
-    const entry = { url: 'https://feeds.test/a' } as Entry;
-    const others = ['javascript:alert(1)', 'data:text/html,x', 'ftp://feeds.test/a', '//feeds.test/a', null];
-
-    expect(entryLink(entry)).toBe('https://feeds.test/a');
-    expect(others.map((url) => entryLink({ ...entry, url }))).toEqual([null, null, null, null, null]);
 });
 
 test('an answer that is not JSON still makes a readable error', async () => {

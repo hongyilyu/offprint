@@ -14,8 +14,6 @@ pub const FORM: &str = "application/x-www-form-urlencoded";
 pub const READING_LIST: &str = "user/-/state/com.google/reading-list";
 pub const READ: &str = "user/-/state/com.google/read";
 pub const STARRED: &str = "user/-/state/com.google/starred";
-/// The content security policy on every Reader API answer.
-pub const POLICY: &str = "default-src 'none'; frame-ancestors 'none'; sandbox";
 
 /// A feed body from tests/fixtures/feeds.
 pub fn fixture(name: &str) -> String {
@@ -30,12 +28,10 @@ pub fn assert_ok_body(response: &TestResponse) {
     assert_eq!(response.text().as_bytes(), b"OK");
 }
 
-/// Assert the Reader API's plain-text 400, with the policy every Reader API answer carries.
+/// Assert the Reader API's plain-text 400.
 pub fn assert_bad_request(response: &TestResponse, request: &str) {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{request}");
-    response
-        .assert_header("content-type", "text/plain; charset=UTF-8")
-        .assert_header("content-security-policy", POLICY);
+    response.assert_header("content-type", "text/plain; charset=UTF-8");
     assert_eq!(response.text(), "Bad Request!", "{request}");
 }
 
@@ -59,20 +55,16 @@ pub async fn client_login(app: &Application, body: impl Into<String>) -> String 
     auth_of(&response)
 }
 
-/// The `Auth` token of a successful ClientLogin, whose body must be exactly `SID=<a>\nLSID=null\nAuth=<a>\n`.
+/// The `Auth` token of a successful ClientLogin, whose body must be exactly `Auth=<a>\n`.
 pub fn auth_of(response: &TestResponse) -> String {
     response.assert_ok();
     let body = response.text();
-    let auth = body
-        .strip_prefix("SID=")
-        .unwrap()
-        .split('\n')
-        .next()
-        .unwrap()
-        .to_owned();
-    assert_eq!(body, format!("SID={auth}\nLSID=null\nAuth={auth}\n"));
 
-    auth
+    body.strip_prefix("Auth=")
+        .unwrap()
+        .strip_suffix('\n')
+        .unwrap()
+        .to_owned()
 }
 
 /// Fetch the write token `T` for an auth token.
@@ -262,9 +254,7 @@ impl<'a> Client<'a> {
         let response = self
             .post("subscription/quickadd", format!("quickadd={encoded_url}"))
             .await;
-        response
-            .assert_ok()
-            .assert_header("content-type", "application/json; charset=UTF-8");
+        response.assert_ok().assert_header("content-type", "application/json");
 
         response.json()
     }
@@ -291,7 +281,6 @@ impl<'a> Client<'a> {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|tag| tag["type"] == "folder")
             .map(|tag| tag["id"].as_str().unwrap().to_owned())
             .collect()
     }
@@ -378,4 +367,15 @@ pub fn assert_json_error(response: &TestResponse, status: u16, context: &str) {
     assert_eq!(response.status().as_u16(), status, "{context}: {}", response.text());
     assert_eq!(response.header("content-type"), Some("application/json"), "{context}");
     assert!(response.json()["message"].is_string(), "{context}: {}", response.text());
+}
+
+/// Sign the browser in with the account password, returning the response whose cookies carry the session.
+pub async fn browser_sign_in(app: &Application, email: &str, password: &str) -> TestResponse {
+    let response = app
+        .post("/web-api/session")
+        .json(json!({ "email": email, "password": password }))
+        .await;
+    response.assert_ok();
+
+    response
 }

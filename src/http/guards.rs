@@ -20,20 +20,7 @@ impl RequestGuard for GoogleLogin {
     }
 }
 
-/// The token in a `GoogleLogin` header, accepting any case and extra blanks.
-pub fn google_login_token(request: &Request) -> Option<&str> {
-    let header = request.header("authorization")?;
-    let (scheme, credentials) = header.split_once([' ', '\t'])?;
-    if !scheme.eq_ignore_ascii_case("GoogleLogin") {
-        return None;
-    }
-
-    let (key, value) = credentials.trim_start_matches([' ', '\t']).split_once('=')?;
-    if !key.eq_ignore_ascii_case("auth") {
-        return None;
-    }
-
-    let token = value.trim();
-
-    (!token.is_empty()).then_some(token)
+/// The token in the `Authorization: GoogleLogin auth=<token>` header both clients send.
+fn google_login_token(request: &Request) -> Option<&str> {
+    request.header("authorization")?.strip_prefix("GoogleLogin auth=")
 }

@@ -28,26 +28,14 @@ pub fn is_deployed_server(app: &App) -> bool {
     !matches!(app.env, Environment::Local | Environment::Testing) && serves()
 }
 
-/// Whether this process serves, decided as `run` decides it (laravel-rust foundation/console.rs,
-/// `default_to_serve`): past the global flags `-q`, `-v` and `-n` and their long forms, the next argument
-/// is `serve` or an option other than help or version, or there is none.
+/// Whether this process serves: the first argument is `serve` or an option other than help or version, or
+/// there is none. `run`'s own rule (laravel-rust foundation/console.rs, `default_to_serve`) skips the global
+/// flags first, so a command after `-q` counts as serving here, and asks for the settings.
 fn serves() -> bool {
-    std::env::args_os()
-        .skip(1)
-        .find(|argument| !argument.to_str().is_some_and(is_global_flag))
-        .is_none_or(|argument| {
-            argument == "serve"
-                || argument.to_str().is_some_and(|argument| {
-                    argument.starts_with('-') && !matches!(argument, "-h" | "--help" | "-V" | "--version")
-                })
-        })
-}
-
-fn is_global_flag(argument: &str) -> bool {
-    match argument.strip_prefix("--") {
-        Some(long) => matches!(long, "quiet" | "verbose" | "no-interaction"),
-        None => argument
-            .strip_prefix('-')
-            .is_some_and(|flags| !flags.is_empty() && flags.chars().all(|flag| matches!(flag, 'q' | 'v' | 'n'))),
-    }
+    std::env::args_os().nth(1).is_none_or(|argument| {
+        argument == "serve"
+            || argument.to_str().is_some_and(|argument| {
+                argument.starts_with('-') && !matches!(argument, "-h" | "--help" | "-V" | "--version")
+            })
+    })
 }

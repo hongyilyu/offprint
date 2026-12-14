@@ -3,7 +3,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use super::optional_folder_name;
-use crate::actions::streams::{self, EntrySummary, Order, Scope, Selection, Window};
+use crate::actions::streams::{self, EntrySummary, Scope, Selection, Window};
 use crate::models::User;
 
 const PAGE_SIZE: usize = 50;
@@ -49,9 +49,7 @@ pub async fn index(
         selection = selection.read(false);
     }
     let window = Window {
-        order: Order::NewestFirst,
         since: None,
-        until: None,
         after: filters.after,
         limit: PAGE_SIZE,
     };

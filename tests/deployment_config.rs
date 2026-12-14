@@ -7,7 +7,6 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use laravel::testing::prelude::*;
-use support::ReaderRequest;
 
 fn on_a_platform_port() -> Application {
     app::testing::configure()
@@ -29,17 +28,6 @@ fn on_a_platform_port_with_server_port() -> Application {
 #[laravel::test(app = on_a_platform_port_with_server_port)]
 async fn server_port_wins_over_the_platform_port(app: Application) {
     assert_eq!(app.config().server.port, 18124);
-}
-
-fn on_a_platform_port_that_isnt_a_port() -> Application {
-    app::testing::configure()
-        .with_envs([("PORT", "http"), ("SERVER_PORT", "")])
-        .create()
-}
-
-#[laravel::test(app = on_a_platform_port_that_isnt_a_port)]
-async fn a_platform_port_that_isnt_a_port_keeps_the_default(app: Application) {
-    assert_eq!(app.config().server.port, 8000);
 }
 
 /// Start the real binary from `/`, where there's no `.env`, with only `env` besides, as production unless
@@ -107,19 +95,6 @@ fn a_production_server_refuses_to_start_without_a_key_a_url_or_a_database() {
     }
 }
 
-#[test]
-fn every_environment_but_local_and_testing_needs_the_settings_to_serve() {
-    for environment in ["staging", "prod", "Production", "preview"] {
-        let (status, errors) = exit_of(offprint(&["serve"], &[("APP_ENV", environment)]), &["serve"]);
-
-        assert!(!status.success(), "{environment}");
-        assert!(
-            errors.contains("`APP_URL` is required, but isn't set"),
-            "{environment}: {errors}"
-        );
-    }
-}
-
 /// The framework's own advice, `cargo run -- key:generate`, works in neither the image nor on Railway.
 #[test]
 fn a_server_refuses_a_key_it_could_not_encrypt_with_says_how_to_make_one_and_never_prints_it() {
@@ -154,21 +129,10 @@ fn a_server_refuses_a_key_it_could_not_encrypt_with_says_how_to_make_one_and_nev
 
 #[test]
 fn production_commands_run_without_a_key_a_url_or_a_database() {
-    for arguments in [&["list"][..], &["-q", "list"], &["-n", "list"], &["--help"]] {
+    for arguments in [&["list"][..], &["--help"]] {
         let (status, errors) = exit_of(offprint(arguments, &[]), arguments);
 
         assert!(status.success(), "{arguments:?}: {errors}");
-    }
-}
-
-/// `PORT` belongs to the platform, so a value that isn't a port, such as one exported for another tool,
-/// leaves the default rather than stopping every command.
-#[test]
-fn commands_run_with_a_platform_port_that_isnt_a_port() {
-    for port in ["abc", "0"] {
-        let (status, errors) = exit_of(offprint(&["list"], &[("PORT", port), ("SERVER_PORT", "")]), &["list"]);
-
-        assert!(status.success(), "PORT={port}: {errors}");
     }
 }
 
@@ -255,17 +219,17 @@ fn up(address: &str) -> io::Result<String> {
     Ok(answer)
 }
 
-const FAILED_LOGIN: &str = "Email=alice%40example.org&Passwd=wrong";
+fn failed_login(app: &Application, peer: [u8; 4], client: &str) -> laravel::testing::TestRequest {
+    app.post("/web-api/session")
+        .with_ip(peer)
+        .header("x-forwarded-for", client)
+        .json(json!({ "email": "alice@example.org", "password": "wrong" }))
+}
 
-async fn fail_to_sign_in_ten_times(app: &Application) {
-    for _ in 0..10 {
-        let response = app
-            .post("/accounts/ClientLogin")
-            .with_ip([10, 0, 0, 1])
-            .header("x-forwarded-for", "203.0.113.7")
-            .form_body(FAILED_LOGIN)
-            .await;
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+async fn fail_to_sign_in_five_times(app: &Application) {
+    for _ in 0..5 {
+        let response = failed_login(app, [10, 0, 0, 1], "203.0.113.7").await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 }
 
@@ -275,23 +239,13 @@ fn behind_a_trusted_proxy() -> Application {
 
 #[laravel::test(app = behind_a_trusted_proxy)]
 async fn behind_a_trusted_proxy_sign_in_attempts_count_against_the_forwarded_client(app: Application) {
-    fail_to_sign_in_ten_times(&app).await;
+    fail_to_sign_in_five_times(&app).await;
 
-    let same_client = app
-        .post("/accounts/ClientLogin")
-        .with_ip([10, 0, 0, 1])
-        .header("x-forwarded-for", "203.0.113.7")
-        .form_body(FAILED_LOGIN)
-        .await;
-    let other_client = app
-        .post("/accounts/ClientLogin")
-        .with_ip([10, 0, 0, 1])
-        .header("x-forwarded-for", "203.0.113.8")
-        .form_body(FAILED_LOGIN)
-        .await;
+    let same_client = failed_login(&app, [10, 0, 0, 1], "203.0.113.7").await;
+    let other_client = failed_login(&app, [10, 0, 0, 1], "203.0.113.8").await;
 
     assert_eq!(same_client.status(), StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(other_client.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(other_client.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 fn behind_trusted_networks() -> Application {
@@ -302,39 +256,27 @@ fn behind_trusted_networks() -> Application {
 
 #[laravel::test(app = behind_trusted_networks)]
 async fn only_the_listed_proxies_say_which_client_signs_in(app: Application) {
-    fail_to_sign_in_ten_times(&app).await;
-
-    let sign_in = |peer: [u8; 4], client: &'static str| {
-        app.post("/accounts/ClientLogin")
-            .with_ip(peer)
-            .header("x-forwarded-for", client)
-            .form_body(FAILED_LOGIN)
-    };
+    fail_to_sign_in_five_times(&app).await;
 
     assert_eq!(
-        sign_in([10, 0, 0, 1], "203.0.113.8").await.status(),
-        StatusCode::UNAUTHORIZED
+        failed_login(&app, [10, 0, 0, 1], "203.0.113.8").await.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
     );
     assert_eq!(
-        sign_in([192, 0, 2, 1], "203.0.113.7").await.status(),
+        failed_login(&app, [192, 0, 2, 1], "203.0.113.7").await.status(),
         StatusCode::TOO_MANY_REQUESTS
     );
     assert_eq!(
-        sign_in([198, 51, 100, 1], "203.0.113.7").await.status(),
-        StatusCode::UNAUTHORIZED
+        failed_login(&app, [198, 51, 100, 1], "203.0.113.7").await.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
     );
 }
 
 #[laravel::test]
 async fn without_trusted_proxies_a_forwarded_address_cannot_dodge_the_limit(app: Application) {
-    fail_to_sign_in_ten_times(&app).await;
+    fail_to_sign_in_five_times(&app).await;
 
-    let spoofed = app
-        .post("/accounts/ClientLogin")
-        .with_ip([10, 0, 0, 1])
-        .header("x-forwarded-for", "203.0.113.8")
-        .form_body(FAILED_LOGIN)
-        .await;
+    let spoofed = failed_login(&app, [10, 0, 0, 1], "203.0.113.8").await;
 
     assert_eq!(spoofed.status(), StatusCode::TOO_MANY_REQUESTS);
 }

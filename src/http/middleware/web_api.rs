@@ -11,15 +11,18 @@ struct Message {
     message: &'static str,
 }
 
-/// Answer every request under `/web-api` in JSON, errors included. The framework renders a guest's 401, a
+/// Answer every request under `/web-api` and `/reader/api` in JSON, errors included. The framework renders a guest's 401, a
 /// CSRF 403, a validation 422 or an unknown path's 404 as JSON only for a client that asks for JSON, so the
 /// request asks for it here. The router's 405 still arrives unrendered and would become a page, so it gets
 /// a JSON body here, keeping its `Allow` header.
 ///
 /// It runs globally because CSRF protection and the router's 404 and 405 answer before any route middleware.
 #[middleware]
-pub async fn web_api_json(request: Request, next: Next) -> Response {
-    if !(request.resembles("web-api") || request.resembles("web-api/*")) {
+pub async fn api_json(request: Request, next: Next) -> Response {
+    if !["web-api", "web-api/*", "reader/api", "reader/api/*"]
+        .iter()
+        .any(|pattern| request.resembles(pattern))
+    {
         return next.run(request).await;
     }
 
@@ -49,16 +52,13 @@ pub async fn web_api_json(request: Request, next: Next) -> Response {
 
 /// Refuse a signed-in request whose `X-Offprint-Account` names any other account than the one signed in,
 /// before its handler runs: a browser tab opened for one account must not act on another that signed in
-/// on the same browser since. A request without the header is unaffected. The header's raw bytes are
-/// compared, since `Request::header` reads a value that isn't visible ASCII as no header.
+/// on the same browser since. A request without the header is unaffected.
 #[middleware]
 pub async fn pinned_account(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
-    if let Some(pinned) = request.headers().get("x-offprint-account") {
-        let signed_in = auth.id().await?;
-        if signed_in.is_none_or(|id| pinned.as_bytes() != id.to_string().as_bytes()) {
-            let message = "Another account is signed in.";
-            return Ok((StatusCode::CONFLICT, Json(Message { message })).into_response());
-        }
+    if let Some(pinned) = request.header("x-offprint-account")
+        && pinned.parse().ok() != auth.id().await?
+    {
+        return Err(laravel::abort_with(409, "Another account is signed in."));
     }
 
     Ok(next.run(request).await)

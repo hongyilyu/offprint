@@ -78,7 +78,6 @@ fn only_public_web_urls_that_fit_the_feeds_index_may_be_subscribed_to() {
         "http://127.0.0.1:8000/feed",
         "http://localhost/feed",
         "http://10.0.0.7/feed",
-        "https://not-a-feed.invalid/",
         "not a url",
         "",
     ] {

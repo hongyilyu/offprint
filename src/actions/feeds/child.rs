@@ -28,14 +28,14 @@ use super::parse::{self, NotAFeed, ParsedFeed};
 use crate::models::FailureKind;
 
 /// How long a body may take to parse: CPU seconds in the child, and wall-clock seconds the poller waits.
-pub const PARSE_SECONDS: u64 = 10;
+const PARSE_SECONDS: u64 = 10;
 /// How much more memory than it maps once started a child may map. The limit is relative because what
 /// a child maps at start varies by build and machine. The biggest real feed on record, danluu.com's
 /// 6.7 MB, peaks at 53 MiB.
 const MEMORY_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
 /// The most JSON a child may answer with: twice the biggest body a fetch keeps. The biggest real
 /// feed on record answers with 6 MB.
-pub const MAX_OUTPUT_BYTES: usize = 2 * MAX_BODY_BYTES;
+const MAX_OUTPUT_BYTES: usize = 2 * MAX_BODY_BYTES;
 const MAX_ERROR_BYTES: usize = 4 * 1024;
 
 /// How many children parse at once, so parsing holds at most two children's limits. A real feed
@@ -80,7 +80,10 @@ pub async fn parse(
         let bytes = chunk.bytes();
         match chunk.kind() {
             OutputKind::Stdout if output.len() + bytes.len() > MAX_OUTPUT_BYTES => {
-                return Err(Failure::of(FailureKind::ParsedTooLarge));
+                return Err(no_answer(&format!(
+                    "the parsed feed is larger than {} MiB",
+                    MAX_OUTPUT_BYTES >> 20
+                )));
             }
             OutputKind::Stdout => output.extend_from_slice(bytes),
             OutputKind::Stderr => {
@@ -104,7 +107,9 @@ pub async fn parse(
             }
         }
         Ok(_) => Err(no_answer(&stopped(&errors))),
-        Err(error) if error.is::<ProcessTimedOut>() => Err(Failure::of(FailureKind::ParseTimedOut)),
+        Err(error) if error.is::<ProcessTimedOut>() => Err(no_answer(&format!(
+            "the feed took more than {PARSE_SECONDS} seconds to parse"
+        ))),
         Err(error) => {
             laravel::report(error);
             Err(no_answer("the feed parser failed"))
@@ -156,7 +161,7 @@ pub fn answer(input: &[u8]) -> Result<Vec<u8>, String> {
 
 /// A request as the child reads it: the stored URL, the answering URL, the time in microseconds and
 /// the response's charset or nothing, a line each, then the body. Neither a serialized URL nor a
-/// charset name holds a line break.
+/// header value holds a line break.
 pub fn request(body: &[u8], charset: Option<&str>, feed_url: &Url, fetched_from: &Url, now: Timestamp) -> Vec<u8> {
     let charset = charset.unwrap_or_default();
     let mut request = format!("{feed_url}\n{fetched_from}\n{}\n{charset}\n", now.as_microsecond()).into_bytes();

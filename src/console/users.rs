@@ -1,7 +1,7 @@
 use laravel::console::{Console, command};
 use laravel::model::{create, update};
 use laravel::str;
-use laravel::validation::{Validate, ValidationError};
+use laravel::validation::Validate;
 
 use crate::models::{User, normalize_email};
 
@@ -25,13 +25,9 @@ pub async fn create_user(
 ) -> laravel::Result<u8> {
     let email = normalize_email(&email);
 
-    match (Address { email: email.clone() }).validate().await {
-        Ok(_) => {}
-        Err(ValidationError::Failed(error)) => return Err(error),
-        Err(_) => {
-            console.error(format!("`{email}` isn't an email address."));
-            return Ok(1);
-        }
+    if (Address { email: email.clone() }).validate().await.is_err() {
+        console.error(format!("`{email}` isn't an email address."));
+        return Ok(1);
     }
     if User::query().filter(User::email.eq(&email)).exists().await? {
         console.error(format!("An account with the email `{email}` already exists."));

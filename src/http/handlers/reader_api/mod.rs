@@ -13,5 +13,4 @@ pub mod subscriptions;
 pub mod tags;
 pub mod tokens;
 pub mod unread_counts;
-pub mod user_info;
 pub mod wire;

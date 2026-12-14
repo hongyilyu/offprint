@@ -6,11 +6,9 @@ use laravel::embed::Embedded;
 use laravel::http::header;
 use laravel::prelude::*;
 
-/// The policy for the reader's page: its own scripts, styles and API only, and article images from any web
-/// address. Sanitized article HTML can't run scripts or load frames even if it slipped past both sanitizers.
-const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
-     img-src 'self' https: http:; connect-src 'self'; font-src 'self'; object-src 'none'; frame-src 'none'; \
-     base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+/// The policy for the reader's page, which loads everything from its own origin and renders no article HTML.
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; \
+     form-action 'self'; frame-ancestors 'none'";
 
 /// The reader's scripts, styles and icon, served under `/vendor/reader/`.
 pub fn assets() -> Embedded {

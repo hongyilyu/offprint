@@ -22,7 +22,6 @@ pub struct FolderCount {
 #[laravel::input]
 #[validate(authenticated)]
 pub struct FolderChange {
-    #[validate(required)]
     name: String,
 }
 
@@ -62,7 +61,7 @@ pub async fn destroy(
     Params(name): Params<String>,
 ) -> laravel::Result<NoContent> {
     let name = FolderName::parse(&name).or_abort(404)?;
-    let deleted = folders::delete(user.id, &[name]).await?;
+    let deleted = folders::delete(user.id, &name).await?;
     laravel::abort_unless(deleted > 0, 404)?;
 
     Ok(NoContent)

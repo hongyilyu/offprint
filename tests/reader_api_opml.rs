@@ -3,7 +3,6 @@ mod support;
 use std::time::{Duration, Instant};
 
 use app::models::{Feed, Subscription, User};
-use laravel::db;
 use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::TestResponse;
@@ -56,7 +55,7 @@ async fn export_lists_the_accounts_subscriptions_as_opml_with_folders_around_the
 
     app.get("/reader/api/0/subscription/export").await.assert_unauthorized();
     let posted = app.post("/reader/api/0/subscription/export").reader(&auth).await;
-    assert_bad_request(&posted, "export by POST");
+    assert_eq!(posted.status(), StatusCode::METHOD_NOT_ALLOWED, "export by POST");
 
     Ok(())
 }
@@ -97,42 +96,6 @@ async fn filed(app: &Application, auth: &str) -> Vec<(String, Option<String>)> {
             (subscription["url"].as_str().unwrap().to_owned(), folder)
         })
         .collect()
-}
-
-/// An import asks for the extra try a failing feed gets when the account is new to it, as quickadd does, and
-/// keeps the feed's schedule for every account that reads it.
-#[laravel::test]
-async fn importing_a_failing_feed_another_account_reads_asks_for_an_extra_try(app: Application) -> laravel::Result<()> {
-    app.freeze_second();
-    let now = laravel::now().timestamp();
-    let later = now + 2.hours();
-    let failing = create!(Feed::factory() {
-        url: "https://failing.example.org/feed.xml",
-        next_fetch_at: later,
-        last_fetched_at: now - 1.hour(),
-        failure_count: 3,
-    })
-    .await?;
-    let bob = User::factory().create().await?;
-    create!(Subscription {
-        user: &bob,
-        feed: &failing
-    })
-    .await?;
-    let auth = sign_in(&app, &User::factory().create().await?).await;
-
-    let imported = import(
-        &app,
-        &auth,
-        opml(r#"<outline xmlUrl="https://failing.example.org/feed.xml"/>"#),
-    )
-    .await;
-
-    assert_ok_body(&imported);
-    let feed = Feed::find(failing.id).await?.unwrap();
-    assert_eq!((feed.next_fetch_at, feed.refresh_requested_at), (later, Some(now)));
-
-    Ok(())
 }
 
 /// An OPML document whose body lists these outlines.
@@ -177,7 +140,6 @@ async fn import_files_feeds_in_the_folder_of_their_top_outline_and_skips_what_it
     <outline text="&name;"><outline xmlUrl="https://named.example.org/feed"/></outline>
     <outline text="Moved"><outline xmlUrl="https://example.org/feed.xml"/></outline>
     <outline text="News & Politics"><outline xmlUrl="https://example.org/feed?format=rss&lang=en"/></outline>
-    <outline text="Caf&#233; & Co &amp; more"><outline xmlUrl="https://mixed.example.org/feed?a=1&amp;b=2&c=3"/></outline>
   </body>
 </opml>"#;
 
@@ -198,17 +160,12 @@ async fn import_files_feeds_in_the_folder_of_their_top_outline_and_skips_what_it
                 "https://example.org/feed?format=rss&lang=en".to_owned(),
                 folder("News & Politics")
             ),
-            (
-                "https://mixed.example.org/feed?a=1&b=2&c=3".to_owned(),
-                folder("Café & Co & more")
-            ),
             ("https://named.example.org/feed".to_owned(), folder("&name;")),
             ("https://rust.example.org/feed?a=1&b=2".to_owned(), folder("Tech")),
             ("https://top.example.org/feed.xml".to_owned(), None),
         ],
-        "nested outlines file into the top one, refused URLs are skipped, a bare & reads as written beside \
-         the references it sits among, a value that doesn't decode otherwise reads as written, and a \
-         refused folder name leaves its feeds unfiled"
+        "nested outlines file into the top one, refused URLs are skipped, a value that doesn't decode, such \
+         as one with a bare &, reads as written, and a refused folder name leaves its feeds unfiled"
     );
     http.assert_nothing_sent();
     let now = laravel::now().timestamp();
@@ -222,42 +179,7 @@ async fn import_files_feeds_in_the_folder_of_their_top_outline_and_skips_what_it
 
     let again = import(&app, &auth, document).await;
     assert_ok_body(&again);
-    assert_eq!(filed(&app, &auth).await.len(), 9, "importing again changes nothing");
-
-    Ok(())
-}
-
-/// An imported feed is subscribed and filed in one transaction, so a subscription never exists without
-/// the folder it was listed in.
-#[laravel::test]
-async fn an_imported_feed_that_cannot_be_filed_is_not_subscribed(app: Application) -> laravel::Result<()> {
-    let lib = library().await;
-    let auth = sign_in(&app, &lib.alice).await;
-    db::query!(
-        "CREATE FUNCTION refuse_folders() RETURNS trigger LANGUAGE plpgsql AS
-         $$ BEGIN RAISE EXCEPTION 'no new folders'; END $$"
-    )
-    .statement()
-    .await?;
-    db::query!("CREATE TRIGGER refuse_folders BEFORE INSERT ON folders FOR EACH ROW EXECUTE FUNCTION refuse_folders()")
-        .statement()
-        .await?;
-
-    let imported = import(
-        &app,
-        &auth,
-        opml(r#"<outline text="News"><outline xmlUrl="https://example.org/new.xml"/></outline>"#),
-    )
-    .await;
-
-    imported.assert_server_error();
-    assert!(
-        !filed(&app, &auth)
-            .await
-            .iter()
-            .any(|(url, _)| url == "https://example.org/new.xml"),
-        "the subscription went with its folder"
-    );
+    assert_eq!(filed(&app, &auth).await.len(), 8, "importing again changes nothing");
 
     Ok(())
 }
@@ -304,7 +226,7 @@ async fn import_refuses_what_isnt_an_opml_document_of_at_most_1000_feeds_and_10_
     app.assert_database_empty("subscriptions").await;
     app.assert_database_empty("folders").await;
     let fetched = app.get("/reader/api/0/subscription/import").reader(&auth).await;
-    assert_bad_request(&fetched, "import by GET");
+    assert_eq!(fetched.status(), StatusCode::METHOD_NOT_ALLOWED, "import by GET");
     app.post("/reader/api/0/subscription/import")
         .body(opml(&feeds(1)))
         .await

@@ -33,13 +33,11 @@ pub struct SubscriptionRow {
 #[derive(Serialize)]
 pub struct Subscribed {
     feed_id: i64,
-    title: String,
 }
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct NewSubscription {
-    #[validate(required)]
     url: String,
     folder: Option<String>,
 }
@@ -103,9 +101,10 @@ impl SubscriptionRow {
 }
 
 /// Subscribe to a feed URL, sharing the feed with every account that subscribes to it and fetching a feed
-/// no account reads yet first, during the request when it can be, so the answer names it by its own
-/// title. Otherwise its title is its URL until the next poll fetches it. A site's page typed in as the
-/// address, which that fetch finds isn't a feed, is refused with no subscription and no folder made.
+/// no account reads yet first, during the request when it can be, so the reader opens it with its own
+/// title and entries. Otherwise its title is its URL until the next poll fetches it. A site's page typed
+/// in as the address, which that fetch finds isn't a feed, is refused with no subscription and no folder
+/// made.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<NewSubscription>,
@@ -113,14 +112,11 @@ pub async fn store(
     let url = feed_url("url", &input.url)?;
     let folder = optional_folder_name("folder", input.folder.as_deref())?;
 
-    let Some(subscribed) = subscriptions::add(user.id, &url, folder.as_ref()).await? else {
+    let Some(feed_id) = subscriptions::add(user.id, &url, folder.as_ref()).await? else {
         invalid!(url => "That address isn't a feed. Enter the address of the site's RSS or Atom feed.");
     };
 
-    Ok(Created(Subscribed {
-        feed_id: subscribed.feed_id,
-        title: subscribed.title,
-    }))
+    Ok(Created(Subscribed { feed_id }))
 }
 
 pub async fn update(
@@ -155,7 +151,7 @@ pub async fn update(
     };
     let change = Change { leave: None, file };
 
-    let subscribed = subscriptions::change(user.id, &[(feed_id, retitle)], &change).await?;
+    let subscribed = subscriptions::change(user.id, feed_id, retitle, &change).await?;
     laravel::abort_unless(subscribed, 404)?;
 
     Ok(NoContent)
@@ -165,7 +161,7 @@ pub async fn destroy(
     Authenticated(user): Authenticated<User>,
     Params(feed_id): Params<i64>,
 ) -> laravel::Result<NoContent> {
-    let removed = subscriptions::unsubscribe(user.id, &[feed_id]).await?;
+    let removed = subscriptions::unsubscribe(user.id, feed_id).await?;
     laravel::abort_unless(removed > 0, 404)?;
 
     Ok(NoContent)

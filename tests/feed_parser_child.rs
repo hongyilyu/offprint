@@ -409,12 +409,12 @@ async fn a_parser_child_that_cant_start_answers_too_much_runs_too_long_or_stops_
         (
             verbose,
             "the parsed feed is larger than 20 MiB",
-            FailureKind::ParsedTooLarge,
+            FailureKind::ParseFailed,
         ),
         (
             slow,
             "the feed took more than 10 seconds to parse",
-            FailureKind::ParseTimedOut,
+            FailureKind::ParseFailed,
         ),
         (
             stopped,

@@ -24,33 +24,6 @@ function unreadOf(feeds: Subscription[]): number {
     return feeds.reduce((sum, feed) => sum + feed.unread, 0);
 }
 
-/** One feed's unread count going up or down, by a change to one of its articles. */
-export type UnreadMove = { feedId: number; by: number };
-
-/** The library with those moves made. No feed's count goes below zero, and each folder's count moves by as
- * much as its feeds' did. */
-export function withUnreadMoved(library: Library, moves: UnreadMove[]): Library {
-    const byFeed = new Map<number, number>();
-    for (const { feedId, by } of moves) byFeed.set(feedId, (byFeed.get(feedId) ?? 0) + by);
-    const subscriptions = library.subscriptions.map((feed) => ({
-        ...feed,
-        unread: Math.max(0, feed.unread + (byFeed.get(feed.feed_id) ?? 0)),
-    }));
-    const byFolder = new Map<string, number>();
-    library.subscriptions.forEach((feed, index) => {
-        if (feed.folder === null) return;
-        byFolder.set(feed.folder, (byFolder.get(feed.folder) ?? 0) + subscriptions[index].unread - feed.unread);
-    });
-
-    return {
-        subscriptions,
-        folders: library.folders.map((folder) => ({
-            ...folder,
-            unread: Math.max(0, folder.unread + (byFolder.get(folder.name) ?? 0)),
-        })),
-    };
-}
-
 /** The feeds with no folder first, then each folder with its feeds. An empty folder is kept. */
 export function feedGroups(library: Library): { folder: Folder | null; feeds: Subscription[] }[] {
     const unfiled = feedsIn(library, null);

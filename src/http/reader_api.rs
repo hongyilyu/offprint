@@ -2,7 +2,6 @@
 
 use laravel::http::header;
 use laravel::prelude::*;
-use sha2::{Digest, Sha256};
 
 /// The most item IDs one request may name. NetNewsWire sends at most 1,000.
 pub const MAX_ITEM_IDS: usize = 1_000;
@@ -42,24 +41,6 @@ impl Form {
 
 fn pairs(form: &[u8]) -> impl Iterator<Item = (String, String)> + '_ {
     url::form_urlencoded::parse(form).map(|(key, value)| (key.into_owned(), value.into_owned()))
-}
-
-/// The write token `T` for an auth token, in FreshRSS's 57-character form of 40 hex digits padded with
-/// `Z`. It is derived from the auth token alone, so it lasts exactly as long as the token.
-pub fn action_token(auth_token: &str) -> String {
-    let digest = hex::encode(Sha256::digest(format!("offprint:action:{auth_token}")));
-
-    format!("{}{}", &digest[..40], "Z".repeat(17))
-}
-
-/// Whether a write may go ahead with the `T` it sent. Like FreshRSS, an absent, empty or `x` value is
-/// accepted: the auth header already proves the caller, and Newsboat keeps sending `T=` for the rest of
-/// its run once a single `/token` call fails.
-pub fn accepts_action_token(sent: Option<&str>, auth_token: &str) -> bool {
-    match sent.unwrap_or_default() {
-        "" | "x" => true,
-        sent => sent == action_token(auth_token),
-    }
 }
 
 pub fn text(status: StatusCode, body: impl Into<String>) -> Response {

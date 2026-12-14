@@ -1,6 +1,5 @@
 //! OPML, the outline document feed readers export their subscriptions as and import them from.
 
-use std::borrow::Cow;
 use std::fmt::Write;
 
 use quick_xml::XmlVersion;
@@ -10,7 +9,6 @@ use quick_xml::events::Event;
 use quick_xml::events::attributes::Attribute;
 use quick_xml::reader::Reader;
 
-use crate::actions::feeds::is_reference;
 use crate::actions::folders::FolderName;
 use crate::actions::subscriptions::{self, FeedUrl};
 
@@ -110,10 +108,10 @@ pub fn feeds(document: &[u8]) -> Option<Vec<Listed>> {
 }
 
 /// An element's attribute, matched without regard to case as readers write `xmlUrl` both ways, the
-/// first one when a name repeats. A bare `&`, which exports write in a URL's query, reads as written
-/// beside the references the value holds. A value that still doesn't decode, such as one naming an
-/// entity the document declares, reads as written, as feed-rs reads a feed's attributes; `FeedUrl`
-/// and `FolderName` still decide what it may name.
+/// first one when a name repeats. A value whose references don't decode, such as one holding a bare
+/// `&`, which exports write in a URL's query, or naming an entity the document declares, reads as
+/// written in the document's encoding, or as lossy UTF-8 when its bytes aren't valid there, as feed-rs
+/// reads a feed's attributes; `FeedUrl` and `FolderName` still decide what it may name.
 fn attribute(attributes: &[Attribute<'_>], name: &str, decoder: Decoder) -> Option<String> {
     let attribute = attributes.iter().find(|attribute| {
         attribute
@@ -122,36 +120,14 @@ fn attribute(attributes: &[Attribute<'_>], name: &str, decoder: Decoder) -> Opti
             .as_ref()
             .eq_ignore_ascii_case(name.as_bytes())
     })?;
-    let decoded = |attribute: &Attribute| {
-        attribute
-            .decoded_and_normalized_value(XmlVersion::Implicit1_0, decoder)
-            .ok()
-            .map(Cow::into_owned)
-    };
 
-    Some(
-        decoded(attribute)
-            .or_else(|| {
-                decoded(&Attribute {
-                    key: attribute.key,
-                    value: bare_amps_escaped(&attribute.value).into(),
-                })
-            })
-            .unwrap_or_else(|| String::from_utf8_lossy(&attribute.value).into_owned()),
-    )
-}
+    let value = attribute
+        .decoded_and_normalized_value(XmlVersion::Implicit1_0, decoder)
+        .ok()
+        .or_else(|| decoder.decode(&attribute.value).ok())
+        .unwrap_or_else(|| String::from_utf8_lossy(&attribute.value));
 
-/// A value with each `&` that starts no reference written `&amp;`.
-fn bare_amps_escaped(value: &[u8]) -> Vec<u8> {
-    let mut escaped = Vec::with_capacity(value.len());
-    for (at, &byte) in value.iter().enumerate() {
-        escaped.push(byte);
-        if byte == b'&' && !is_reference(&value[at + 1..]) {
-            escaped.extend_from_slice(b"amp;");
-        }
-    }
-
-    escaped
+    Some(value.into_owned())
 }
 
 /// Subscribe the account to each listed feed, filed in its folder, each in a transaction of its own.

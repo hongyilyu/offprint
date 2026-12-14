@@ -1,8 +1,8 @@
 use laravel::console::{Console, command};
 
-use crate::actions::feeds::{self, BATCH_SIZE, PollerLock, Refreshed, child};
+use crate::actions::feeds::{self, PollerLock, Refreshed, child};
 
-/// Refresh every feed that's due now, batch after batch as the server's poller would, or one feed
+/// Refresh a batch of the feeds that are due now, as one tick of the server's poller does, or one feed
 /// whether or not it's due.
 #[command("feeds:refresh")]
 pub async fn refresh_feeds(
@@ -42,21 +42,10 @@ pub async fn refresh_feeds(
 }
 
 async fn refresh_due_feeds(console: &mut Console) -> laravel::Result<u8> {
-    let mut refreshed = Vec::new();
-    loop {
-        let Some(batch) = feeds::refresh_due_feeds().await? else {
-            console.warn("Another process is polling feeds right now.");
-            if refreshed.is_empty() {
-                return Ok(1);
-            }
-            break;
-        };
-        let last = batch.len() < BATCH_SIZE;
-        refreshed.extend(batch);
-        if last {
-            break;
-        }
-    }
+    let Some(refreshed) = feeds::refresh_due_feeds().await? else {
+        console.warn("Another process is polling feeds right now.");
+        return Ok(1);
+    };
 
     if refreshed.is_empty() {
         console.success("No feeds are due.");

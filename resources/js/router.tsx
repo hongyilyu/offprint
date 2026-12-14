@@ -17,8 +17,7 @@ import { LoginPage } from './pages/login';
 import { ReaderLayout } from './pages/reader-layout';
 import { StreamPage } from './pages/stream';
 import { sessionQuery } from './queries';
-import { returnPath } from './return-path';
-import { ALL, parseFeedId, STARRED } from './stream';
+import { ALL, STARRED } from './stream';
 import { Button, BUTTON, PageMessage } from './ui';
 
 /** Whether an account is signed in. Any failure other than "signed out" is left to the error page. */
@@ -39,9 +38,9 @@ const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ c
 const loginRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/login',
-    // A refused value is set to undefined, not left out: a key left out keeps what the address said.
+    // A non-string value is set to undefined, not left out: a key left out keeps what the address said.
     validateSearch: (search: Record<string, unknown>): { redirect?: string } => ({
-        redirect: returnPath(search.redirect, BASE),
+        redirect: typeof search.redirect === 'string' ? search.redirect : undefined,
     }),
     beforeLoad: async ({ context }) => {
         if (await signedIn(context.queryClient)) throw redirect({ to: '/' });
@@ -58,7 +57,7 @@ const readerRoute = createRoute({
     }),
     beforeLoad: async ({ context, location }) => {
         if (!(await signedIn(context.queryClient))) {
-            throw redirect({ to: '/login', search: { redirect: returnPath(location.href, BASE) } });
+            throw redirect({ to: '/login', search: { redirect: location.href } });
         }
     },
     component: ReaderLayout,
@@ -80,9 +79,7 @@ const feedRoute = createRoute({
     getParentRoute: () => readerRoute,
     path: '/feeds/$feedId',
     component: function FeedPage() {
-        const feedId = parseFeedId(feedRoute.useParams().feedId);
-
-        return feedId === null ? <NotFound /> : <StreamPage stream={{ kind: 'feed', feedId }} />;
+        return <StreamPage stream={{ kind: 'feed', feedId: Number(feedRoute.useParams().feedId) }} />;
     },
 });
 
@@ -153,7 +150,7 @@ type AppRouter = ReturnType<typeof createAppRouter>;
 /** The sign-in page, saying where the account was so that signing in again returns there, unless `returning`
  * is false. */
 export function signInAddress(router: AppRouter, returning = true): string {
-    const redirect = returning ? returnPath(router.state.location.href, BASE) : undefined;
+    const redirect = returning ? router.state.location.href : undefined;
 
     return router.buildLocation({ to: '/login', search: { redirect } }).href;
 }

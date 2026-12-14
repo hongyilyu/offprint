@@ -24,7 +24,7 @@ pub struct ItemRef {
 /// Page through the ids of a stream's entries, as NetNewsWire does to reconcile unread and starred sets.
 pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let form = Form::of(&request);
-    let Some(selection) = wire::filtered_stream(form.first("s"), &form, user.id) else {
+    let Some(selection) = wire::filtered_stream(form.first("s"), &form) else {
         return Ok(bad_request());
     };
     let page = streams::ids(user.id, &selection, &wire::window(&form, MAX_IDS)).await?;

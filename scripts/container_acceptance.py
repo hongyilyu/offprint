@@ -3,31 +3,26 @@
 
   1. `key:generate --show`, then the pre-deploy `migrate --force`, from the image itself.
   2. Serve on the `PORT` a platform injects; `/up` answers 200, also for Railway's health-check host;
-     other hosts get 400; the embedded reader's assets are served.
+     the embedded reader's assets are served.
   3. `user:create` and `app-password:create`; sign in through the browser API and the Reader API;
      subscribe to a public feed, which the production server parses in its `feeds:parse` child, and check
-     the feed stored entries without an error; serve a feed from a container on the private network and
-     check the outbound guard refuses it, by address and by name; mark one article read and starred
-     natively and star another in the browser.
+     the feed stored entries without an error; mark one article read and starred natively and star another
+     in the browser.
   4. Replace the app container: the browser session, the native token, the articles and their state survive.
   5. Start two app containers at once with every feed overdue and one feed slow to answer: pg_locks shows
      one container holding the poller lock, and the PostgreSQL statement log shows it held across the other's
      attempt and across its own refresh, with every due-feeds query and feed write its own; only it logs a poll.
-  6. Stop the database: `/up` still answers 200, because it checks only that the application booted, while
-     the browser session, which lives in PostgreSQL, answers a bare 500.
 
-Everything runs on a private network. Only the app port is published, on 127.0.0.1, and neither the
-database nor the private feed's server is published. The run removes the containers, the network and the
-volume it created, and nothing else, when it ends, fails, or stops on SIGTERM, SIGHUP or SIGINT, also when
-SIGHUP comes from a terminal that has gone; a signal after teardown's first line is ignored. The database's
-volume is unnamed, so a run never mounts or removes an existing one. Each container, the network and the
-volume carry the label `offprint.acceptance=<prefix>`, and the run prints its prefix first, so what a run
-killed with SIGKILL left behind is listed by `docker ps -a --filter label=offprint.acceptance=<prefix>` and
-the same filter on `docker volume ls` and `docker network ls`.
+Everything runs on a private network. Only the app port is published, on 127.0.0.1, and the database isn't.
+The run removes the containers, the network and the volume it created, and nothing else, when it ends, fails,
+or stops on SIGTERM, SIGHUP or SIGINT, also when SIGHUP comes from a terminal that has gone; a signal after
+teardown sets its ignores is ignored. The database's volume is unnamed, so a run never mounts or removes an
+existing one. Each container, the network and the volume carry the label `offprint.acceptance=<prefix>`, and
+the run prints its prefix first, so what a run killed with SIGKILL left behind is listed by
+`docker ps -a --filter label=offprint.acceptance=<prefix>` and the same filter on `docker volume ls` and
+`docker network ls`.
 
   OFFPRINT_IMAGE     image to test (default offprint:latest, from `docker build -t offprint .`)
-  OFFPRINT_PREFIX    prefix of every container and network name (default offprint-acceptance- and six
-                     random hex digits, so concurrent runs never share a name)
   OFFPRINT_PORT      host port on 127.0.0.1 (default 18400); concurrent runs each need their own
   OFFPRINT_FEED      public feed to subscribe to (default https://xkcd.com/atom.xml)
   OFFPRINT_SLOW_URL  public URL that takes seconds to answer, so a poll holds the lock (default
@@ -39,12 +34,9 @@ import json
 import os
 import re
 import secrets
-import shutil
 import signal
 import subprocess
 import sys
-import tempfile
-import threading
 import time
 import urllib.error
 import urllib.parse
@@ -53,28 +45,24 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 IMAGE = os.environ.get("OFFPRINT_IMAGE", "offprint:latest")
-PREFIX = os.environ.get("OFFPRINT_PREFIX") or f"offprint-acceptance-{secrets.token_hex(3)}-"
+PREFIX = f"offprint-acceptance-{secrets.token_hex(3)}-"
 PORT = int(os.environ.get("OFFPRINT_PORT", "18400"))
 FEED = os.environ.get("OFFPRINT_FEED", "https://xkcd.com/atom.xml")
 SLOW_URL = os.environ.get("OFFPRINT_SLOW_URL", "https://httpbin.org/delay/10")
 
 BASE = f"http://127.0.0.1:{PORT}"
 CONTAINER_PORT = 8080
-NETWORK, DB, FIXTURE = f"{PREFIX}net", f"{PREFIX}db", f"{PREFIX}fixture"
+NETWORK, DB = f"{PREFIX}net", f"{PREFIX}db"
 READ = "user/-/state/com.google/read"
 STARRED = "user/-/state/com.google/starred"
 SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "actions", "feeds", "mod.rs")
 with open(SOURCE) as source:
     POLLER_LOCK = int(re.search(r"pub const POLLER_LOCK: i64 = (0x[0-9a-fA-F_]+);", source.read()).group(1), 0)
 LABEL = f"offprint.acceptance={PREFIX}"
-TEMPORARY = []
 # What this run created, as (kind, id), so teardown removes those and never another run's resources.
 CREATED = []
 STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
-# The standard streams that are a terminal, which a hangup takes away. A stream sent to a file keeps working,
-# and one that is closed, as with `>&-`, is None.
-TERMINALS = [stream.fileno() for stream in (sys.stdout, sys.stderr) if stream is not None and stream.isatty()]
-POSTGRES, NGINX = "postgres:18-alpine", "nginx:alpine"
+POSTGRES = "postgres:18-alpine"
 
 
 def main():
@@ -89,11 +77,6 @@ def main():
 
 
 def stopped(number, _):
-    if number == signal.SIGHUP:
-        # A SIGHUP usually means the terminal has gone, and a write to it would raise before teardown.
-        devnull = os.open(os.devnull, os.O_WRONLY)
-        for stream in TERMINALS:
-            os.dup2(devnull, stream)
     sys.exit(f"stopped by {signal.Signals(number).name}")
 
 
@@ -101,7 +84,7 @@ def run():
     # create() holds off a stop until Docker answers, which waits out a pull, so a missing image is pulled
     # first, where a stop ends the pull. An image that can't be pulled fails the run here, before anything
     # is created.
-    for image in (IMAGE, POSTGRES, NGINX):
+    for image in (IMAGE, POSTGRES):
         if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode != 0:
             step(f"pull {image}")
             docker("pull", image)
@@ -138,7 +121,6 @@ def run():
     check(http("GET", "/up")[0] == 200, "/up answers 200")
     check(http("GET", "/up", headers={"Host": "healthcheck.railway.app"})[0] == 200,
           "/up answers 200 for Railway's health-check host")
-    check(http("GET", "/app", headers={"Host": "attacker.example"})[0] == 400, "another Host gets 400")
     status, _, shell = http("GET", "/app")
     assets = re.findall(r'(?:src|href)="(/vendor/reader/[^"]+)"', shell.decode())
     check(status == 200 and len(assets) >= 2, f"/app serves the reader shell referencing {assets}")
@@ -183,9 +165,6 @@ def run():
     lines = wait_for(lambda: polled(name("app-1")), "app-1 to poll the feed, now due, and log it", timeout=90)
     check("://" not in "".join(lines), f"app-1 logs its poll without a URL: {lines[-1]}")
 
-    step("serve a feed on the private network: the outbound guard never fetches it")
-    private_feed(native)
-
     step("mark one article read and starred natively, star another in the browser")
     check(native.edit(first, a=[READ, STARRED]) == "OK", f"edit-tag on {first} answers OK")
     status, entry = browser.json("PATCH", f"/web-api/entries/{second}/state", {"starred": True})
@@ -219,71 +198,14 @@ def run():
     psql("SELECT pg_reload_conf()")
     since = docker("exec", DB, "date", "-u", "+%Y-%m-%dT%H:%M:%SZ").strip()
     app_3 = create("container", *app_args(env, "app-3"))
-    # A thread starts with its creator's signal mask, so blocking the stops while the pool creates its
-    # workers keeps them blocked in the workers from their first instruction. A stop then always reaches
-    # the main thread, during teardown too.
     with ThreadPoolExecutor(2) as pool:
-        unblocked = signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
-        try:
-            starts = [pool.submit(docker, "start", container) for container in (name("app-2"), app_3)]
-        finally:
-            signal.pthread_sigmask(signal.SIG_SETMASK, unblocked)
+        starts = [pool.submit(docker, "start", container) for container in (name("app-2"), app_3)]
     for started in starts:
         started.result()
     holders = sample_lock_holders(seconds=15)
     psql("ALTER SYSTEM RESET log_statement")
     psql("SELECT pg_reload_conf()")
     report_pollers(since, holders)
-    check_fixture_untouched()
-
-    step("stop the database: /up does not depend on it")
-    docker("stop", DB)
-    check(http("GET", "/up")[0] == 200, "/up still answers 200 without the database")
-    status, error = Browser().json("GET", "/web-api/session")
-    check(status == 500 and error == {"message": "Server Error"},
-          f"without the database the session store fails and /web-api/session answers 500: {error}")
-
-
-def private_feed(native):
-    """Serve a feed from nginx on the private network, unpublished, and subscribe to it by address and by
-    its Docker DNS name. The outbound guard refuses both before any request, so this proves the guard, not
-    what the parser would make of the feed."""
-    directory = tempfile.mkdtemp(prefix=PREFIX)
-    TEMPORARY.append(directory)
-    os.chmod(directory, 0o755)
-    with open(os.path.join(directory, "feed.xml"), "w") as body:
-        body.write('<rss version="2.0"><channel><title>Private</title><item><guid>private</guid>'
-                   "<title>Private</title></item></channel></rss>")
-    os.chmod(os.path.join(directory, "feed.xml"), 0o644)
-    run_container("--name", FIXTURE, "--network", NETWORK, "-v", f"{directory}:/usr/share/nginx/html:ro",
-                  NGINX)
-    address = container_ip(FIXTURE)
-    print(f"  ports of {FIXTURE}: {docker('port', FIXTURE).strip() or 'none published'}")
-    reachable = wait_for(lambda: subprocess.run(
-        ["docker", "exec", DB, "wget", "-qO-", f"http://{FIXTURE}/feed.xml"], capture_output=True
-    ).stdout[:60], f"{FIXTURE} to serve the feed on the network")
-    print(f"  {DB} fetches http://{FIXTURE}/feed.xml over the network: {reachable!r}...")
-
-    by_address = f"http://{address}/feed.xml"
-    refused = native.quickadd(by_address)
-    check(refused.get("numResults") == 0 and "streamId" not in refused, f"quickadd refuses {by_address}: {refused}")
-
-    by_name = f"http://{FIXTURE}/feed.xml"
-    feed = native.subscribe(by_name)
-    last_error = wait_for(lambda: (psql(f"SELECT last_error FROM feeds WHERE id = {feed} "
-                                        "AND last_error <> 'the last refresh didn''t finish'").strip() or None),
-                          f"the poller to try {by_name}", timeout=150)
-    entries = psql(f"SELECT count(*) FROM entries WHERE feed_id = {feed}").strip()
-    check(entries == "0", f"{by_name} stored no entries and failed with: {last_error}")
-    check_fixture_untouched()
-
-
-def check_fixture_untouched():
-    app_addresses = {container_ip(name(suffix)) for suffix in ("app-1", "app-2", "app-3") if exists(name(suffix))}
-    requests = [line for line in docker_logs(FIXTURE).splitlines() if "GET /feed.xml" in line]
-    from_app = [line for line in requests if line.split()[0] in app_addresses]
-    print(f"  {FIXTURE} access log: {len(requests)} request(s), from {sorted({line.split()[0] for line in requests})}")
-    check(not from_app, f"no app container ({sorted(app_addresses)}) ever reached {FIXTURE}")
 
 
 def serve(env, suffix):
@@ -439,12 +361,9 @@ class Native:
         return body
 
     def subscribe(self, url):
-        added = self.quickadd(url)
+        added = json.loads(self.call("POST", "/reader/api/0/subscription/quickadd", [("quickadd", url), ("T", self.token)]))
         print(f"  quickadd {url}: {added}")
         return added["streamId"].removeprefix("feed/")
-
-    def quickadd(self, url):
-        return json.loads(self.call("POST", "/reader/api/0/subscription/quickadd", [("quickadd", url), ("T", self.token)]))
 
     def item_ids(self, stream):
         query = urllib.parse.urlencode({"s": stream, "n": 50})
@@ -522,10 +441,7 @@ def create(kind, *args):
     """`docker <kind> create`, remembering what Docker returns for teardown. A container or network name
     that is taken fails the command, so the run never claims what another made. The stop signals wait
     until Docker has answered, after pulling the image if it must, and the id is recorded, so a stopped run
-    never leaves what it didn't record. That holds only with no other thread alive: the mask covers only the
-    calling thread, so the kernel can hand a stop to another thread, and Python then runs the handler in the
-    main thread during the call."""
-    assert threading.active_count() == 1, "create() runs with no other thread alive"
+    never leaves what it didn't record."""
     signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
     try:
         made = docker(kind, "create", "--label", LABEL, *args).strip()
@@ -551,18 +467,13 @@ def one_off(suffix, *args, stderr=False):
 
 
 def teardown():
-    # A second signal must not cut the removals short. The pool's workers are created with the stops blocked,
-    # so the block covers every thread from this first line, and the ignore then covers any other. The docker
-    # commands run in their own session, so a signal sent to this process group or a terminal's hangup
-    # doesn't reach them.
-    signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
+    # Ignored rather than handled, so a second signal after this can't cut the removals short. The docker commands run
+    # in their own session, so a signal sent to this process group or a terminal's hangup doesn't reach them.
     for stop in STOPS:
         signal.signal(stop, signal.SIG_IGN)
     for kind, made in reversed(CREATED):
         remove = ["rm", "-f"] if kind == "container" else [kind, "rm"]
         subprocess.run(["docker", *remove, made], capture_output=True, start_new_session=True)
-    for directory in TEMPORARY:
-        shutil.rmtree(directory, ignore_errors=True)
     left = [made for kind, made in CREATED if exists(made, kind)]
     try:
         step("tear down")

@@ -7,9 +7,8 @@ use laravel::db;
 use laravel::hash;
 use laravel::http::client;
 use laravel::model::create;
-use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use support::{ReaderRequest, assert_json_error, due_feed, parser, reload, rss};
+use support::{ReaderRequest, assert_json_error, browser_sign_in, due_feed, parser, reload, rss};
 
 #[laravel::test]
 async fn creating_an_account_prints_a_generated_browser_password_once(app: Application) -> laravel::Result<()> {
@@ -85,17 +84,6 @@ async fn an_account_needs_an_address_the_browser_sign_in_accepts(app: Applicatio
     }
 
     app.assert_database_count("users", 0).await;
-}
-
-/// Sign the browser in with the account password, returning the response whose cookies carry the session.
-async fn browser_sign_in(app: &Application, email: &str, password: &str) -> TestResponse {
-    let response = app
-        .post("/web-api/session")
-        .json(serde_json::json!({ "email": email, "password": password }))
-        .await;
-    response.assert_ok();
-
-    response
 }
 
 #[laravel::test]
@@ -334,10 +322,8 @@ async fn refreshing_one_feed_refuses_while_another_process_polls(app: Applicatio
 }
 
 #[laravel::test]
-async fn refreshing_due_feeds_runs_every_batch_and_names_the_feeds_that_failed(
-    app: Application,
-) -> laravel::Result<()> {
-    for index in 0..51 {
+async fn refreshing_due_feeds_names_the_feeds_that_failed(app: Application) -> laravel::Result<()> {
+    for index in 6..9 {
         due_feed(&format!("https://feed{index}.example.org/feed.xml")).await;
     }
     let _parser = parser();
@@ -349,10 +335,10 @@ async fn refreshing_due_feeds_runs_every_batch_and_names_the_feeds_that_failed(
     app.command("feeds:refresh")
         .await
         .assert_exit_code(1)
-        .assert_error_output_contains("Refreshed 51 due feeds; 2 failed:")
+        .assert_error_output_contains("Refreshed 3 due feeds; 2 failed:")
         .assert_error_output_contains("`https://feed7.example.org/feed.xml`: the server answered 404")
         .assert_error_output_contains("`https://feed8.example.org/feed.xml`: the server answered 503");
-    http.assert_sent_count(51);
+    http.assert_sent_count(3);
 
     app.command("feeds:refresh")
         .await

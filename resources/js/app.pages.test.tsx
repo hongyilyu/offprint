@@ -103,22 +103,7 @@ test('an article starred while older articles load keeps its star, and the older
     expect(await starred()).toBe(true);
 });
 
-test('marking all read while older articles load keeps them, and the whole list ends up read', async () => {
-    const server = fakeServer({ pageSize: 1 });
-    const { user } = openApp('/feeds/1');
-    await screen.findByText(PLANNER);
-    const release = server.hold('GET /entries', { seen: true });
-
-    await user.click(screen.getByRole('button', { name: 'Show older articles' }));
-    await user.click(screen.getByRole('button', { name: 'Mark all read' }));
-    await waitFor(() => expect(server.state.entries[0].is_read).toBe(true));
-    release();
-
-    expect(await screen.findByText(EXPLAIN)).toBeTruthy();
-    expect(await screen.findByRole('button', { name: `Mark unread: ${PLANNER}` })).toBeTruthy();
-});
-
-test('when older articles fail to load after marking all read, the list is read again and shows read', async () => {
+test('marking all read while older articles load ends with the list shown read', async () => {
     const server = fakeServer({ pageSize: 1 });
     const { user } = openApp('/feeds/1');
     await screen.findByText(PLANNER);
@@ -127,36 +112,9 @@ test('when older articles fail to load after marking all read, the list is read 
     await user.click(screen.getByRole('button', { name: 'Show older articles' }));
     await user.click(screen.getByRole('button', { name: 'Mark all read' }));
     await waitFor(() => expect(server.state.entries[0].is_read).toBe(true));
-    server.refuse('GET /entries', 400, 1);
     release();
 
     expect(await screen.findByRole('button', { name: `Mark unread: ${PLANNER}` })).toBeTruthy();
-});
-
-test('a list that keeps failing after marking all read is asked for once more, not forever', async () => {
-    const server = fakeServer({ pageSize: 1 });
-    const { user } = openApp('/feeds/1');
-    await screen.findByText(PLANNER);
-    const release = server.hold('GET /entries');
-
-    await user.click(screen.getByRole('button', { name: 'Show older articles' }));
-    await user.click(screen.getByRole('button', { name: 'Mark all read' }));
-    await waitFor(() => expect(server.state.entries[0].is_read).toBe(true));
-    const before = server.requests.length;
-    // Refused a few times and not forever, so a page that kept asking would be caught by the count below
-    // and not hang the run.
-    const answer = server.refuse('GET /entries', 400, 5);
-    release();
-
-    expect(await screen.findByText(/This list may be out of date\. Refused with 400\./)).toBeTruthy();
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(server.requests.slice(before).filter((request) => request.path.startsWith('/entries'))).toHaveLength(1);
-
-    answer();
-    await user.click(screen.getByRole('button', { name: 'Read it again' }));
-    expect(await screen.findByRole('button', { name: `Mark unread: ${PLANNER}` })).toBeTruthy();
-    expect(screen.queryByText(/This list may be out of date\./)).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('main')));
 });
 
 test('when the out-of-date notice goes by itself while it holds the keyboard, the keyboard moves to the articles', async () => {
@@ -231,13 +189,4 @@ test('an address for a feed the account lacks says so', async () => {
     openApp('/feeds/999');
 
     expect(await heading("This isn't in your library")).toBeTruthy();
-});
-
-test('an article whose address is not a web page is listed without a link', async () => {
-    const server = fakeServer();
-    server.state.entries[0].url = 'javascript:alert(1)';
-    openApp('/feeds/1');
-
-    expect(await screen.findByText(PLANNER)).toBeTruthy();
-    expect(screen.queryByRole('link', { name: PLANNER })).toBeNull();
 });
