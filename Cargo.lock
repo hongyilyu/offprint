@@ -2604,6 +2604,7 @@ dependencies = [
  "encoding_rs",
  "feed-rs",
  "hex",
+ "ipnet",
  "laravel-rust",
  "mimalloc",
  "percent-encoding",

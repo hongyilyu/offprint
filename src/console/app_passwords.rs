@@ -1,7 +1,8 @@
 use laravel::console::{Console, command};
 
+use super::users::account;
 use crate::actions::app_passwords;
-use crate::models::{AppPassword, User, normalize_email};
+use crate::models::AppPassword;
 
 /// Issue an app password for a native client such as NetNewsWire or Newsboat. The secret is printed once.
 #[command("app-password:create")]
@@ -98,15 +99,4 @@ pub async fn revoke_app_password(
     console.success(format!("Revoked `{label}` for `{}`.", user.email));
 
     Ok(0)
-}
-
-async fn account(email: &str, console: &mut Console) -> laravel::Result<Option<User>> {
-    let email = normalize_email(email);
-    let user = User::first_where(User::email.eq(&email)).await?;
-
-    if user.is_none() {
-        console.error(format!("No account has the email `{email}`."));
-    }
-
-    Ok(user)
 }

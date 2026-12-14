@@ -14,6 +14,7 @@ use app::models::{Entry, FailureKind, Feed};
 use laravel::http::client::{self, HttpFake};
 use laravel::process::{self, FakeResult, Invocation, ProcessFake};
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use support::{due_feed, entries_of, fixture, parser, refresh, reload, rss};
 use url::Url;
 
@@ -463,6 +464,21 @@ async fn the_parser_child_gets_the_body_on_stdin_and_none_of_the_servers_environ
     });
 
     Ok(())
+}
+
+/// The poller starts its parser child with none of its own environment, so the child starts as
+/// production with neither `APP_KEY` nor `APP_URL`, and must still parse.
+#[test]
+fn the_feed_parser_child_parses_in_production_without_the_servers_settings() {
+    let url = Url::parse("https://example.org/feed.xml").unwrap();
+    let body = r#"<rss version="2.0"><channel><title>Example</title>
+        <item><guid>hello</guid><title>Hello</title><link>https://example.org/hello</link></item></channel></rss>"#;
+    let run = run_parser(child::request(body.as_bytes(), None, &url, &url, Timestamp::now()));
+
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.errors));
+    let parsed: Result<parse::ParsedFeed, String> = serde_json::from_slice(&run.output).unwrap();
+    let titles: Vec<String> = parsed.unwrap().entries.into_iter().map(|entry| entry.title).collect();
+    assert_eq!(titles, ["Hello"]);
 }
 
 /// A feed as large as the biggest real ones, with the markup real entries hold.

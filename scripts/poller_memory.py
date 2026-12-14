@@ -71,11 +71,12 @@ def main():
     subprocess.run([args.binary, "migrate", "--force"], env=environment, check=True, capture_output=True)
     seed(psql, database, urls)
 
-    port = free_port()
     log = open(args.log, "w") if args.log else subprocess.DEVNULL
+    # Picked just before the server binds it, so another process has the least time to take it.
+    port = free_port()
     server = subprocess.Popen(
         [args.binary, "serve", "--host", "127.0.0.1", "--port", str(port)],
-        env=environment,
+        env={"APP_URL": f"http://127.0.0.1:{port}", **environment},
         stdout=log,
         stderr=log,
     )
