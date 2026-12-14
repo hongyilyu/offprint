@@ -32,6 +32,10 @@ fn folder_name(field: &str, raw: &str) -> laravel::Result<FolderName> {
     })
 }
 
+fn optional_folder_name(field: &str, raw: Option<&str>) -> laravel::Result<Option<FolderName>> {
+    raw.map(|name| folder_name(field, name)).transpose()
+}
+
 fn subscription_title(field: &str, raw: &str) -> laravel::Result<SubscriptionTitle> {
     SubscriptionTitle::parse(raw).ok_or_else(|| {
         let refused = format!(

@@ -2,7 +2,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use super::folder_name;
+use super::optional_folder_name;
 use crate::actions::streams::{self, EntrySummary, Order, Scope, Selection, Window};
 use crate::models::User;
 
@@ -35,11 +35,7 @@ pub async fn index(
     Query(filters): Query<EntryFilters>,
 ) -> laravel::Result<Json<EntryPage>> {
     let as_of = laravel::now().timestamp();
-    let folder = filters
-        .folder
-        .as_deref()
-        .map(|name| folder_name("folder", name))
-        .transpose()?;
+    let folder = optional_folder_name("folder", filters.folder.as_deref())?;
     let scope = match (filters.feed, folder) {
         (Some(feed_id), _) => Scope::Feed(feed_id),
         (None, Some(name)) => Scope::Folder(name),

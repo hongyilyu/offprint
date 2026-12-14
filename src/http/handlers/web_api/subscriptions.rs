@@ -6,7 +6,7 @@ use laravel::time::Timestamp;
 use laravel::validation::{Sometimes, invalid};
 use serde::Serialize;
 
-use super::{feed_url, folder_name, subscription_title};
+use super::{feed_url, optional_folder_name, subscription_title};
 use crate::actions::feeds::Status;
 use crate::actions::subscriptions::{self, Change, Filing, Listing, Retitle};
 use crate::actions::unread_counts;
@@ -111,11 +111,7 @@ pub async fn store(
     Valid(input): Valid<NewSubscription>,
 ) -> laravel::Result<Created<Subscribed>> {
     let url = feed_url("url", &input.url)?;
-    let folder = input
-        .folder
-        .as_deref()
-        .map(|name| folder_name("folder", name))
-        .transpose()?;
+    let folder = optional_folder_name("folder", input.folder.as_deref())?;
 
     let Some(subscribed) = subscriptions::add(user.id, &url, folder.as_ref()).await? else {
         invalid!(url => "That address isn't a feed. Enter the address of the site's RSS or Atom feed.");
@@ -150,7 +146,7 @@ pub async fn update(
     let folder = input
         .folder
         .present()
-        .map(|name| name.as_deref().map(|name| folder_name("folder", name)).transpose())
+        .map(|name| optional_folder_name("folder", name.as_deref()))
         .transpose()?;
     let file = match &folder {
         Some(Some(name)) => Filing::In(name),

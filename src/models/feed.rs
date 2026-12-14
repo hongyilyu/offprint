@@ -22,8 +22,9 @@ pub struct Feed {
     /// When the feed's last refresh started or ended, whichever is later. Only a refresh writes it.
     pub last_refresh_at: Option<Timestamp>,
     /// When someone asked for a refresh that hasn't started yet: a reader pressing "Fetch now", or a new
-    /// subscriber while a refresh of the feed is claimed or its last one failed. A refresh clears it as it
-    /// starts and again as it ends, and while it's set the next tick refreshes the feed.
+    /// subscriber while a refresh of the feed is claimed or its last one failed, unless that failed refresh
+    /// was the subscriber's own first fetch. A refresh clears it as it starts and again as it ends, and
+    /// while it's set the next tick refreshes the feed.
     pub refresh_requested_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
