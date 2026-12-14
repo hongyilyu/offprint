@@ -50,16 +50,40 @@ test('a sign-out the server refuses is said, and the account stays signed in', a
     expect(server.state.signedIn).toBe(true);
 });
 
-test('an address to return to that would walk out of the app is not kept', async () => {
+async function signInFrom(redirect: string) {
     fakeServer({ signedIn: false });
-    const { user, address } = openApp('/login?redirect=%2F..%2Fweb-api%2Fsubscriptions');
-
+    const { user, startOver } = openApp(`/login?redirect=${encodeURIComponent(redirect)}`);
     await user.type(await screen.findByLabelText('Email'), 'alice@example.org');
     await user.type(screen.getByLabelText('Password'), 'password');
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => expect(startOver).toHaveBeenCalled());
 
-    expect(await heading('All articles')).toBeTruthy();
-    expect(address()).toBe('/app');
+    return startOver.mock.calls[0][0];
+}
+
+test.each(['/../web-api/subscriptions', '/.\t./web-api/subscriptions', '//elsewhere.example/feeds'])(
+    'an address to return to that would leave the app is not kept: %j',
+    async (redirect) => {
+        expect(await signInFrom(redirect)).toBe('/app');
+        expect(await heading('All articles')).toBeTruthy();
+    },
+);
+
+test.each([
+    ['/feeds/1?show=unread', '/app/feeds/1?show=unread'],
+    ['/starred', '/app/starred'],
+    ['/feeds/../starred', '/app/starred'],
+])('an address to return to inside the app is kept as a browser reads it: %j', async (redirect, address) => {
+    expect(await signInFrom(redirect)).toBe(address);
+});
+
+test('a refused address to return to is dropped from the sign-in address', async () => {
+    fakeServer({ signedIn: false });
+    const { address } = openApp('/login?redirect=%2F..%2Fweb-api%2Fsubscriptions');
+
+    await screen.findByLabelText('Email');
+
+    await waitFor(() => expect(address()).toBe('/app/login'));
 });
 
 test('when the session ends elsewhere, the next change goes to sign-in and remembers the page', async () => {
