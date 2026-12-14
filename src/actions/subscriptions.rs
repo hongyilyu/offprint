@@ -111,7 +111,7 @@ pub async fn quickadd(user_id: i64, url: &FeedUrl) -> laravel::Result<Subscribed
 /// Add the feed at `url` for a reader in the browser, filed in `folder`. Unlike [`quickadd`], it fetches a
 /// feed no account reads yet before it writes anything for the account, and answers `None`, having
 /// written nothing, when that fetch, or an earlier one that already answered it, found the address isn't
-/// a feed. Otherwise [`subscribe_to`] makes the subscription and its folder in one transaction. A reader
+/// a feed. Otherwise `subscribe_to` makes the subscription and its folder in one transaction. A reader
 /// who leaves during the fetch drops the request there, before it subscribes, so that add leaves nothing
 /// for the account.
 pub async fn add(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> laravel::Result<Option<Subscribed>> {
@@ -129,7 +129,7 @@ pub async fn add(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> la
 }
 
 /// Subscribe the account to the feed at `url`, sharing the feed's row with every other account that
-/// subscribes to the same URL, and file the subscription in `folder`, as [`subscribe_to`] does.
+/// subscribes to the same URL, and file the subscription in `folder`, as `subscribe_to` does.
 pub async fn subscribe(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> laravel::Result<Subscribed> {
     let (feed_id, _) = shared_feed(url.as_str()).await?;
 
