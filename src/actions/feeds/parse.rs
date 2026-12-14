@@ -273,22 +273,29 @@ fn is_attachment(link: &Link, feed_type: &FeedType) -> bool {
 }
 
 /// How a file is known to be audio or video, as a podcast episode's is, best first. Newsboat keeps
-/// only an item's first file, and its auto-enqueue skips a file whose type is set and isn't audio, video
-/// or `application/ogg`. So a typed file comes before one known only by its address, which may carry a
-/// generic type such as `application/octet-stream`.
+/// only an item's first file, and its auto-enqueue skips a file whose type is set and, compared
+/// case-sensitively, neither starts `audio/` or `video/` nor is exactly `application/ogg`. So a typed
+/// file comes before one known only by its address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Playback {
-    /// By its media type, in any letter case. `application/ogg` is audio as Newsboat counts it.
+    /// By its media type: audio or video whatever its parameters, or exactly `application/ogg`. The type
+    /// is lowercased first, where Newsboat's check is case-sensitive, so a capitalised `AUDIO/MPEG` or
+    /// `Application/Ogg` ranks here but isn't queued there.
     ByType,
-    /// By its address's extension, when it has no type or only a generic one.
+    /// By its address's extension, when it has no type, a generic one such as the
+    /// `application/octet-stream; charset=binary` that `file -i` writes, or `application/ogg` with
+    /// parameters. These keep the feed's order among them, though Newsboat queues an untyped file and
+    /// skips the others.
     ByExtension,
     Unplayable,
 }
 
 fn playback(enclosure: &Enclosure) -> Playback {
-    match enclosure.media_type.to_ascii_lowercase().as_str() {
-        "application/ogg" => Playback::ByType,
-        "" | "application/octet-stream" | "binary/octet-stream" => {
+    let media_type = enclosure.media_type.trim().to_ascii_lowercase();
+    let essence = media_type.split(';').next().unwrap_or_default().trim();
+    match essence {
+        "application/ogg" if media_type == essence => Playback::ByType,
+        "" | "application/octet-stream" | "binary/octet-stream" | "application/ogg" => {
             let extensions = [".mp3", ".m4a", ".aac", ".ogg", ".opus", ".mp4", ".m4v", ".webm", ".mov"];
             if Url::parse(&enclosure.href).is_ok_and(|url| ends_in(&url, &extensions)) {
                 Playback::ByExtension
@@ -296,7 +303,7 @@ fn playback(enclosure: &Enclosure) -> Playback {
                 Playback::Unplayable
             }
         }
-        media_type if media_type.starts_with("audio/") || media_type.starts_with("video/") => Playback::ByType,
+        _ if essence.starts_with("audio/") || essence.starts_with("video/") => Playback::ByType,
         _ => Playback::Unplayable,
     }
 }

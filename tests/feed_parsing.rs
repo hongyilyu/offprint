@@ -376,7 +376,10 @@ fn enclosures_a_client_would_misplay_come_typed_audio_first_or_not_at_all() {
           <enclosure url="https://cast.example.org/3b.mp3" type="application/octet-stream"/></item>
         <item><guid>ep-4</guid><title>Typed first</title><enclosure url="https://cast.example.org/dl.mp3" type="application/octet-stream"/>
           <enclosure url="https://cast.example.org/4.jpg" type="image/jpeg"/><enclosure url="https://cast.example.org/4.opus" type="binary/octet-stream"/>
-          <enclosure url="https://cast.example.org/ep.m4a" type="audio/mp4"/><enclosure url="https://cast.example.org/ep.ogg" type="application/ogg"/></item>
+          <enclosure url="https://cast.example.org/ep.m4a" type="audio/mp4"/><enclosure url="https://cast.example.org/ep.ogg" type="application/ogg"/>
+          <enclosure url="https://cast.example.org/finfo.mp3" type="Application/Octet-Stream; charset=binary"/></item>
+        <item><guid>ep-5</guid><title>Ogg with codecs</title><enclosure url="https://cast.example.org/5.jpg" type="image/jpeg"/>
+          <enclosure url="https://cast.example.org/5.ogg" type="application/ogg; codecs=opus"/><enclosure url="https://cast.example.org/5.mp3" type="audio/mpeg"/></item>
         </channel></rss>"#
     );
     let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title><entry><id>a-1</id><title>Shouting</title><updated>2026-11-10T18:00:00Z</updated>
@@ -429,9 +432,22 @@ fn enclosures_a_client_would_misplay_come_typed_audio_first_or_not_at_all() {
             file("https://cast.example.org/ep.ogg", "application/ogg"),
             file("https://cast.example.org/dl.mp3", "application/octet-stream"),
             file("https://cast.example.org/4.opus", "binary/octet-stream"),
+            file(
+                "https://cast.example.org/finfo.mp3",
+                "Application/Octet-Stream; charset=binary"
+            ),
             file("https://cast.example.org/4.jpg", "image/jpeg"),
         ],
-        "a file typed as audio or video, application/ogg included, comes before one that plays only by its extension"
+        "a file typed as audio or video, application/ogg included, comes before one that plays only by its extension, which a generic type with a parameter still does"
+    );
+    assert_eq!(
+        files("Ogg with codecs"),
+        [
+            file("https://cast.example.org/5.mp3", "audio/mpeg"),
+            file("https://cast.example.org/5.ogg", "application/ogg; codecs=opus"),
+            file("https://cast.example.org/5.jpg", "image/jpeg"),
+        ],
+        "Newsboat queues application/ogg only without parameters, so with them it plays by its extension"
     );
     let atom = parsed_body(atom, "https://atom.example.org/feed.atom");
     let hrefs: Vec<&str> = atom.entries[0]
