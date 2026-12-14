@@ -796,6 +796,57 @@ async fn a_press_a_tick_ran_first_answers_with_the_ticks_failure(app: Applicatio
     Ok(())
 }
 
+/// A tick can claim a pressed feed between the press's admission and its request's look at the row. The
+/// claim clears the press and moves the feed's next try, but says nothing yet of how the refresh goes, so
+/// the request meets the tick's lock and is queued, answering 202, rather than answered with the claim.
+/// The test session holds the lock as the tick's process would.
+#[laravel::test]
+async fn a_press_a_running_tick_claimed_first_meets_the_ticks_lock(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let user = User::factory().create().await?;
+    let (earlier, now, later) = (
+        laravel::now().timestamp() - 1.hour(),
+        laravel::now().timestamp(),
+        laravel::now().timestamp() + 1.hour(),
+    );
+    let feed = create!(Feed::factory() {
+        last_fetched_at: earlier,
+        last_refresh_at: earlier,
+        next_fetch_at: later,
+        refresh_requested_at: now,
+    })
+    .await?;
+    create!(Subscription {
+        user: &user,
+        feed: &feed
+    })
+    .await?;
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+    let (kind, retry) = (FailureKind::Unfinished, now + 10.minutes());
+    db::query!(
+        "UPDATE feeds SET failure_count = 1, failure_kind = {kind}, failing_since = {now}, last_refresh_at = {now},
+             refresh_requested_at = NULL, next_fetch_at = {retry}
+         WHERE id = {feed.id}"
+    )
+    .update()
+    .await?;
+    let held = db::query!("SELECT pg_try_advisory_lock({POLLER_LOCK})")
+        .scalar::<bool>()
+        .await?;
+    assert_eq!(held, Some(true), "the tick's process holds the lock");
+
+    let answered = feeds::refresh_in_request(user.id, feed.id).await;
+    db::query!("SELECT pg_advisory_unlock({POLLER_LOCK})")
+        .scalar::<bool>()
+        .await?;
+
+    assert_eq!(answered?, InRequest::LockHeld);
+    http.assert_nothing_sent();
+
+    Ok(())
+}
+
 /// A request that the feed's row or the account's budget already answers doesn't take the poller's lock, so
 /// a burst of them can't keep a tick from taking it. The test session holds the lock as another process
 /// would, in a session lock it can let go of before the test ends.

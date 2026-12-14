@@ -215,6 +215,40 @@ async fn a_failed_feed_nobody_reads_is_fetched_when_added_a_minute_after_its_las
     Ok(())
 }
 
+/// A page's first fetch claimed it and then stopped with its process, such as in a deploy. The claim says
+/// nothing of the page, so adding it again fetches it and refuses it.
+#[laravel::test]
+async fn a_page_whose_first_fetch_stopped_with_its_process_is_fetched_when_added_again(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let user = User::factory().create().await?;
+    let url = "https://blog.example.org/";
+    let claimed_at = laravel::now().timestamp() - 30.seconds();
+    create!(Feed::factory() {
+        url: url,
+        failure_count: 1,
+        failure_kind: FailureKind::Unfinished,
+        failing_since: claimed_at,
+        last_refresh_at: claimed_at,
+        next_fetch_at: claimed_at + 10.minutes(),
+    })
+    .await?;
+    let _parser = parser();
+    let http = client::fake().with("blog.example.org/*", "<!doctype html><html><body>A blog</body></html>");
+
+    app.post("/web-api/subscriptions")
+        .acting_as(&user)
+        .json(json!({ "url": url }))
+        .await
+        .assert_invalid(&["url"]);
+
+    http.assert_sent_count(1);
+    app.assert_database_count("subscriptions", 0).await;
+
+    Ok(())
+}
+
 /// Two accounts add one new feed at once. The second's add found that no account reads the feed before the
 /// first's fetch stored it, and reaches the poller's lock only after that fetch: it finds the feed
 /// fetched, sends nothing, and answers with the feed's own title. Sending nothing spends none of its
