@@ -17,6 +17,7 @@ import { LoginPage } from './pages/login';
 import { ReaderLayout } from './pages/reader-layout';
 import { StreamPage } from './pages/stream';
 import { sessionQuery } from './queries';
+import { returnPath } from './return-path';
 import { ALL, parseFeedId, STARRED } from './stream';
 import { Button, BUTTON, PageMessage } from './ui';
 
@@ -31,14 +32,7 @@ async function signedIn(client: QueryClient): Promise<boolean> {
     }
 }
 
-/** A page inside the app to return to after signing in. Never another site's, and never one that `.` or `..`
- * would walk out of the app, since signing in loads the address as a new page. */
-function returnPath(value: unknown): string | undefined {
-    if (typeof value !== 'string' || !/^\/(?!\/|login)/.test(value)) return undefined;
-    const steps = value.split(/[?#]/)[0].split(/[/\\]/);
-
-    return steps.some((step) => /^(\.|%2e){1,2}$/i.test(step)) ? undefined : value;
-}
+const BASE = '/app';
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
@@ -47,7 +41,7 @@ const loginRoute = createRoute({
     path: '/login',
     // A refused value is set to undefined, not left out: a key left out keeps what the address said.
     validateSearch: (search: Record<string, unknown>): { redirect?: string } => ({
-        redirect: returnPath(search.redirect),
+        redirect: returnPath(search.redirect, BASE),
     }),
     beforeLoad: async ({ context }) => {
         if (await signedIn(context.queryClient)) throw redirect({ to: '/' });
@@ -64,7 +58,7 @@ const readerRoute = createRoute({
     }),
     beforeLoad: async ({ context, location }) => {
         if (!(await signedIn(context.queryClient))) {
-            throw redirect({ to: '/login', search: { redirect: returnPath(location.href) } });
+            throw redirect({ to: '/login', search: { redirect: returnPath(location.href, BASE) } });
         }
     },
     component: ReaderLayout,
@@ -145,7 +139,7 @@ export function createAppRouter(queryClient: QueryClient, history?: RouterHistor
     return createRouter({
         routeTree,
         history,
-        basepath: '/app',
+        basepath: BASE,
         context: { queryClient },
         defaultNotFoundComponent: NotFound,
         defaultErrorComponent: Failed,
@@ -159,7 +153,7 @@ type AppRouter = ReturnType<typeof createAppRouter>;
 /** The sign-in page, saying where the account was so that signing in again returns there, unless `returning`
  * is false. */
 export function signInAddress(router: AppRouter, returning = true): string {
-    const redirect = returning ? returnPath(router.state.location.href) : undefined;
+    const redirect = returning ? returnPath(router.state.location.href, BASE) : undefined;
 
     return router.buildLocation({ to: '/login', search: { redirect } }).href;
 }
