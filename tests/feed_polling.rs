@@ -609,22 +609,6 @@ async fn the_tick_runs_a_requested_refresh_without_counting_it_as_another_failur
     Ok(())
 }
 
-/// A deployment overlapping this one may record a failure kind this build doesn't know.
-#[laravel::test]
-async fn a_feed_failing_with_a_kind_from_a_newer_build_is_still_refreshed(_app: Application) -> laravel::Result<()> {
-    let (feed, _) = due_feed("https://example.org/feed.xml").await;
-    let (kind, since) = (json!({ "quota": 7 }), laravel::now().timestamp() - 1.hour());
-    db::query!("UPDATE feeds SET failure_kind = {kind}, failing_since = {since} WHERE id = {feed.id}")
-        .update()
-        .await?;
-    let _parser = parser();
-    let _http = client::fake().with("example.org/feed.xml", rss(&[("a", "A")]));
-
-    assert_eq!(refresh().await, Some(1));
-
-    Ok(())
-}
-
 #[laravel::test]
 async fn a_failure_reason_keeps_none_of_the_publishers_control_characters(_app: Application) -> laravel::Result<()> {
     let (feed, _) = due_feed("https://escapes.example.org/feed.json").await;

@@ -96,7 +96,6 @@ fn sentence(kind: FailureKind) -> String {
         FailureKind::NotAFeed => "the response isn't a feed".to_owned(),
         FailureKind::ParseFailed => "the feed couldn't be parsed".to_owned(),
         FailureKind::NotStored => "the feed couldn't be stored".to_owned(),
-        FailureKind::Unknown => "the last refresh failed".to_owned(),
     }
 }
 

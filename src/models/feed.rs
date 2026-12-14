@@ -45,13 +45,6 @@ pub enum FailureKind {
     NotAFeed,
     ParseFailed,
     NotStored,
-    /// Any kind a newer build recorded while deployments overlap, whatever its shape.
-    #[serde(untagged, deserialize_with = "any_kind")]
-    Unknown,
-}
-
-fn any_kind<'de, D: serde::Deserializer<'de>>(stored: D) -> Result<(), D::Error> {
-    serde::de::IgnoredAny::deserialize(stored).map(drop)
 }
 
 #[factory(Feed)]
