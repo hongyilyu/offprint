@@ -50,8 +50,14 @@ def main():
         sys.exit("refusing --env DATABASE_URL or DB_*: the server uses OFFPRINT_DATABASE_URL, the database this script checks")
     database_url = os.environ["OFFPRINT_DATABASE_URL"]
     parts = urllib.parse.urlsplit(database_url)
-    if "dbname" in urllib.parse.parse_qs(parts.query, keep_blank_values=True):
-        sys.exit("refusing a dbname in OFFPRINT_DATABASE_URL's query: name the database in its path")
+    # The server's URL parser, laravel-rust-database's, follows host, port and dbname in the query over the URL's
+    # own, so they could point it at a database other than the one psql's guard checks. It ignores hostaddr, a
+    # blank host and the PG* variables. hostaddr is refused anyway, because libpq follows it.
+    query = urllib.parse.parse_qs(parts.query, keep_blank_values=True)
+    overrides = sorted({"dbname", "host", "hostaddr", "port"} & query.keys())
+    if overrides:
+        sys.exit(f"refusing {', '.join(overrides)} in OFFPRINT_DATABASE_URL's query: name them in the URL itself, "
+                 "a socket directory percent-encoded as its host, as in postgres://%2Fvar%2Frun%2Fpostgresql/name")
     database = urllib.parse.unquote(parts.path.strip("/"))
     if database == "offprint":
         sys.exit("refusing to empty the development database `offprint`; use a scratch database")
