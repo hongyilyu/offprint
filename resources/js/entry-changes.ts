@@ -18,18 +18,25 @@ type EntryState = Pick<Entry, 'is_read' | 'is_starred'>;
 /** The state the server last confirmed for each article changed here, with the moment it answered. */
 export type ConfirmedEntries = Record<number, EntryState & { at: number }>;
 
-/** A change the server has answered: the list it was made from, and the moment of the answer. */
-export type AnsweredChange = { from: string; at: number };
+/** A change the server has answered: its article, the list it was made from, and the moment of the answer. */
+export type AnsweredChange = { entryId: number; from: string; at: number };
 
 /** What the changes answered so far mean for a list asked for at `askedAt`, which may hold an article it
  * should no longer hold, or lack one it should.
  *
- * A list asked for after every answer is `fresh`. The list a change was made from keeps its rows, so the
- * clicked row stays under the pointer, and is `due` a re-read the next time it is opened. Any other list has
- * no clicked row to keep in place, so it is `read` again. */
-export function listAfterChanges(list: string, askedAt: number, answered: AnsweredChange[]): 'read' | 'due' | 'fresh' {
+ * A list asked for after every answer is `fresh`. The list a change was made from keeps its rows while it
+ * `holds` the article, so the clicked row stays under the pointer, and is `due` a re-read the next time it is
+ * opened. Any other list has no clicked row to keep in place, so it is `read` again. So is the list a change
+ * was made from once a read has taken the article out of it, because the change may have put the article
+ * back. */
+export function listAfterChanges(
+    list: string,
+    askedAt: number,
+    answered: AnsweredChange[],
+    holds: (entryId: number) => boolean,
+): 'read' | 'due' | 'fresh' {
     const missed = answered.filter((change) => askedAt <= change.at);
-    if (missed.some((change) => change.from !== list)) return 'read';
+    if (missed.some((change) => change.from !== list || !holds(change.entryId))) return 'read';
 
     return missed.length > 0 ? 'due' : 'fresh';
 }
@@ -40,13 +47,13 @@ export type EntryChange = {
      * so. That is earlier than the click when the row had yet to be drawn again after an answer. */
     entry: Entry;
     entryAt: number;
-    /** The list the change was made from. */
+    /** The list the change was made from, as `ShownEntry.list` names it. */
     from: string;
     change: StateChange;
 };
 
 export type ShownEntry = {
-    /** The list the row is in. */
+    /** The list the row is in, named by its query hash. */
     list: string;
     /** The article as the row shows it. */
     shown: Entry;

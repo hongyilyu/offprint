@@ -287,9 +287,10 @@ function ArticleRow({ namesFeed, ...article }: ShownEntry & { namesFeed: boolean
     const title = shown.title || 'Untitled article';
     const link = entryLink(shown);
     const weight = shown.is_read ? 'text-muted' : 'font-semibold';
+    const row = useKeyboardHandOff<HTMLLIElement>();
 
     return (
-        <li className="flex items-start gap-1.5 border-b border-rule px-2 py-2.5 hover:bg-wash/60">
+        <li ref={row} className="flex items-start gap-1.5 border-b border-rule px-2 py-2.5 hover:bg-wash/60">
             <button
                 type="button"
                 aria-label={`${shown.is_read ? 'Mark unread' : 'Mark read'}: ${title}`}

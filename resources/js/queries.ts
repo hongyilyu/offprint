@@ -246,6 +246,10 @@ function listPages(client: QueryClient, query: ListQuery): AskedPage[] {
     return client.getQueryData<InfiniteData<AskedPage>>(query.queryKey)?.pages ?? [];
 }
 
+function holding(pages: AskedPage[]): (entryId: number) => boolean {
+    return (entryId) => pages.some((page) => page.entries.some((entry) => entry.id === entryId));
+}
+
 /** A list being read when something changed is left to finish. These run when it has. */
 function rereadStaleLists(client: QueryClient): {
     landed: (query: ListQuery) => void;
@@ -255,8 +259,8 @@ function rereadStaleLists(client: QueryClient): {
     // is asked once for each change, not forever.
     const rereadFor = new Map<string, number>();
 
-    /** What a list that has just been read missed while it was on its way, and the list-wide change it is
-     * judged against. A query that isn't a list missed nothing. */
+    /** What a list missed since it was asked for, and the list-wide change it is judged against. A query
+     * that isn't a list, or a list with nothing read, missed nothing. */
     function missed(query: ListQuery): { verdict: 'read' | 'due' | 'fresh'; listsAt: number; listWide: boolean } {
         const { listsAt, answered } = client.getQueryData(confirmedQuery.queryKey) ?? NOTHING_CONFIRMED;
         const pages = listPages(client, query);
@@ -264,12 +268,16 @@ function rereadStaleLists(client: QueryClient): {
         const askedAt = Math.min(...pages.map((page) => page.askedAt));
         const listWide = askedAt <= listsAt;
 
-        return { verdict: listWide ? 'read' : listAfterChanges(query.queryHash, askedAt, answered), listsAt, listWide };
+        return {
+            verdict: listWide ? 'read' : listAfterChanges(query.queryHash, askedAt, answered, holding(pages)),
+            listsAt,
+            listWide,
+        };
     }
 
     return {
-        /** A list that missed a list-wide change, or an article change made from another list, is read
-         * again. One that missed only changes made from it is left for the next time it is opened. */
+        /** A list judged `read` is read again now. One that is only `due` is left for the next time it is
+         * opened. */
         landed(query) {
             const { verdict } = missed(query);
             if (verdict === 'fresh') return;
@@ -338,24 +346,26 @@ function articleChangeAnswered(client: QueryClient, made: EntryChange, saved: En
     }
 
     const at = nextMoment();
+    const answer: AnsweredChange = { entryId: saved.id, from: made.from, at };
     confirm(client, (confirmed) => ({
         ...confirmed,
         entries: {
             ...confirmed.entries,
             [saved.id]: { is_read: saved.is_read, is_starred: saved.is_starred, at },
         },
-        answered: [...confirmed.answered, { from: made.from, at }],
+        answered: [...confirmed.answered, answer],
     }));
     // The article may now belong in a list that lacks it, or not belong in one that holds it. Every list is
-    // due a re-read the next time it is opened. `listAfterChanges` says which is read again now: a list on
-    // screen other than the one the change was made from. One still being read is left to land, and
-    // `rereadStaleLists` asks the same question of it then.
+    // due a re-read the next time it is opened, and `listAfterChanges` says which on screen is read again now.
+    // Every list on screen was asked for before this answer, so each is judged as one that missed it. One still
+    // being read is left to land, and `rereadStaleLists` asks the same question of it then.
     void client.invalidateQueries({ queryKey: ENTRIES, refetchType: 'none' });
     void client.invalidateQueries(
         {
             queryKey: ENTRIES,
             type: 'active',
-            predicate: (query) => listAfterChanges(query.queryHash, at, [{ from: made.from, at }]) === 'read',
+            predicate: (query) =>
+                listAfterChanges(query.queryHash, at, [answer], holding(listPages(client, query))) === 'read',
         },
         { cancelRefetch: false },
     );

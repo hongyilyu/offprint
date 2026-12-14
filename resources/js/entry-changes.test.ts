@@ -25,6 +25,10 @@ const article: Entry = {
 const page = (askedAt: number, entry = article): AskedPage => ({ entries: [entry], next: null, as_of: '', askedAt });
 const unread: EntryChange = { entry: article, entryAt: 10, from: 'feed', change: { read: false } };
 const readAgain: EntryChange = { entry: article, entryAt: 10, from: 'feed', change: { read: true } };
+const holds =
+    (...held: number[]) =>
+    (entryId: number) =>
+        held.includes(entryId);
 const states = (pages: AskedPage[], confirmed = {}, pending: EntryChange[] = []) =>
     shownEntries('feed', pages, confirmed, pending).map(({ shown, settled, settledAt }) => [
         shown.is_read,
@@ -52,6 +56,7 @@ test('changes on their way move a count by where they leave the article, not by 
 });
 
 test('once the first of two changes is answered, the second moves the count from that answer', () => {
+    // The same holds whether the second click came before the answer, or after it from a row not yet drawn again.
     const answered = { 9: { is_read: false, is_starred: false, at: 30 } };
 
     expect(pendingMoves([readAgain], answered)).toEqual([{ feedId: 1, by: -1 }]);
@@ -64,34 +69,32 @@ test('an answer that leaves the article as it stood moves nothing, as after an e
     expect(answeredMove(unread, {}, { ...article, is_read: false })).toEqual({ feedId: 1, by: 1 });
 });
 
-test('a change made from a row not yet drawn again after an answer starts from the answer', () => {
-    const answered = { 9: { is_read: false, is_starred: false, at: 30 } };
-    // The click came after the answer, from a row that still showed the article as its page had it.
-    const stale: EntryChange = { entry: article, entryAt: 10, from: 'feed', change: { read: true } };
+test('a list that missed a change keeps its rows if the change was made from it, and is read again if not', () => {
+    const answered = [{ entryId: 9, from: 'feed', at: 40 }];
 
-    expect(pendingMoves([stale], answered)).toEqual([{ feedId: 1, by: -1 }]);
-    expect(answeredMove(stale, answered, article)).toEqual({ feedId: 1, by: -1 });
+    expect(listAfterChanges('feed', 10, answered, holds(9))).toBe('due');
+    expect(listAfterChanges('feed', 30, answered, holds(9))).toBe('due');
+    expect(listAfterChanges('starred', 10, answered, holds(9))).toBe('read');
+    expect(listAfterChanges('starred', 40, answered, holds(9))).toBe('read');
+    expect(listAfterChanges('feed', 41, answered, holds(9))).toBe('fresh');
+    expect(listAfterChanges('starred', 41, answered, holds(9))).toBe('fresh');
+    expect(listAfterChanges('feed', 10, [], holds(9))).toBe('fresh');
 });
 
-test('a list that missed a change keeps its rows if the change was made from it, and is read again if not', () => {
-    const answered = [{ from: 'feed', at: 40 }];
+test('the list a change was made from is read again once it no longer holds the article', () => {
+    const answered = [{ entryId: 9, from: 'feed', at: 40 }];
 
-    expect(listAfterChanges('feed', 10, answered)).toBe('due');
-    expect(listAfterChanges('feed', 30, answered)).toBe('due');
-    expect(listAfterChanges('starred', 10, answered)).toBe('read');
-    expect(listAfterChanges('starred', 40, answered)).toBe('read');
-    expect(listAfterChanges('feed', 41, answered)).toBe('fresh');
-    expect(listAfterChanges('starred', 41, answered)).toBe('fresh');
-    expect(listAfterChanges('feed', 10, [])).toBe('fresh');
+    expect(listAfterChanges('feed', 30, answered, holds(8))).toBe('read');
+    expect(listAfterChanges('feed', 41, answered, holds(8))).toBe('fresh');
 });
 
 test('a list is judged against every change answered since it was asked for, not only the latest', () => {
     const answered = [
-        { from: 'starred', at: 30 },
-        { from: 'feed', at: 60 },
+        { entryId: 9, from: 'starred', at: 30 },
+        { entryId: 9, from: 'feed', at: 60 },
     ];
 
-    expect(listAfterChanges('feed', 10, answered)).toBe('read');
-    expect(listAfterChanges('feed', 40, answered)).toBe('due');
-    expect(listAfterChanges('starred', 40, answered)).toBe('read');
+    expect(listAfterChanges('feed', 10, answered, holds(9))).toBe('read');
+    expect(listAfterChanges('feed', 40, answered, holds(9))).toBe('due');
+    expect(listAfterChanges('starred', 40, answered, holds(9))).toBe('read');
 });
