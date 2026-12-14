@@ -194,3 +194,12 @@ test('an address for a feed the account lacks says so', async () => {
 
     expect(await heading("There's no page here")).toBeTruthy();
 });
+
+test('an article whose address is not a web page is listed without a link', async () => {
+    const server = fakeServer();
+    server.state.entries[0].url = 'javascript:alert(1)';
+    openApp('/feeds/1');
+
+    expect(await screen.findByText(PLANNER)).toBeTruthy();
+    expect(screen.queryByRole('link', { name: PLANNER })).toBeNull();
+});

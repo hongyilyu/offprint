@@ -2,7 +2,7 @@ import { type InfiniteData, useInfiniteQuery, type UseInfiniteQueryResult } from
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
-import { errorMessage, type Subscription } from '../api';
+import { entryLink, errorMessage, type Subscription } from '../api';
 import { FeedSettingsDialog, FolderSettingsDialog } from '../dialogs';
 import type { AskedPage, ShownEntry } from '../entry-changes';
 import { ago, byDay, describeStatus } from '../format';
@@ -265,6 +265,7 @@ function ArticleRow({ namesFeed, ...article }: ShownEntry & { namesFeed: boolean
     const { shown } = article;
     const change = useChangeEntryState(article);
     const title = shown.title || 'Untitled article';
+    const link = entryLink(shown);
     const weight = shown.is_read ? 'text-muted' : 'font-semibold';
     const row = useKeyboardHandOff<HTMLLIElement>();
 
@@ -282,8 +283,8 @@ function ArticleRow({ namesFeed, ...article }: ShownEntry & { namesFeed: boolean
                 />
             </button>
             <div className="min-w-0 flex-1 text-[15px] leading-snug wrap-anywhere">
-                {shown.url ? (
-                    <a href={shown.url} target="_blank" rel="noreferrer" className={`hover:underline ${weight}`}>
+                {link ? (
+                    <a href={link} target="_blank" rel="noreferrer" className={`hover:underline ${weight}`}>
                         {title}
                     </a>
                 ) : (

@@ -77,6 +77,12 @@ export function isSignedOut(error: unknown): boolean {
     return error instanceof ApiError && error.status === 401;
 }
 
+/** The article's address when it is a web page. A feed can carry any scheme, and only these are safe to
+ * offer as a link. */
+export function entryLink(entry: Entry): string | null {
+    return entry.url && /^https?:\/\//i.test(entry.url) ? entry.url : null;
+}
+
 export const api = {
     session: () => request<Session>('GET', '/session'),
     signIn: (credentials: { email: string; password: string; remember: boolean }) =>
