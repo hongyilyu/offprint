@@ -3,7 +3,7 @@
 
 mod support;
 
-use app::actions::feeds::{self, POLLER_LOCK};
+use app::actions::feeds::{self, InRequest, POLLER_LOCK, PollerLock};
 use app::actions::subscriptions::{self, FeedUrl};
 use app::models::{FailureKind, Feed, Subscription, User};
 use laravel::db;
@@ -165,6 +165,11 @@ async fn a_failure_kind_from_a_newer_build_reads_as_failing_in_general_words(app
         listed.assert_json_path("subscriptions.0.status.state", "failing");
         listed.assert_json_path("subscriptions.0.status.error", "the last refresh failed");
     }
+    // A factory feed is due from when the test's transaction began, which can be before the frozen second.
+    let later = laravel::now().timestamp() + 1.hour();
+    db::query!("UPDATE feeds SET next_fetch_at = {later} WHERE id <> {library.blog.id}")
+        .update()
+        .await?;
     let _parser = parser();
     let _http = client::fake().with("example.org/feed.xml", rss(&[("a", "A")]));
     assert_eq!(
@@ -346,8 +351,12 @@ async fn fetch_now_on_a_failing_feed_keeps_its_backoff(app: Application) -> lara
     let path = format!("/web-api/subscriptions/{}/refresh", library.blog.id);
     let _parser = parser();
     let http = client::fake().with("example.org/feed.xml", client::response().status(503));
-    let now = laravel::now().timestamp();
+    let (now, later) = (laravel::now().timestamp(), laravel::now().timestamp() + 1.hour());
     db::query!("UPDATE feeds SET next_fetch_at = {now} WHERE id = {library.blog.id}")
+        .update()
+        .await?;
+    // A factory feed is due from when the test's transaction began, which can be before the frozen second.
+    db::query!("UPDATE feeds SET next_fetch_at = {later} WHERE id <> {library.blog.id}")
         .update()
         .await?;
     feeds::refresh_due_feeds().await?;
@@ -703,6 +712,10 @@ async fn the_tick_runs_a_requested_refresh_without_counting_it_as_another_failur
     )
     .update()
     .await?;
+    // A factory feed is due from when the test's transaction began, which can be before the frozen second.
+    db::query!("UPDATE feeds SET next_fetch_at = {later} WHERE id <> {library.blog.id}")
+        .update()
+        .await?;
     let _parser = parser();
     let failing = client::fake().with("example.org/feed.xml", client::response().status(503));
 
@@ -725,6 +738,208 @@ async fn the_tick_runs_a_requested_refresh_without_counting_it_as_another_failur
         listed_row(&app, &library.alice, library.blog.id).await["status"],
         json!({ "state": "fetched", "at": now })
     );
+
+    Ok(())
+}
+
+/// A press at a feed fetched an hour ago, admitted as "Fetch now" admits one, whose refresh a tick runs
+/// before the press's request asks for it. Answers how the request's own try went, which it finds before
+/// it takes the lock.
+async fn press_after_a_tick_ran_it(url: &str) -> laravel::Result<InRequest> {
+    let user = User::factory().create().await?;
+    let (earlier, now, later) = (
+        laravel::now().timestamp() - 1.hour(),
+        laravel::now().timestamp(),
+        laravel::now().timestamp() + 1.hour(),
+    );
+    let feed = create!(Feed::factory() {
+        url: url,
+        last_fetched_at: earlier,
+        last_refresh_at: earlier,
+        next_fetch_at: later,
+    })
+    .await?;
+    create!(Subscription {
+        user: &user,
+        feed: &feed
+    })
+    .await?;
+    db::query!("UPDATE feeds SET refresh_requested_at = {now} WHERE id = {feed.id}")
+        .update()
+        .await?;
+
+    feeds::refresh_due_feeds().await?;
+    feeds::refresh_in_request(user.id, feed.id).await
+}
+
+/// The tick runs the press because it was asked for, and its refresh answers the press, which sends
+/// nothing more.
+#[laravel::test]
+async fn a_press_a_tick_ran_first_answers_with_the_ticks_fetch(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+
+    let answered = press_after_a_tick_ran_it("https://news.example.org/feed.xml").await?;
+
+    assert_eq!(answered, InRequest::Fetched);
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_press_a_tick_ran_first_answers_with_the_ticks_failure(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let _parser = parser();
+    let http = client::fake().with("*", client::response().status(503));
+
+    let answered = press_after_a_tick_ran_it("https://news.example.org/feed.xml").await?;
+
+    assert_eq!(answered, InRequest::Failed(FailureKind::Status(503)));
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
+/// Under the poller's lock no refresh runs or starts, so a request looks at its feed again there: a refresh
+/// that ran after the request's first look, such as a tick's, answered it, and it sends nothing and
+/// spends nothing. A feed no refresh has answered is refreshed.
+#[laravel::test]
+async fn under_the_lock_a_request_refreshes_only_a_feed_no_refresh_has_answered(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let user = User::factory().create().await?;
+    let (now, later) = (laravel::now().timestamp(), laravel::now().timestamp() + 1.hour());
+    let answered = create!(Feed::factory() {
+        last_fetched_at: now,
+        last_refresh_at: now,
+        next_fetch_at: later,
+    })
+    .await?;
+    let new = Feed::factory().create().await?;
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+    let lock = PollerLock::take().await?.expect("no refresh runs yet");
+
+    let after_a_tick = feeds::refresh_unanswered(&lock, user.id, answered.id).await;
+    let first_fetch = feeds::refresh_unanswered(&lock, user.id, new.id).await;
+    lock.release().await?;
+
+    assert_eq!(after_a_tick?, InRequest::Fetched);
+    assert_eq!(first_fetch?, InRequest::Fetched);
+    let sent: Vec<String> = http.sent().iter().map(|request| request.url().to_owned()).collect();
+    assert_eq!(sent, [new.url]);
+
+    Ok(())
+}
+
+/// A tick can claim a pressed feed between the press's admission and its request's look at the row. The
+/// claim clears the press and moves the feed's next try, but says nothing yet of how the refresh goes, so
+/// the request meets the tick's lock and is queued, answering 202, rather than answered with the claim.
+/// The test session holds the lock as the tick's process would.
+#[laravel::test]
+async fn a_press_a_running_tick_claimed_first_meets_the_ticks_lock(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let user = User::factory().create().await?;
+    let (earlier, now, later) = (
+        laravel::now().timestamp() - 1.hour(),
+        laravel::now().timestamp(),
+        laravel::now().timestamp() + 1.hour(),
+    );
+    let feed = create!(Feed::factory() {
+        last_fetched_at: earlier,
+        last_refresh_at: earlier,
+        next_fetch_at: later,
+        refresh_requested_at: now,
+    })
+    .await?;
+    create!(Subscription {
+        user: &user,
+        feed: &feed
+    })
+    .await?;
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+    let (kind, retry) = (FailureKind::Unfinished, now + 10.minutes());
+    db::query!(
+        "UPDATE feeds SET failure_count = 1, failure_kind = {kind}, failing_since = {now}, last_refresh_at = {now},
+             refresh_requested_at = NULL, next_fetch_at = {retry}
+         WHERE id = {feed.id}"
+    )
+    .update()
+    .await?;
+    let held = db::query!("SELECT pg_try_advisory_lock({POLLER_LOCK})")
+        .scalar::<bool>()
+        .await?;
+    assert_eq!(held, Some(true), "the tick's process holds the lock");
+
+    let answered = feeds::refresh_in_request(user.id, feed.id).await;
+    db::query!("SELECT pg_advisory_unlock({POLLER_LOCK})")
+        .scalar::<bool>()
+        .await?;
+
+    assert_eq!(answered?, InRequest::LockHeld);
+    http.assert_nothing_sent();
+
+    Ok(())
+}
+
+/// A request that the feed's row or the account's budget already answers doesn't take the poller's lock, so
+/// a burst of them can't keep a tick from taking it. The test session holds the lock as another process
+/// would, in a session lock it can let go of before the test ends.
+#[laravel::test]
+async fn a_request_the_row_or_the_budget_answers_leaves_the_lock_alone(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let user = User::factory().create().await?;
+    let (just_now, later) = (
+        laravel::now().timestamp() - 10.seconds(),
+        laravel::now().timestamp() + 1.hour(),
+    );
+    let fetched = create!(Feed::factory() {
+        last_fetched_at: just_now,
+        last_refresh_at: just_now,
+        next_fetch_at: later,
+    })
+    .await?;
+    let (first, second) = (Feed::factory().create().await?, Feed::factory().create().await?);
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+
+    let hold = async || {
+        let held = db::query!("SELECT pg_try_advisory_lock({POLLER_LOCK})")
+            .scalar::<bool>()
+            .await
+            .unwrap();
+        assert_eq!(held, Some(true), "the test session takes the lock");
+    };
+    let release = async || {
+        db::query!("SELECT pg_advisory_unlock({POLLER_LOCK})")
+            .scalar::<bool>()
+            .await
+            .unwrap();
+    };
+
+    hold().await;
+    let answered = feeds::refresh_in_request(user.id, fetched.id).await;
+    release().await;
+    assert_eq!(
+        answered?,
+        InRequest::Fetched,
+        "a feed fetched 10 seconds ago, neither due nor asked for"
+    );
+    assert_eq!(feeds::refresh_in_request(user.id, first.id).await?, InRequest::Fetched);
+    hold().await;
+    let over_budget = feeds::refresh_in_request(user.id, second.id).await;
+    release().await;
+    assert_eq!(
+        over_budget?,
+        InRequest::OverBudget,
+        "the account fetched during a request this minute"
+    );
+
+    http.assert_sent_count(1);
 
     Ok(())
 }

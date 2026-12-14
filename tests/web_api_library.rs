@@ -6,7 +6,8 @@ mod support;
 
 use std::sync::Arc;
 
-use app::actions::feeds;
+use app::actions::feeds::{self, InRequest, POLLER_LOCK};
+use app::actions::subscriptions::{self, FeedUrl};
 use app::models::{FailureKind, Feed, Folder, Subscription, User};
 use laravel::db;
 use laravel::http::client;
@@ -109,23 +110,29 @@ async fn subscriptions_list_the_accounts_own_feeds_with_folders_and_unread_count
 
 /// A site's page typed into the feed address box is the browser's ordinary mistake: its own first fetch
 /// finding no feed refuses the address and keeps no subscription, so no feed is left failing forever. The
-/// same address typed again, once the account may fetch during a request again, is fetched and refused
-/// again.
+/// same address typed again within the minute is refused for what that fetch found, and after it, it's
+/// fetched and refused again.
 #[laravel::test]
 async fn subscribing_in_the_browser_to_a_page_that_isnt_a_feed_is_refused(app: Application) -> laravel::Result<()> {
     app.freeze_second();
     let user = User::factory().create().await?;
     let _parser = parser();
     let http = client::fake().with("blog.example.org/*", "<!doctype html><html><body>A blog</body></html>");
-
-    for _ in 0..2 {
+    let refused = async || {
         app.post("/web-api/subscriptions")
             .acting_as(&user)
             .json(json!({ "url": "https://blog.example.org/" }))
             .await
             .assert_invalid(&["url"]);
-        app.travel(1.minutes());
-    }
+    };
+
+    refused().await;
+    app.travel(5.seconds());
+    refused().await;
+    http.assert_sent_count(1);
+
+    app.travel(1.minutes());
+    refused().await;
 
     http.assert_sent_count(2);
     app.assert_database_count("subscriptions", 0).await;
@@ -133,6 +140,215 @@ async fn subscribing_in_the_browser_to_a_page_that_isnt_a_feed_is_refused(app: A
         .await?
         .unwrap();
     assert_eq!(feed.failure_kind, Some(FailureKind::NotAFeed));
+
+    Ok(())
+}
+
+/// An address refused as not a feed can start serving one, so a refusal answers another add of it only
+/// within the minute: after that, any account's add fetches it again.
+#[laravel::test]
+async fn a_refused_address_that_serves_a_feed_a_minute_later_is_fetched_again(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let (alice, bob) = (User::factory().create().await?, User::factory().create().await?);
+    let url = "https://blog.example.org/feed.xml";
+    let _parser = parser();
+    let page = client::fake().with("blog.example.org/*", "<!doctype html><html><body>A blog</body></html>");
+    app.post("/web-api/subscriptions")
+        .acting_as(&alice)
+        .json(json!({ "url": url }))
+        .await
+        .assert_invalid(&["url"]);
+    drop(page);
+    let fixed = client::fake().with("blog.example.org/*", rss(&[("a", "A")]));
+
+    app.travel(61.seconds());
+    app.post("/web-api/subscriptions")
+        .acting_as(&bob)
+        .json(json!({ "url": url }))
+        .await
+        .assert_created()
+        .assert_json_path("title", "Fixture");
+
+    fixed.assert_sent_count(1);
+
+    Ok(())
+}
+
+/// A new feed whose first fetch failed, and whose only reader then left, is added by another account a
+/// minute after the poller last tried it. The publisher has recovered, so the add fetches it again and
+/// names it by its own title.
+#[laravel::test]
+async fn a_failed_feed_nobody_reads_is_fetched_when_added_a_minute_after_its_last_try(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let (alice, bob) = (User::factory().create().await?, User::factory().create().await?);
+    let url = "https://flaky.example.org/feed.xml";
+    let _parser = parser();
+    let down = client::fake().with("flaky.example.org/*", client::response().status(503));
+    app.post("/web-api/subscriptions")
+        .acting_as(&alice)
+        .json(json!({ "url": url }))
+        .await
+        .assert_created();
+    app.travel(61.seconds());
+    feeds::refresh_due_feeds().await?;
+    down.assert_sent_count(2);
+    let feed = Feed::first_where(Feed::url.eq(url)).await?.unwrap();
+    app.delete(format!("/web-api/subscriptions/{}", feed.id))
+        .acting_as(&alice)
+        .await
+        .assert_no_content();
+    drop(down);
+    let recovered = client::fake().with("flaky.example.org/*", rss(&[("a", "A")]));
+
+    app.travel(61.seconds());
+    app.post("/web-api/subscriptions")
+        .acting_as(&bob)
+        .json(json!({ "url": url }))
+        .await
+        .assert_created()
+        .assert_json_path("title", "Fixture");
+
+    recovered.assert_sent_count(1);
+
+    Ok(())
+}
+
+/// A page's first fetch claimed it and then stopped with its process, such as in a deploy. The claim says
+/// nothing of the page, so adding it again fetches it and refuses it.
+#[laravel::test]
+async fn a_page_whose_first_fetch_stopped_with_its_process_is_fetched_when_added_again(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let user = User::factory().create().await?;
+    let url = "https://blog.example.org/";
+    let claimed_at = laravel::now().timestamp() - 30.seconds();
+    create!(Feed::factory() {
+        url: url,
+        failure_count: 1,
+        failure_kind: FailureKind::Unfinished,
+        failing_since: claimed_at,
+        last_refresh_at: claimed_at,
+        next_fetch_at: claimed_at + 10.minutes(),
+    })
+    .await?;
+    let _parser = parser();
+    let http = client::fake().with("blog.example.org/*", "<!doctype html><html><body>A blog</body></html>");
+
+    app.post("/web-api/subscriptions")
+        .acting_as(&user)
+        .json(json!({ "url": url }))
+        .await
+        .assert_invalid(&["url"]);
+
+    http.assert_sent_count(1);
+    app.assert_database_count("subscriptions", 0).await;
+
+    Ok(())
+}
+
+/// Two accounts add one new feed at once. The second's add found that no account reads the feed before the
+/// first's fetch stored it, and asks for its first fetch only after that fetch: it finds the feed
+/// fetched, sends nothing, and answers with the feed's own title. Sending nothing spends none of its
+/// in-request fetches. The request finds this before it takes the lock; the look under the lock is
+/// `under_the_lock_a_request_refreshes_only_a_feed_no_refresh_has_answered`.
+#[laravel::test]
+async fn a_second_account_adding_a_feed_the_first_just_fetched_sends_no_second_request(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let (alice, bob) = (User::factory().create().await?, User::factory().create().await?);
+    let url = "https://news.example.org/feed.xml";
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+
+    app.post("/web-api/subscriptions")
+        .acting_as(&alice)
+        .json(json!({ "url": url }))
+        .await
+        .assert_created()
+        .assert_json_path("title", "Fixture");
+    http.assert_sent_count(1);
+    let feed = Feed::first_where(Feed::url.eq(url)).await?.unwrap();
+    // Bob's add goes on as `subscriptions::add` does once it found the feed new.
+    let first_fetch = feeds::refresh_in_request(bob.id, feed.id).await?;
+    let subscribed = subscriptions::subscribe(bob.id, &FeedUrl::parse(url).unwrap(), None).await?;
+
+    assert_eq!(first_fetch, InRequest::Fetched);
+    http.assert_sent_count(1);
+    assert_eq!(subscribed.title, "Fixture");
+    app.post("/web-api/subscriptions")
+        .acting_as(&bob)
+        .json(json!({ "url": "https://other.example.org/feed.xml" }))
+        .await
+        .assert_created()
+        .assert_json_path("title", "Fixture");
+    http.assert_sent_count(2);
+
+    Ok(())
+}
+
+/// An add that meets another refresh holding the poller's lock fetches nothing, so it leaves the account
+/// its in-request fetch: its next new feed in the same minute still gets its first fetch. The test
+/// session holds the lock as another process would, in a session lock it can let go of before the test
+/// ends.
+#[laravel::test]
+async fn an_add_that_met_a_held_lock_leaves_the_account_its_fetch_for_the_minute(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let user = User::factory().create().await?;
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+    let add = async |url: &str| {
+        app.post("/web-api/subscriptions")
+            .acting_as(&user)
+            .json(json!({ "url": url }))
+            .await
+    };
+
+    let held = db::query!("SELECT pg_try_advisory_lock({POLLER_LOCK})")
+        .scalar::<bool>()
+        .await?;
+    assert_eq!(held, Some(true), "the test session takes the lock first");
+    let added = add("https://one.example.org/feed.xml").await;
+    db::query!("SELECT pg_advisory_unlock({POLLER_LOCK})")
+        .scalar::<bool>()
+        .await?;
+    added
+        .assert_created()
+        .assert_nothing_reported()
+        .assert_json_path("title", "https://one.example.org/feed.xml");
+    http.assert_nothing_sent();
+    add("https://two.example.org/feed.xml")
+        .await
+        .assert_created()
+        .assert_json_path("title", "Fixture");
+
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
+/// No refresh has answered a feed's first fetch yet, so it runs whatever the feed's schedule says, such as
+/// a time a little ahead of this process's clock, written by another process's.
+#[laravel::test]
+async fn a_first_fetch_runs_before_the_feed_is_due(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let user = User::factory().create().await?;
+    let feed = create!(Feed::factory() {
+        next_fetch_at: laravel::now().timestamp() + 1.second(),
+    })
+    .await?;
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+
+    let first_fetch = feeds::refresh_in_request(user.id, feed.id).await?;
+
+    assert_eq!(first_fetch, InRequest::Fetched);
+    http.assert_sent_count(1);
 
     Ok(())
 }
