@@ -99,6 +99,42 @@ async fn filed(app: &Application, auth: &str) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
+/// An import asks for the extra try a failing feed gets when the account is new to it, as quickadd does, and
+/// keeps the feed's schedule for every account that reads it.
+#[laravel::test]
+async fn importing_a_failing_feed_another_account_reads_asks_for_an_extra_try(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let now = laravel::now().timestamp();
+    let later = now + 2.hours();
+    let failing = create!(Feed::factory() {
+        url: "https://failing.example.org/feed.xml",
+        next_fetch_at: later,
+        last_fetched_at: now - 1.hour(),
+        failure_count: 3,
+    })
+    .await?;
+    let bob = User::factory().create().await?;
+    create!(Subscription {
+        user: &bob,
+        feed: &failing
+    })
+    .await?;
+    let auth = sign_in(&app, &User::factory().create().await?).await;
+
+    let imported = import(
+        &app,
+        &auth,
+        opml(r#"<outline xmlUrl="https://failing.example.org/feed.xml"/>"#),
+    )
+    .await;
+
+    assert_ok_body(&imported);
+    let feed = Feed::find(failing.id).await?.unwrap();
+    assert_eq!((feed.next_fetch_at, feed.refresh_requested_at), (later, Some(now)));
+
+    Ok(())
+}
+
 /// An OPML document whose body lists these outlines.
 fn opml(outlines: &str) -> String {
     format!(

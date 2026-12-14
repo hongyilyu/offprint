@@ -269,6 +269,46 @@ async fn an_add_over_the_accounts_fetch_for_the_minute_answers_with_the_url_and_
     assert_filed_and_due(&user, url).await
 }
 
+/// An add that fetched nothing still asks for the extra try a failing feed gets. Here the account's fetch
+/// for the minute is spent, so the add of a failing feed nobody reads sends nothing, and the next tick
+/// tries the feed rather than leaving it to its backoff.
+#[laravel::test]
+async fn an_over_budget_add_of_a_failing_feed_nobody_reads_asks_for_an_extra_try(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let now = laravel::now().timestamp();
+    let user = User::factory().create().await?;
+    let url = "https://flaky.example.org/feed.xml";
+    let (tried_at, next_try) = (now - 2.minutes(), now + 8.minutes());
+    let feed = create!(Feed::factory() {
+        url: url,
+        failure_count: 1,
+        failure_kind: FailureKind::Status(503),
+        failing_since: tried_at,
+        last_refresh_at: tried_at,
+        next_fetch_at: next_try,
+    })
+    .await?;
+    let _parser = parser();
+    let http = client::fake().with("*", rss(&[("a", "A")]));
+    let add = async |url: &str| {
+        app.post("/web-api/subscriptions")
+            .acting_as(&user)
+            .json(json!({ "url": url }))
+            .await
+    };
+
+    add("https://one.example.org/feed.xml").await.assert_created();
+    add(url).await.assert_created();
+
+    http.assert_sent_count(1);
+    let feed = Feed::find(feed.id).await?.unwrap();
+    assert_eq!((feed.refresh_requested_at, feed.next_fetch_at), (Some(now), next_try));
+
+    Ok(())
+}
+
 /// The account's subscription to `url` is filed in its News folder, and the feed is due for the next tick.
 async fn assert_filed_and_due(user: &User, url: &str) -> laravel::Result<()> {
     let feed = Feed::first_where(Feed::url.eq(url)).await?.unwrap();
