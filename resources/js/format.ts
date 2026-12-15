@@ -1,4 +1,4 @@
-import type { FeedStatus } from './api';
+import type { Entry, FeedStatus } from './types';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -77,4 +77,10 @@ function sentence(text: string): string {
 
 export function plural(count: number, noun: string): string {
     return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
+/** The article's address when it is a web page. A feed can carry any scheme, and only these are safe to
+ * offer as a link. */
+export function entryLink(entry: Entry): string | null {
+    return entry.url && /^https?:\/\//i.test(entry.url) ? entry.url : null;
 }

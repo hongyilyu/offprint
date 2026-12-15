@@ -400,13 +400,19 @@ pub fn assert_json_error(response: &TestResponse, status: u16, context: &str) {
     assert!(response.json()["message"].is_string(), "{context}: {}", response.text());
 }
 
-/// Sign the browser in with the account password, returning the response whose cookies carry the session.
+/// Sign the browser in on the sign-in page, returning the response whose cookies carry the session.
 pub async fn browser_sign_in(app: &Application, email: &str, password: &str) -> TestResponse {
-    let response = app
-        .post("/web-api/session")
-        .json(json!({ "email": email, "password": password }))
-        .await;
-    response.assert_ok();
+    let response = inertia_form(app.post("/app/login"), json!({ "email": email, "password": password })).await;
+    response.assert_redirect_to("/app");
 
     response
+}
+
+/// A form's submission as Inertia's client sends it: JSON, from a page that takes HTML or a page object.
+pub fn inertia_form(request: TestRequest, body: Value) -> TestRequest {
+    request
+        .json(body)
+        .header("accept", "text/html, application/xhtml+xml")
+        .header("x-requested-with", "XMLHttpRequest")
+        .header("x-inertia", "true")
 }

@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 
-import { ago, byDay, describeStatus, until } from './format';
+import { ago, byDay, describeStatus, entryLink, until } from './format';
+import type { Entry } from './types';
 
 const NOW = Date.parse('2026-12-13T12:00:00Z');
 const back = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
@@ -44,4 +45,12 @@ test('articles group into runs that share a day, in the order given', () => {
     const days = byDay([noon, morning, dayBefore], (moment) => moment);
 
     expect(days.map((day) => day.items)).toEqual([[noon, morning], [dayBefore]]);
+});
+
+test('only a web address is offered as an article link', () => {
+    const entry = { url: 'https://feeds.test/a' } as Entry;
+    const others = ['javascript:alert(1)', 'data:text/html,x', 'ftp://feeds.test/a', '//feeds.test/a', null];
+
+    expect(entryLink(entry)).toBe('https://feeds.test/a');
+    expect(others.map((url) => entryLink({ ...entry, url }))).toEqual([null, null, null, null, null]);
 });

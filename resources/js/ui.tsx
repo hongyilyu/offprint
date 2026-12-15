@@ -1,10 +1,9 @@
 import { Autocomplete } from '@base-ui/react/autocomplete';
 import { Dialog } from '@base-ui/react/dialog';
-import { Link } from '@tanstack/react-router';
-import { type ComponentProps, Fragment, type ReactNode, type RefObject, useEffect, useId, useState } from 'react';
+import { Link } from '@inertiajs/react';
+import { type ComponentProps, Fragment, type ReactNode, type RefObject, useId, useState } from 'react';
 
 import { sameFolderName } from './library';
-import { useKeyboardHandOff } from './links';
 
 const CONTROL =
     'inline-flex h-8 shrink-0 items-center justify-center rounded-md px-3 text-[13px] font-medium whitespace-nowrap disabled:opacity-45 aria-disabled:pointer-events-none aria-disabled:opacity-45';
@@ -226,51 +225,13 @@ export function Destructive({
     );
 }
 
-/** A line at the top of the articles that stays until it is dismissed. An `alert` is read out when it appears. A
- * `status` that is there when the page loads would not be, so it takes the keyboard once, which reads it by
- * the name its text gives it. When it goes while it holds the keyboard, the keyboard goes to the articles. */
-export function Notice({
-    role,
-    onDismiss,
-    children,
-}: {
-    role: 'alert' | 'status';
-    onDismiss: () => void;
-    children: ReactNode;
-}) {
-    const notice = useKeyboardHandOff<HTMLDivElement>();
-    const text = useId();
-    useEffect(() => {
-        if (role === 'status') notice.current?.focus();
-    }, [role, notice]);
-
-    return (
-        <div
-            ref={notice}
-            role={role}
-            aria-labelledby={text}
-            tabIndex={-1}
-            className={`flex items-center gap-3 border-b px-5 py-2 focus:outline-none ${
-                role === 'alert' ? 'border-alert/25 bg-alert-wash text-alert' : 'border-rule bg-wash'
-            }`}
-        >
-            <span id={text} className="min-w-0 flex-1 wrap-anywhere">
-                {children}
-            </span>
-            <button type="button" className={BUTTON} onClick={onDismiss}>
-                Dismiss
-            </button>
-        </div>
-    );
-}
-
 /** An address that leads nowhere: mistyped, or a feed or folder that is gone, here or in a native reader. */
 export function NotFound() {
     return (
         <PageMessage
             title="There's no page here"
             action={
-                <Link to="/" className={BUTTON}>
+                <Link href="/app" className={BUTTON}>
                     Go to all articles
                 </Link>
             }
