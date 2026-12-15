@@ -17,7 +17,7 @@ COPY build.rs ./
 COPY database ./database
 COPY src ./src
 COPY --from=reader /src/dist ./dist
-# `laravel::embed!` compiles dist/ into the binary, and build.rs stops a release build whose dist/ has no shell.
+# `laravel::embed!` compiles dist/ into the binary.
 RUN touch src/main.rs src/lib.rs \
     && cargo build --release --locked
 
