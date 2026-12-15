@@ -2,7 +2,7 @@
 
 use laravel::inertia::{self, Page, ProvidesScrollMetadata, ScrollMetadata, props};
 use laravel::prelude::*;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::actions::folders::FolderName;
 use crate::actions::streams::{self, EntrySummary, Scope, Selection, Window};
@@ -19,13 +19,6 @@ enum Stream {
     Starred,
     Feed { feed_id: i64 },
     Folder { name: String },
-}
-
-/// The feed or folder in the address, and neither on the starred page.
-#[derive(Deserialize)]
-pub struct Address {
-    feed: Option<i64>,
-    folder: Option<String>,
 }
 
 #[laravel::query]
@@ -59,33 +52,56 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(filters): Que
     render(user.id, Stream::All, Selection::of(Scope::All), filters)
 }
 
-/// The starred page, or one of the account's feeds or folders. Any other is not found.
-pub async fn show(
-    Authenticated(user): Authenticated<User>,
-    Params(address): Params<Address>,
-    Query(filters): Query<Filters>,
-) -> laravel::Result<Page> {
-    let (stream, selection) = match (address.feed, address.folder) {
-        (Some(feed_id), _) => {
-            subscriptions::find(user.id, feed_id).await?.or_abort(404)?;
-            (Stream::Feed { feed_id }, Selection::of(Scope::Feed(feed_id)))
-        }
-        (None, Some(name)) => {
-            let name = FolderName::parse(&name).or_abort(404)?;
-            let owned = Folder::query()
-                .filter(Folder::user_id.eq(user.id) & Folder::name.eq(name.as_str()))
-                .exists()
-                .await?;
-            laravel::abort_unless(owned, 404)?;
-            let stream = Stream::Folder {
-                name: name.as_str().to_owned(),
-            };
-            (stream, Selection::of(Scope::Folder(name)))
-        }
-        (None, None) => (Stream::Starred, Selection::of(Scope::All).starred()),
-    };
+/// The articles the account starred, here or in a native reader.
+pub mod starred {
+    use super::*;
 
-    Ok(render(user.id, stream, selection, filters))
+    pub async fn index(Authenticated(user): Authenticated<User>, Query(filters): Query<Filters>) -> Page {
+        render(user.id, Stream::Starred, Selection::of(Scope::All).starred(), filters)
+    }
+}
+
+/// One of the account's feeds. Any other is not found.
+pub mod feeds {
+    use super::*;
+
+    pub async fn show(
+        Authenticated(user): Authenticated<User>,
+        Params(feed_id): Params<i64>,
+        Query(filters): Query<Filters>,
+    ) -> laravel::Result<Page> {
+        subscriptions::find(user.id, feed_id).await?.or_abort(404)?;
+
+        Ok(render(
+            user.id,
+            Stream::Feed { feed_id },
+            Selection::of(Scope::Feed(feed_id)),
+            filters,
+        ))
+    }
+}
+
+/// One of the account's folders, by name. Any other is not found.
+pub mod folders {
+    use super::*;
+
+    pub async fn show(
+        Authenticated(user): Authenticated<User>,
+        Params(name): Params<String>,
+        Query(filters): Query<Filters>,
+    ) -> laravel::Result<Page> {
+        let name = FolderName::parse(&name).or_abort(404)?;
+        let owned = Folder::query()
+            .filter(Folder::user_id.eq(user.id) & Folder::name.eq(name.as_str()))
+            .exists()
+            .await?;
+        laravel::abort_unless(owned, 404)?;
+        let stream = Stream::Folder {
+            name: name.as_str().to_owned(),
+        };
+
+        Ok(render(user.id, stream, Selection::of(Scope::Folder(name)), filters))
+    }
 }
 
 /// The page, with `as_of`, the moment its first page of articles was read, apart from the articles so a
