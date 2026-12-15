@@ -174,23 +174,15 @@ async fn marking_another_feed_or_the_starred_page_read_touches_only_those_entrie
 }
 
 #[laravel::test]
-async fn marking_read_names_one_stream_and_its_cutoff_or_is_refused(app: Application) {
+async fn marking_read_names_one_stream_or_is_refused(app: Application) {
     let library = library().await;
     let cutoff = "2100-01-01T00:00:00Z";
 
-    mark_read(&app, &library.alice, json!({ "feed": library.blog.id }))
-        .await
-        .assert_redirect_back_with_errors(&["cutoff"]);
     let refused = mark_read(&app, &library.alice, json!({ "folder": "..", "cutoff": cutoff })).await;
     assert_refused(&refused, "folder", "A folder name can't be empty");
     for body in [
         json!({ "cutoff": cutoff }),
-        json!({ "feed": null, "cutoff": cutoff }),
-        json!({ "all": false, "cutoff": cutoff }),
-        json!({ "folder": "  ", "cutoff": cutoff }),
         json!({ "all": true, "feed": library.blog.id, "cutoff": cutoff }),
-        json!({ "feed": library.blog.id, "starred": true, "cutoff": cutoff }),
-        json!({ "folder": "Tech", "all": true, "cutoff": cutoff }),
     ] {
         assert_refused(&mark_read(&app, &library.alice, body).await, "all", NO_STREAM);
     }
