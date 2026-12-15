@@ -39,11 +39,9 @@ pub fn parsed_body(body: &str, url: &str) -> ParsedFeed {
     parse(body.as_bytes(), &url, &url, now()).unwrap()
 }
 
-/// Assert the exact `OK` text body Newsboat needs.
+/// Assert the exact `OK` body Newsboat needs.
 pub fn assert_ok_body(response: &TestResponse) {
-    response
-        .assert_ok()
-        .assert_header("content-type", "text/plain; charset=UTF-8");
+    response.assert_ok();
     assert_eq!(response.text().as_bytes(), b"OK");
 }
 

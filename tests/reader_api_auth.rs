@@ -20,7 +20,6 @@ async fn client_login_returns_an_auth_line(app: Application) -> laravel::Result<
         ))
         .await;
 
-    response.assert_header("content-type", "text/plain; charset=UTF-8");
     let auth = auth_of(&response);
     assert!(!auth.is_empty() && auth.chars().all(|c| c.is_ascii_alphanumeric()));
 

@@ -1,6 +1,5 @@
 //! The Google Reader protocol pieces that the Reader API's routes, middleware and handlers share.
 
-use laravel::http::header;
 use laravel::prelude::*;
 
 /// The most item IDs one edit-tag request may name. NetNewsWire sends at most 1,000.
@@ -43,15 +42,6 @@ fn pairs(form: &[u8]) -> impl Iterator<Item = (String, String)> + '_ {
     url::form_urlencoded::parse(form).map(|(key, value)| (key.into_owned(), value.into_owned()))
 }
 
-pub fn text(status: StatusCode, body: impl Into<String>) -> Response {
-    (
-        status,
-        [(header::CONTENT_TYPE, "text/plain; charset=UTF-8")],
-        body.into(),
-    )
-        .into_response()
-}
-
 pub fn ok() -> Response {
-    text(StatusCode::OK, "OK")
+    "OK".into_response()
 }

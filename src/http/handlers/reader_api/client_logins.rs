@@ -2,7 +2,7 @@ use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 
 use crate::actions::{app_passwords, sql_text};
-use crate::http::reader_api::{Form, text};
+use crate::http::reader_api::Form;
 use crate::models::normalize_email;
 
 /// Sign a native client in with the account email and an app password, allowing ten attempts a minute
@@ -21,5 +21,5 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
     };
     rate_limit::clear(&key).await?;
 
-    Ok(text(StatusCode::OK, format!("Auth={token}\n")))
+    Ok(format!("Auth={token}\n").into_response())
 }
