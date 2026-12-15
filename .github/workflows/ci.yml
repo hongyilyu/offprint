@@ -2,7 +2,7 @@ name: CI
 
 on:
     push:
-        branches: [main, master, 0.x]
+        branches: [master]
     pull_request:
 
 permissions:
@@ -13,8 +13,8 @@ concurrency:
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-    rust:
-        name: Rust
+    check:
+        name: Check
         runs-on: ubuntu-latest
         services:
             postgres:
@@ -32,8 +32,6 @@ jobs:
         env:
             CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0
-            # Override .cargo/config.toml's shared local build-dir for rust-cache...
-            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
             DATABASE_URL: postgres://postgres@127.0.0.1:5432/laravel
         steps:
             - uses: actions/checkout@v7
@@ -45,14 +43,20 @@ jobs:
             - name: Check formatting
               run: cargo fmt --check
 
-            # The binary embeds the web reader's build, and the shell tests load it...
             - uses: actions/setup-node@v7
               with:
                   node-version: 24
                   cache: npm
 
+            - name: Install the web reader's dependencies
+              run: npm ci
+
+            - name: Typecheck, lint and test the web reader
+              run: npm run types:check && npm run check && npm test
+
+            # The binary embeds the web reader's build, and the shell tests load it...
             - name: Build the web reader
-              run: npm ci && npm run build
+              run: npm run build
 
             - uses: Swatinem/rust-cache@v2
               with:
@@ -63,32 +67,6 @@ jobs:
 
             - name: Test
               run: cargo test
-
-    frontend:
-        name: Frontend
-        runs-on: ubuntu-latest
-        steps:
-            - uses: actions/checkout@v7
-
-            - uses: actions/setup-node@v7
-              with:
-                  node-version: 24
-                  cache: npm
-
-            - name: Install dependencies
-              run: npm ci
-
-            - name: Typecheck
-              run: npm run types:check
-
-            - name: Lint and format
-              run: npm run check
-
-            - name: Unit tests
-              run: npm test
-
-            - name: Build assets
-              run: npm run build
 
     image:
         name: Docker image
