@@ -1,5 +1,6 @@
 mod support;
 
+use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
@@ -88,6 +89,9 @@ impl ParserRun {
     }
 }
 
+/// The environment the poller gives a parser child, and nothing else.
+const PARSER_ENV: [(&str, &str); 1] = [("LOG_LEVEL", "off")];
+
 /// Fake the feed parser child with runs of the real `offprint` binary, made by `run_parser` on each
 /// input before the poll: a run can take seconds, longer than the test database's one connection lets
 /// a query wait (5 s), so it can't happen inside the poll. The fake answers the poller with the run
@@ -116,6 +120,9 @@ fn binary_parser(inputs: impl IntoIterator<Item = Vec<u8>>) -> (ProcessFake, Arc
             "a parser child must not see the server's environment"
         );
         assert_eq!(child.path(), Path::new("/"));
+        for (name, value) in PARSER_ENV {
+            assert_eq!(child.env(name).and_then(OsStr::to_str), Some(value), "{name}");
+        }
         let input = child.input().unwrap_or_default();
         let run = answers
             .iter()
@@ -128,12 +135,13 @@ fn binary_parser(inputs: impl IntoIterator<Item = Vec<u8>>) -> (ProcessFake, Arc
     (fake, runs)
 }
 
-/// Run the real binary's `feeds:parse` from `/` with no environment, writing `input` to it.
+/// Run the real binary's `feeds:parse` from `/` with only `PARSER_ENV`, writing `input` to it.
 fn run_parser(input: Vec<u8>) -> ParserRun {
     let mut child = Command::new(env!("CARGO_BIN_EXE_offprint"))
         .arg("feeds:parse")
         .current_dir("/")
         .env_clear()
+        .envs(PARSER_ENV)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -432,6 +440,9 @@ async fn the_parser_child_gets_the_body_on_stdin_and_none_of_the_servers_environ
             && child.arguments() == ["feeds:parse"]
             && child.path() == Path::new("/")
             && !child.inherits_env()
+            && PARSER_ENV
+                .iter()
+                .all(|(name, value)| child.env(name) == Some(OsStr::new(value)))
             && child.env("DATABASE_URL").is_none()
             && child.timeout() == Some(10.seconds().into())
             && child.input().is_some_and(|input| {
@@ -459,6 +470,7 @@ fn the_parser_child_limits_its_cpu_time_and_memory_and_dumps_no_core_before_it_r
         .arg("feeds:parse")
         .current_dir("/")
         .env_clear()
+        .envs(PARSER_ENV)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -482,6 +494,21 @@ fn the_parser_child_limits_its_cpu_time_and_memory_and_dumps_no_core_before_it_r
         data[0] == data[1] && (256 << 20..512 << 20).contains(&bytes),
         "a child maps what it maps once started plus 256 MiB: {limits}"
     );
+}
+
+#[laravel::test]
+async fn a_parser_child_writes_nothing_to_standard_error_for_html_that_html5ever_warns_about(
+    _app: Application,
+) -> laravel::Result<()> {
+    let (feed, _) = due_feed("https://blog.example.org/feed.xml").await;
+    let body = rss_item("https://blog.example.org/post", "<table><i>x</i></table>");
+
+    let run = run_parser(parser_input(&feed, body.as_bytes()));
+
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(String::from_utf8_lossy(&run.errors), "");
+
+    Ok(())
 }
 
 /// A feed as large as the biggest real ones, with the markup real entries hold.
