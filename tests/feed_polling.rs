@@ -98,11 +98,11 @@ async fn replaying_a_feed_keeps_ids_arrival_times_and_reading_state(app: Applica
     assert_eq!(
         replayed
             .iter()
-            .map(|entry| (entry.id, entry.first_seen_at, entry.updated_at))
+            .map(|entry| (entry.id, entry.first_seen_at))
             .collect::<Vec<_>>(),
         first
             .iter()
-            .map(|entry| (entry.id, entry.first_seen_at, entry.updated_at))
+            .map(|entry| (entry.id, entry.first_seen_at))
             .collect::<Vec<_>>(),
     );
 
@@ -111,12 +111,11 @@ async fn replaying_a_feed_keeps_ids_arrival_times_and_reading_state(app: Applica
     http.assert_sent_count(3);
     let changed = entries_of(&feed).await;
     let [a, b, c] = &changed[..] else { panic!("{changed:?}") };
-    assert_eq!((a.id, a.updated_at), (first[0].id, first[0].updated_at));
+    assert_eq!((a.id, a.first_seen_at), (first[0].id, first[0].first_seen_at));
     assert_eq!(
         (b.id, b.first_seen_at, b.title.as_str()),
         (first[1].id, first[1].first_seen_at, "Second, corrected")
     );
-    assert_eq!(b.updated_at, laravel::now().timestamp());
     assert!(c.id > b.id && c.first_seen_at == laravel::now().timestamp());
 
     let state = db::query!("SELECT is_read AND is_starred FROM entry_states WHERE entry_id = {a.id}")
@@ -159,7 +158,7 @@ async fn a_feed_too_large_for_one_insert_stores_every_entry_oldest_first(app: Ap
     Ok(())
 }
 
-/// The notes' 1,000 entries hold 200 bytes of text each, which is little, but each row also brings its 11
+/// The notes' 1,000 entries hold 200 bytes of text each, which is little, but each row also brings its 9
 /// placeholders to the SQL text. The podcast's 1,000 short entries each list 8 files whose relative addresses
 /// resolve against a long feed URL to almost 2 KB, about 16 MiB in all.
 #[laravel::test]
@@ -195,11 +194,11 @@ async fn every_insert_of_a_feeds_entries_stays_within_256_kib_counting_its_sql_a
         let inserts = inserts.clone();
         move |query| {
             if query.sql.starts_with("INSERT INTO entries") {
-                // Each row binds 11 values, as the INSERT's VALUES list them.
+                // Each row binds 9 values, as the INSERT's VALUES list them.
                 inserts
                     .lock()
                     .unwrap()
-                    .push((query.bindings.len() / 11, query.sql.len()));
+                    .push((query.bindings.len() / 9, query.sql.len()));
             }
         }
     });
@@ -267,8 +266,8 @@ async fn replaying_a_future_dated_entry_without_a_guid_or_link_keeps_one_unchang
     let replayed = entries_of(&feed).await;
     assert_eq!(replayed.len(), 1, "{replayed:?}");
     assert_eq!(
-        (replayed[0].id, replayed[0].updated_at, replayed[0].published_at),
-        (first[0].id, first[0].updated_at, None)
+        (replayed[0].id, replayed[0].first_seen_at, replayed[0].published_at),
+        (first[0].id, first[0].first_seen_at, None)
     );
 
     Ok(())

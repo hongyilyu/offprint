@@ -18,8 +18,6 @@ pub struct Entry {
     pub first_seen_at: Timestamp,
     #[default]
     pub enclosures: Json<Vec<Enclosure>>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
 
     #[belongs_to]
     pub feed: BelongsTo<Feed>,

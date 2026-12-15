@@ -36,13 +36,13 @@ pub const POLLER_LOCK: i64 = 0x6f66_6670_7269_6e74;
 /// placeholders, fixed widths and framing, unless a single entry holds more. Each pooled connection keeps
 /// buffers as large as the largest statement it has sent for as long as it stays open.
 const INSERT_BYTES: usize = 256 * 1024;
-/// What a row adds to an INSERT beside its entry's text and files, rounded up from 241 bytes: its 11
-/// placeholders in the SQL text, at most 90 bytes, its fixed-width values, 41, and for each of its values
-/// the 4-byte length and 2-byte format code tokio-postgres writes in Bind and the 4-byte type in Parse, 110.
-/// So the byte bound alone holds an INSERT to 1,024 rows, and their 11,264 bind parameters to well under
+/// What a row adds to an INSERT beside its entry's text and files, rounded up from 180 bytes: its 9
+/// placeholders in the SQL text, at most 65 bytes, its fixed-width values, 25, and for each of its values
+/// the 4-byte length and 2-byte format code tokio-postgres writes in Bind and the 4-byte type in Parse, 90.
+/// So the byte bound alone holds an INSERT to 1,024 rows, and their 9,216 bind parameters to well under
 /// PostgreSQL's 65,535.
 const ROW_BYTES: usize = 256;
-const _: () = assert!(INSERT_BYTES / ROW_BYTES * 11 <= 65_535);
+const _: () = assert!(INSERT_BYTES / ROW_BYTES * 9 <= 65_535);
 const MAX_ERROR_CHARS: usize = 500;
 
 /// Where a feed's polling stands, as a reader shows it beside the feed.
@@ -407,13 +407,13 @@ async fn insert(tx: &mut Transaction<'_>, rows: &[EntryRow<'_>]) -> laravel::Res
     db::query!(
         tx,
         "INSERT INTO entries (feed_id, source_item_key, url, title, author, content_html, published_at, enclosures,
-                              first_seen_at, created_at, updated_at)
+                              first_seen_at)
          VALUES {...rows(feed_id, source_item_key, url, title, author, content_html, published_at, enclosures,
-                         first_seen_at, first_seen_at, first_seen_at)}
+                         first_seen_at)}
          ON CONFLICT (feed_id, source_item_key) DO UPDATE SET
              url = EXCLUDED.url, title = EXCLUDED.title, author = EXCLUDED.author,
              content_html = EXCLUDED.content_html, published_at = EXCLUDED.published_at,
-             enclosures = EXCLUDED.enclosures, updated_at = EXCLUDED.updated_at
+             enclosures = EXCLUDED.enclosures
          WHERE (entries.url, entries.title, entries.author, entries.content_html, entries.published_at, entries.enclosures)
                IS DISTINCT FROM (EXCLUDED.url, EXCLUDED.title, EXCLUDED.author, EXCLUDED.content_html,
                                  EXCLUDED.published_at, EXCLUDED.enclosures)"
