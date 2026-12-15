@@ -255,13 +255,9 @@ async fn store(feed_id: i64, parsed: &ParsedFeed, validators: &Validators) -> la
     let next_fetch_at = now + refresh_interval();
 
     db::transaction(async |tx| {
-        let mut rest = &parsed.entries[..];
-        while !rest.is_empty() {
-            let (chunk, tail) = rest.split_at(insert_len(rest));
-            insert(tx, &rows(feed_id, chunk, now)).await?;
-            rest = tail;
-        }
-
+        // The feed's row first, so two stores of one feed take turns at it. A tick and a request can fetch
+        // a feed at once, their responses can list its entries in different orders, and an INSERT locks the
+        // entries it meets in its own order, so stores that interleaved would deadlock and one would be lost.
         db::query!(
             tx,
             "UPDATE feeds SET title = COALESCE({parsed.title}, title), site_url = COALESCE({parsed.site_url}, site_url),
@@ -272,6 +268,13 @@ async fn store(feed_id: i64, parsed: &ParsedFeed, validators: &Validators) -> la
         )
         .update()
         .await?;
+
+        let mut rest = &parsed.entries[..];
+        while !rest.is_empty() {
+            let (chunk, tail) = rest.split_at(insert_len(rest));
+            insert(tx, &rows(feed_id, chunk, now)).await?;
+            rest = tail;
+        }
 
         Ok(())
     })

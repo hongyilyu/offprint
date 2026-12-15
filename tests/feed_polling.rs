@@ -171,6 +171,30 @@ async fn a_feed_too_large_for_one_insert_stores_every_entry_oldest_first(app: Ap
     Ok(())
 }
 
+/// A tick and a request can store one feed at once. They take turns at the feed's row only when each writes it
+/// before its entries, which two responses can list in different orders.
+#[laravel::test]
+async fn a_refresh_writes_the_feeds_row_before_its_entries(_app: Application) {
+    due_feed("https://blog.example.org/feed.xml").await;
+    let _parser = parser();
+    let _http = client::fake().with("*", rss(&[("a", "A")]));
+    let written = Arc::new(Mutex::new(Vec::new()));
+    db::listen({
+        let written = written.clone();
+        move |query| {
+            for (statement, what) in [("UPDATE feeds", "the feed"), ("INSERT INTO entries", "its entries")] {
+                if query.sql.starts_with(statement) {
+                    written.lock().unwrap().push(what);
+                }
+            }
+        }
+    });
+
+    refresh().await;
+
+    assert_eq!(*written.lock().unwrap(), ["the feed", "its entries"]);
+}
+
 #[laravel::test]
 async fn a_feed_with_more_entries_than_one_insert_can_bind_stores_them_all(_app: Application) {
     let (feed, _) = due_feed("https://archive.example.org/feed.xml").await;

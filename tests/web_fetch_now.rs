@@ -2,7 +2,8 @@
 
 mod support;
 
-use app::models::User;
+use app::actions::feeds::backoff;
+use app::models::{FailureKind, User};
 use laravel::http::client;
 use laravel::testing::TestRequest;
 use laravel::testing::prelude::*;
@@ -52,6 +53,29 @@ async fn fetch_now_refreshes_the_feed_while_the_reader_waits(app: Application) -
     );
 
     Ok(())
+}
+
+#[laravel::test]
+async fn fetch_now_on_a_feed_that_fails_goes_back_with_the_failure_recorded(app: Application) {
+    app.freeze_second();
+    let library = library().await;
+    let _parser = parser();
+    let http = client::fake().with("example.org/feed.xml", client::response().status(503));
+
+    fetch_now(&app, &library.alice, library.blog.id)
+        .await
+        .assert_redirect_back_without_errors();
+
+    let feed = reload(&library.blog).await;
+    assert_eq!(
+        (feed.failure_count, feed.failure_kind, feed.next_fetch_at),
+        (
+            1,
+            Some(FailureKind::Status(503)),
+            laravel::now().timestamp() + backoff(1)
+        )
+    );
+    http.assert_sent_count(1);
 }
 
 #[laravel::test]

@@ -65,7 +65,7 @@ Keep one replica running with Railway Serverless disabled so the tick can refres
 
 ## Feed polling
 
-Register an async `refresh_due_feeds` callback with `with_ticks` in `src/app.rs`. Use `.when(|host| host.is_server())` and `.immediately()` to run it in the HTTP server on startup and then periodically. Laravel starts the next interval after the callback finishes. The callback should select a bounded batch of subscribed feeds where `next_fetch_at <= now()`, oldest due first, and await all fetches with bounded concurrency. With one server process and one callback issuing polls, two ticks cannot overlap. [Laravel Rust ticks](https://github.com/laravel/rust-framework/blob/v0.3.0/docs/tasks.md#ticks)
+Register an async `refresh_due_feeds` callback with `with_ticks` in `src/app.rs`. Use `.when(|host| host.is_server())` and `.immediately()` to run it in the HTTP server on startup and then periodically. Laravel starts the next interval after the callback finishes. The callback should select a bounded batch of subscribed feeds where `next_fetch_at <= now()`, oldest due first, and await all fetches with bounded concurrency. [Laravel Rust ticks](https://github.com/laravel/rust-framework/blob/v0.3.0/docs/tasks.md#ticks)
 
 The first subscription makes a new feed due immediately. Later subscribers reuse its articles and next-fetch time. A successful refresh commits entries, HTTP validators and the next fetch time together. On a fetch failure, save a retry time with backoff and continue with the other feeds. If the process stops mid-refresh, the feed is still due in PostgreSQL and a later tick can safely repeat the fetch. Reader sync requests use the stored articles throughout.
 
