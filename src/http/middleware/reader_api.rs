@@ -1,6 +1,5 @@
 use laravel::axum::extract::OriginalUri;
 use laravel::axum::http::Uri;
-use laravel::http::header::{ACCEPT, HeaderValue};
 use laravel::http::{Next, middleware};
 use laravel::prelude::*;
 
@@ -30,26 +29,4 @@ fn collapsed(uri: &Uri) -> Uri {
     format!("/{}", path_and_query.trim_start_matches('/'))
         .parse()
         .expect("dropping leading slashes keeps a valid path and query valid")
-}
-
-/// Ask for JSON on every request under `/reader/api`, so a GET of a path there that no route matches gets its 404
-/// as JSON, not as the web's not-found page. The Reader API's routes are in the `api` group, whose errors the
-/// framework renders as JSON whatever the client asks for.
-///
-/// It runs globally because a path that no route matches never reaches the Reader API's route middleware.
-#[middleware]
-pub async fn api_json(request: Request, next: Next) -> Response {
-    if !["reader/api", "reader/api/*"]
-        .iter()
-        .any(|pattern| request.resembles(pattern))
-    {
-        return next.run(request).await;
-    }
-
-    let mut request = request.into_http();
-    request
-        .headers_mut()
-        .insert(ACCEPT, HeaderValue::from_static("application/json"));
-
-    next.run(Request::from_http(request)).await
 }

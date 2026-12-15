@@ -2,6 +2,7 @@ mod support;
 
 use app::actions::app_passwords;
 use app::models::User;
+use laravel::http::Method;
 use laravel::model::create;
 use laravel::task;
 use laravel::testing::prelude::*;
@@ -224,17 +225,25 @@ async fn unknown_reader_api_requests_get_api_errors_not_html(app: Application) -
     let user = User::factory().create().await?;
     let auth = sign_in(&app, &user).await;
 
-    for row in [
-        "/reader/api/0/no-such-endpoint",
-        "/reader/api",
-        "/reader/api/0/edit-tag",
-        "/accounts/ClientLogin",
+    for (method, row) in [
+        (Method::GET, "/reader/api/0/no-such-endpoint"),
+        (Method::POST, "/reader/api/0/no/such/endpoint"),
+        (Method::GET, "/reader/api"),
+        (Method::GET, "/reader/api/0/edit-tag"),
+        (Method::GET, "/accounts/ClientLogin"),
     ] {
         for path in spellings(row) {
-            for request in [app.get(&path), app.get(&path).reader(&auth)] {
+            for request in [
+                app.request(method.clone(), &path),
+                app.request(method.clone(), &path).reader(&auth),
+            ] {
                 let response = request.await;
-                assert!(response.status().is_client_error(), "GET {path}");
-                assert_eq!(response.header("content-type"), Some("application/json"), "GET {path}");
+                assert!(response.status().is_client_error(), "{method} {path}");
+                assert_eq!(
+                    response.header("content-type"),
+                    Some("application/json"),
+                    "{method} {path}"
+                );
             }
         }
     }
