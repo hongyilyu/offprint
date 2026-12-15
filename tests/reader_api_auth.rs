@@ -90,6 +90,29 @@ async fn client_login_allows_ten_failures_a_minute_for_an_email_and_address(app:
 }
 
 #[laravel::test]
+async fn client_logins_sent_at_once_are_limited_like_ones_sent_in_a_row(app: Application) -> laravel::Result<()> {
+    let alice = create!(User::factory() { email: "alice@example.org" }).await?;
+    app_passwords::issue(&alice, "phone").await?;
+    let attempts: Vec<_> = (0..30)
+        .map(|_| {
+            let attempt = app
+                .post("/accounts/ClientLogin")
+                .form_body("Email=alice%40example.org&Passwd=wrong");
+            laravel::task::spawn(attempt.into_future())
+        })
+        .collect();
+
+    let mut tested = 0;
+    for attempt in attempts {
+        tested += usize::from(attempt.await.unwrap().status() == StatusCode::UNAUTHORIZED);
+    }
+
+    assert_eq!(tested, 10, "of 30 wrong secrets sent at once, ten are tested");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_successful_client_login_clears_earlier_failures(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() { email: "alice@example.org" }).await?;
     let secret = app_passwords::issue(&user, "phone").await?;

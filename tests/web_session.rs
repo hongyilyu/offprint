@@ -132,6 +132,29 @@ async fn sign_in_allows_five_failures_a_minute_then_says_so_on_the_form(app: App
 }
 
 #[laravel::test]
+async fn sign_ins_sent_at_once_are_limited_like_ones_sent_in_a_row(app: Application) -> laravel::Result<()> {
+    create!(User::factory() { email: "alice@example.org", password: "browser password" }).await?;
+    let attempts: Vec<_> = (0..20)
+        .map(|_| {
+            let attempt = sign_in_on_the_form(&app, "alice@example.org", "wrong");
+            laravel::task::spawn(attempt.into_future())
+        })
+        .collect();
+
+    let credentials_refused = json!(["These credentials do not match our records."]);
+    let mut tested = 0;
+    for attempt in attempts {
+        let refused = attempt.await.unwrap();
+        refused.assert_redirect_back_with_errors(&["email"]);
+        tested += usize::from(refused.session("errors.default.email") == Some(&credentials_refused));
+    }
+
+    assert_eq!(tested, 5, "of 20 wrong passwords sent at once, five are tested");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_cross_site_write_needs_the_xsrf_token_from_the_cookie(app: Application) -> laravel::Result<()> {
     create!(User::factory() { email: "alice@example.org", password: "browser password" }).await?;
     let guest = app.get("/app/login").await;
