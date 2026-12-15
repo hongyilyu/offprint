@@ -24,17 +24,14 @@ test('a time that has passed is "soon"', () => {
     expect(until(back(1), NOW)).toBe('soon');
 });
 
-test('a failing feed says why, since when, and when it is tried again', () => {
+test('a failing feed says why and when it is tried again', () => {
     const status = {
         state: 'failing',
         error: 'the address answered 404 Not Found',
-        since: back(72),
         retry_at: back(-2),
     } as const;
 
-    expect(describeStatus(status, NOW)).toBe(
-        'The address answered 404 Not Found. Failing since 3 days ago, next try in 2 hours.',
-    );
+    expect(describeStatus(status, NOW)).toBe('The address answered 404 Not Found. Next try in 2 hours.');
 });
 
 test('articles group into runs that share a day, in the order given', () => {

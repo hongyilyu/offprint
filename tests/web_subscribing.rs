@@ -6,9 +6,8 @@ mod support;
 
 use std::sync::Arc;
 
-use app::actions::feeds::{self, POLLER_LOCK, backoff};
+use app::actions::feeds::backoff;
 use app::models::{FailureKind, Feed, Folder, Subscription, User};
-use laravel::db;
 use laravel::http::client;
 use laravel::task;
 use laravel::testing::TestRequest;
@@ -103,50 +102,6 @@ async fn subscribing_opens_the_feed_shared_by_its_url_and_files_it_in_a_folder(
     Ok(())
 }
 
-/// An add that meets another refresh holding the poller's lock fetches nothing: it answers at once, filed,
-/// and leaves the feed due for the tick, and the account's next new feed still gets its first fetch. The
-/// test session holds the lock as another process would, in a session lock it can let go of before the
-/// test ends.
-#[laravel::test]
-async fn an_add_that_met_a_held_lock_leaves_the_feed_due_for_the_tick(app: Application) -> laravel::Result<()> {
-    app.freeze_second();
-    let user = User::factory().create().await?;
-    let _parser = parser();
-    let http = client::fake().with("*", rss(&[("a", "A")]));
-
-    let held = db::query!("SELECT pg_try_advisory_lock({POLLER_LOCK})")
-        .scalar::<bool>()
-        .await?;
-    assert_eq!(held, Some(true), "the test session takes the lock first");
-    let added = subscribe(
-        &app,
-        &user,
-        json!({ "url": "https://one.example.org/feed.xml", "folder": "News" }),
-    )
-    .await;
-    db::query!("SELECT pg_advisory_unlock({POLLER_LOCK})")
-        .scalar::<bool>()
-        .await?;
-    let one = feed_at("https://one.example.org/feed.xml").await;
-    added
-        .assert_redirect_to(format!("/app/feeds/{}", one.id))
-        .assert_nothing_reported();
-    http.assert_nothing_sent();
-    assert!(one.next_fetch_at <= laravel::now().timestamp(), "it is due");
-    assert_filed_in_news(&user, &one).await?;
-    subscribe(
-        &app,
-        &user,
-        json!({ "url": "https://two.example.org/feed.xml", "folder": "News" }),
-    )
-    .await
-    .assert_redirect();
-
-    http.assert_sent_count(1);
-
-    Ok(())
-}
-
 async fn assert_filed_in_news(user: &User, feed: &Feed) -> laravel::Result<()> {
     let news = Folder::first_where(Folder::user_id.eq(user.id) & Folder::name.eq("News"))
         .await?
@@ -187,11 +142,10 @@ async fn a_subscribe_dropped_during_its_first_fetch_leaves_nothing(app: Applicat
             () = fetching.notified() => {}
         }
         task::timeout(5.seconds(), async {
-            while feeds::refresh_due_feeds().await?.is_none() {}
-            Ok::<_, laravel::Error>(())
+            while feed_at(url).await.next_fetch_at <= laravel::now().timestamp() {}
         })
         .await
-        .expect("the detached first fetch lets go of the poller's lock")?;
+        .expect("the detached first fetch finishes and schedules the feed's next one");
     }
 
     app.assert_database_count("subscriptions", 0).await;
@@ -222,8 +176,8 @@ async fn a_new_feed_whose_first_fetch_fails_is_filed_and_due_again_on_its_backof
     let feed = feed_at(url).await;
     assert_filed_in_news(&user, &feed).await?;
     assert_eq!(
-        (feed.failure_count, feed.next_fetch_at, feed.refresh_requested_at),
-        (1, laravel::now().timestamp() + backoff(1), None)
+        (feed.failure_count, feed.next_fetch_at),
+        (1, laravel::now().timestamp() + backoff(1))
     );
 
     failing.assert_sent_count(1);

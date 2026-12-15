@@ -10,8 +10,8 @@ pub struct Library {
     folders: Vec<FolderRow>,
 }
 
-/// A subscription with its unread count, and where its feed's polling stands so the reader can say when a
-/// feed failed and when it's tried again.
+/// A subscription with its unread count, and where its feed's polling stands so the reader can say why a
+/// feed is failing and when it's tried again.
 #[derive(Serialize)]
 struct SubscriptionRow {
     feed_id: i64,
@@ -30,14 +30,13 @@ struct FolderRow {
 
 pub async fn for_user(user_id: i64) -> laravel::Result<Library> {
     let counts = unread_counts::for_user(user_id).await?;
-    let now = laravel::now().timestamp();
 
     let subscriptions = subscriptions::list(user_id)
         .await?
         .into_iter()
         .map(|listing| SubscriptionRow {
             unread: counts.feeds.get(&listing.feed_id).copied().unwrap_or_default(),
-            status: Status::of(now, &listing),
+            status: Status::of(&listing),
             feed_id: listing.feed_id,
             title: listing.title,
             url: listing.url,

@@ -14,18 +14,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.integer("failure_count").default(0);
             table.text("last_error").nullable();
             table.jsonb("failure_kind").nullable();
-            table.timestamp("failing_since").nullable();
-            table.timestamp("last_refresh_at").nullable();
-            table.timestamp("refresh_requested_at").nullable();
         })
         .await?;
-
-    tx.query(
-        "ALTER TABLE feeds ADD CONSTRAINT feeds_failing_since_with_kind
-         CHECK ((failure_kind IS NULL) = (failing_since IS NULL))",
-    )
-    .statement()
-    .await?;
 
     tx.schema()
         .create("entries", |table| {

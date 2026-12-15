@@ -171,6 +171,30 @@ async fn a_feed_too_large_for_one_insert_stores_every_entry_oldest_first(app: Ap
     Ok(())
 }
 
+/// A tick and a request can store one feed at once. They take turns at the feed's row only when each writes it
+/// before its entries, which two responses can list in different orders.
+#[laravel::test]
+async fn a_refresh_writes_the_feeds_row_before_its_entries(_app: Application) {
+    due_feed("https://blog.example.org/feed.xml").await;
+    let _parser = parser();
+    let _http = client::fake().with("*", rss(&[("a", "A")]));
+    let written = Arc::new(Mutex::new(Vec::new()));
+    db::listen({
+        let written = written.clone();
+        move |query| {
+            for (statement, what) in [("UPDATE feeds", "the feed"), ("INSERT INTO entries", "its entries")] {
+                if query.sql.starts_with(statement) {
+                    written.lock().unwrap().push(what);
+                }
+            }
+        }
+    });
+
+    refresh().await;
+
+    assert_eq!(*written.lock().unwrap(), ["the feed", "its entries"]);
+}
+
 #[laravel::test]
 async fn a_feed_with_more_entries_than_one_insert_can_bind_stores_them_all(_app: Application) {
     let (feed, _) = due_feed("https://archive.example.org/feed.xml").await;
@@ -393,7 +417,6 @@ async fn failures_back_off_and_a_success_resets_them(app: Application) -> larave
             .push(rss(&[("a", "A")])),
     );
 
-    let first_failed_at = laravel::now().timestamp();
     for (failures, error, kind) in [
         (1, "the server answered 503", FailureKind::Status(503)),
         (2, "the connection failed", FailureKind::Unreachable),
@@ -410,11 +433,6 @@ async fn failures_back_off_and_a_success_resets_them(app: Application) -> larave
             feed.last_error
         );
         assert_eq!(feed.failure_kind, Some(kind));
-        assert_eq!(
-            feed.failing_since,
-            Some(first_failed_at),
-            "the first failure says since when, and later ones keep it"
-        );
         assert_eq!(feed.last_fetched_at, None);
 
         app.travel_to(feed.next_fetch_at - 1.second());
@@ -426,49 +444,8 @@ async fn failures_back_off_and_a_success_resets_them(app: Application) -> larave
     http.assert_sent_count(4);
     let feed = reload(&feed).await;
     assert_eq!((feed.failure_count, feed.last_error.as_deref()), (0, None));
-    assert_eq!((feed.failure_kind, feed.failing_since), (None, None));
+    assert_eq!(feed.failure_kind, None);
     assert_eq!(entries_of(&feed).await.len(), 1);
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn the_tick_runs_a_refresh_a_reader_asked_for_before_the_feeds_schedule(app: Application) -> laravel::Result<()> {
-    app.freeze_second();
-    let (feed, _) = due_feed("https://example.org/feed.xml").await;
-    let (now, since, later) = (
-        laravel::now().timestamp(),
-        laravel::now().timestamp() - 1.hour(),
-        laravel::now().timestamp() + 30.minutes(),
-    );
-    let kind = FailureKind::Status(503);
-    db::query!(
-        "UPDATE feeds SET failure_count = 3, failure_kind = {kind}, failing_since = {since},
-             next_fetch_at = {later}, refresh_requested_at = {now}
-         WHERE id = {feed.id}"
-    )
-    .update()
-    .await?;
-    let _parser = parser();
-    let failing = client::fake().with("example.org/feed.xml", client::response().status(503));
-
-    refresh().await;
-
-    failing.assert_sent_count(1);
-    let feed = reload(&feed).await;
-    assert_eq!(
-        (feed.failure_count, feed.next_fetch_at, feed.refresh_requested_at),
-        (4, now + backoff(4), None)
-    );
-    drop(failing);
-
-    db::query!("UPDATE feeds SET refresh_requested_at = {now} WHERE id = {feed.id}")
-        .update()
-        .await?;
-    let _healthy = client::fake().with("example.org/feed.xml", rss(&[("a", "A")]));
-    refresh().await;
-    let feed = reload(&feed).await;
-    assert_eq!((feed.last_fetched_at, feed.failure_kind), (Some(now), None));
 
     Ok(())
 }
