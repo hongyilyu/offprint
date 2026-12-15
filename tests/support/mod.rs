@@ -216,15 +216,12 @@ pub async fn entries(feed: &Feed, count: usize) -> Vec<Entry> {
 
 /// Write an account's state for an entry directly, leaving a field unchanged when it's `None`.
 pub async fn set_state(user: &User, entry: &Entry, read: Option<bool>, starred: Option<bool>) {
-    let now = laravel::now().timestamp();
-
     db::query!(
-        "INSERT INTO entry_states (user_id, entry_id, is_read, is_starred, updated_at)
-         VALUES ({user.id}, {entry.id}, COALESCE({read}::boolean, false), COALESCE({starred}::boolean, false), {now})
+        "INSERT INTO entry_states (user_id, entry_id, is_read, is_starred)
+         VALUES ({user.id}, {entry.id}, COALESCE({read}::boolean, false), COALESCE({starred}::boolean, false))
          ON CONFLICT (user_id, entry_id) DO UPDATE SET
              is_read = COALESCE({read}::boolean, entry_states.is_read),
-             is_starred = COALESCE({starred}::boolean, entry_states.is_starred),
-             updated_at = {now}"
+             is_starred = COALESCE({starred}::boolean, entry_states.is_starred)"
     )
     .insert()
     .await

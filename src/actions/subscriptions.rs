@@ -137,8 +137,8 @@ async fn subscribe_to(user_id: i64, feed_id: i64, folder: Option<&FolderName>) -
         .is_some();
         if created {
             db::query!(
-                "INSERT INTO entry_states (user_id, entry_id, is_read, updated_at)
-                 SELECT {user_id}, id, true, {now} FROM entries
+                "INSERT INTO entry_states (user_id, entry_id, is_read)
+                 SELECT {user_id}, id, true FROM entries
                  WHERE feed_id = {feed_id} AND first_seen_at < {backlog_before}
                  ON CONFLICT (user_id, entry_id) DO NOTHING"
             )
