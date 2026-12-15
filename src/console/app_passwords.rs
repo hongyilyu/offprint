@@ -45,7 +45,7 @@ pub async fn create_app_password(
     Ok(0)
 }
 
-/// List an account's app passwords and when each was last used.
+/// List an account's app passwords and when each was created.
 #[command("app-password:list")]
 pub async fn list_app_passwords(
     /// The account's email address.
@@ -63,16 +63,10 @@ pub async fn list_app_passwords(
         .await?;
 
     console.table(
-        ["Label", "Created", "Last used"],
-        passwords.iter().map(|password| {
-            [
-                password.label.clone(),
-                password.created_at.to_string(),
-                password
-                    .last_used_at
-                    .map_or_else(|| "never".to_owned(), |at| at.to_string()),
-            ]
-        }),
+        ["Label", "Created"],
+        passwords
+            .iter()
+            .map(|password| [password.label.clone(), password.created_at.to_string()]),
     );
 
     Ok(0)

@@ -215,7 +215,6 @@ async fn listing_app_passwords_never_shows_secrets(app: Application) -> laravel:
     let user = create!(User::factory() { email: "alice@example.org" }).await?;
     let phone = app_passwords::issue(&user, "phone").await?;
     let laptop = app_passwords::issue(&user, "laptop").await?;
-    app_passwords::sign_in("alice@example.org", &laptop).await?;
 
     let result = app.command("app-password:list alice@example.org").await;
 
@@ -223,7 +222,6 @@ async fn listing_app_passwords_never_shows_secrets(app: Application) -> laravel:
         .assert_successful()
         .assert_output_contains("phone")
         .assert_output_contains("laptop")
-        .assert_output_contains("never")
         .assert_output_missing(&phone)
         .assert_output_missing(&laptop);
 
