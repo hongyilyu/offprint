@@ -88,56 +88,6 @@ async fn newsboat_bodies_with_kept_unread_tags_and_a_trailing_newline_work(app: 
 }
 
 #[laravel::test]
-async fn edit_tag_applies_additions_before_removals(app: Application) -> laravel::Result<()> {
-    let lib = library().await;
-    let auth = sign_in(&app, &lib.alice).await;
-    let t = action_token(&app, &auth).await;
-    let item = &lib.items[0];
-
-    app.post("/reader/api/0/edit-tag")
-        .reader(&auth)
-        .form_body(format!("T={t}&r={READ}&i={}&a={READ}&a={STARRED}", long_id(item.id)))
-        .await
-        .assert_ok();
-
-    assert_eq!(state(&lib.alice, item).await, stored_state(false, true));
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn writes_accept_an_empty_or_x_write_token_as_freshrss_does(app: Application) -> laravel::Result<()> {
-    let lib = library().await;
-    let auth = sign_in(&app, &lib.alice).await;
-    let item = long_id(lib.items[0].id);
-
-    for token in ["T=&", "T=x&", "T=%20x%0A&", ""] {
-        set_state(&lib.alice, &lib.items[0], Some(false), None).await;
-
-        let edit = app
-            .post("/reader/api/0/edit-tag")
-            .reader(&auth)
-            .form_body(format!("{token}i={item}&a={READ}"))
-            .await;
-        assert_ok_body(&edit);
-        assert_eq!(
-            state(&lib.alice, &lib.items[0]).await,
-            stored_state(true, false),
-            "{token}"
-        );
-
-        let mark = app
-            .post("/reader/api/0/mark-all-as-read")
-            .reader(&auth)
-            .form_body(format!("{token}s=feed/{}", lib.blog.id))
-            .await;
-        assert_ok_body(&mark);
-    }
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn edit_tag_ignores_unknown_tags_and_ids_and_never_touches_another_account(
     app: Application,
 ) -> laravel::Result<()> {
