@@ -113,8 +113,11 @@ async fn a_wrong_password_or_an_app_password_is_refused_on_the_form(app: Applica
 }
 
 #[laravel::test]
-async fn sign_in_allows_five_failures_a_minute_then_says_so_on_the_form(app: Application) -> laravel::Result<()> {
+async fn sign_in_allows_an_email_five_failures_a_minute_then_says_so_on_the_form(
+    app: Application,
+) -> laravel::Result<()> {
     create!(User::factory() { email: "alice@example.org", password: "browser password" }).await?;
+    create!(User::factory() { email: "bob@example.org", password: "bob password" }).await?;
     let attempt = async |password: &str| sign_in_on_the_form(&app, "alice@example.org", password).await;
 
     for _ in 0..4 {
@@ -128,6 +131,9 @@ async fn sign_in_allows_five_failures_a_minute_then_says_so_on_the_form(app: App
     let limited = attempt("browser password").await;
     assert_refused(&limited, "email", "Too Many Attempts.");
     limited.assert_guest();
+    sign_in_on_the_form(&app, "bob@example.org", "bob password")
+        .await
+        .assert_redirect_to("/app");
 
     Ok(())
 }

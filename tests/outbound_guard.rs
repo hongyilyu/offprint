@@ -3,7 +3,7 @@ mod support;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener};
 
-use app::actions::feeds::outbound::{PublicResolver, check, feed_client, is_public};
+use app::actions::feeds::outbound::{PublicResolver, check, feed_client, is_public, redirect_target};
 use app::models::FailureKind;
 use laravel::http::client::reqwest::dns::Resolve;
 use laravel::http::client::{self, Request};
@@ -111,6 +111,18 @@ fn urls_need_a_web_scheme_and_a_host_that_may_be_public() {
             "{blocked}"
         );
     }
+}
+
+#[test]
+fn a_redirect_may_name_its_target_in_unencoded_utf8() {
+    let url = Url::parse("https://old.example.org/feed.xml").unwrap();
+    let target = |location: &[u8]| redirect_target(&url, location).map(String::from);
+
+    assert_eq!(
+        target("/caf\u{e9}/feed.xml".as_bytes()).as_deref(),
+        Some("https://old.example.org/caf%C3%A9/feed.xml")
+    );
+    assert_eq!(target(b"/caf\xe9/feed.xml"), None, "Latin-1 isn't guessed at");
 }
 
 #[tokio::test]
