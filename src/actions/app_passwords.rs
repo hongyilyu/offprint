@@ -45,7 +45,6 @@ pub async fn sign_in(email: &str, secret: &str) -> laravel::Result<Option<String
     Ok(found.then(|| auth_token(secret)))
 }
 
-/// Find the account an auth token belongs to.
 pub async fn user_for_token(token: &str) -> laravel::Result<Option<User>> {
     let token_hash = digest(token);
 
