@@ -121,6 +121,41 @@ async fn each_subscription_says_where_its_feeds_polling_stands(app: Application)
     Ok(())
 }
 
+/// Fetch now on a failing feed, while another refresh runs, asks the next tick for a try, so the retry is
+/// due at once rather than on the feed's backoff.
+#[laravel::test]
+async fn a_failing_feed_asked_for_by_fetch_now_is_retried_at_once(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    let (now, since, later) = (
+        laravel::now().timestamp(),
+        laravel::now().timestamp() - 1.hour(),
+        laravel::now().timestamp() + 1.hour(),
+    );
+    let kind = FailureKind::Status(503);
+    db::query!(
+        "UPDATE feeds SET failure_kind = {kind}, failing_since = {since}, next_fetch_at = {later},
+             refresh_requested_at = {now}
+         WHERE id = {library.blog.id}"
+    )
+    .update()
+    .await?;
+
+    let (_, status) = first_status(&app, &library.alice).await;
+
+    assert_eq!(
+        status,
+        json!({
+            "state": "failing",
+            "error": "the server answered 503",
+            "retry_at": now,
+            "since": since,
+        })
+    );
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn each_kind_of_failure_reaches_the_reader_as_its_fixed_sentence(app: Application) -> laravel::Result<()> {
     let library = library().await;
