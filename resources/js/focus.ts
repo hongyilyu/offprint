@@ -1,6 +1,5 @@
 import { type RefObject, useLayoutEffect, useRef } from 'react';
 
-/** The id of the region that holds a page's articles. */
 export const ARTICLES_ID = 'articles';
 
 /** Put the keyboard and a screen reader where the page's content is: after following a link in the sidebar,

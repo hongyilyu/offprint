@@ -13,9 +13,8 @@ const LIBRARY_REFRESH_MS = 60_000;
 
 type Dialog = 'setup' | null;
 
-/** The reader's frame around every signed-in page: the sidebar with the account's feeds and folders, and the
- * region the page's articles fill. It stays across visits, and with it which folders are closed, whether the
- * phone menu is open and which dialog is. The stream and its `show` choice are absent on an error page. */
+/** It stays across visits, and with it which folders are closed, whether the phone menu is open and which
+ * dialog is. The stream and its `show` choice are absent on an error page. */
 export function ReaderLayout({
     library,
     user,
@@ -103,7 +102,6 @@ export function ReaderLayout({
     );
 }
 
-/** One line of the sidebar. A screen reader hears the name, then that it is failing, then its unread count. */
 function NavItem({
     stream,
     current,

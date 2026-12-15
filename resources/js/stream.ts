@@ -6,7 +6,6 @@ export type Stream =
     | { kind: 'feed'; feed_id: number }
     | { kind: 'folder'; name: string };
 
-/** Whether a stream's page lists every article or only the unread ones. */
 export type Show = 'all' | 'unread';
 
 export const ALL = { kind: 'all' } as const satisfies Stream;

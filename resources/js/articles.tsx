@@ -8,7 +8,6 @@ import { type Show, type Stream, streamHref } from './stream';
 import type { Entry } from './types';
 import { Button, BUTTON, Segmented } from './ui';
 
-/** A stream's articles by day, a page at a time, with the choice of all or only unread ones above them. */
 export function Articles({
     stream,
     show,
@@ -45,6 +44,8 @@ export function Articles({
                     </p>
                 ) : (
                     <InfiniteScroll
+                        // The All/Unread visit keeps component state so focus stays on its control. The key
+                        // makes the list start again.
                         key={show}
                         data="articles"
                         manual

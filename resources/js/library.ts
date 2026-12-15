@@ -57,8 +57,8 @@ export type StreamView = {
     failing: Subscription[];
 };
 
-/** A stream as the library has it, or null for a feed or folder the library no longer has, as after the feed
- * was dropped in a native reader while its page was open. */
+/** A stream as the library has it, or null for a feed or folder the library lacks. The server answers 404 first
+ * when a feed or folder is gone, so null comes only from a removal that races one request. */
 export function streamView(library: Library, stream: Extract<Stream, { kind: 'all' | 'starred' }>): StreamView;
 export function streamView(library: Library, stream: Stream): StreamView | null;
 export function streamView(library: Library, stream: Stream): StreamView | null {
