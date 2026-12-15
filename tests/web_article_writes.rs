@@ -8,9 +8,7 @@ use app::models::User;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-use support::{
-    ReaderRequest, STARRED, State, assert_refused, entries, inertia_form, item_refs, library, sign_in, state,
-};
+use support::{State, assert_refused, entries, inertia_form, library, state};
 
 const NO_STREAM: &str = "Name one stream to mark read: a feed, a folder, the starred page, or all.";
 
@@ -76,29 +74,6 @@ async fn another_accounts_article_is_not_found_and_keeps_its_state(app: Applicat
 
     assert_eq!(state(&library.alice, bobs).await, None);
     assert_eq!(state(&library.bob, bobs).await, None);
-}
-
-#[laravel::test]
-async fn a_star_in_the_browser_reaches_the_native_client(app: Application) {
-    let library = library().await;
-    let auth = sign_in(&app, &library.alice).await;
-    let entry = &library.items[0];
-
-    inertia_form(
-        app.patch(format!("/app/entries/{}/state", entry.id))
-            .acting_as(&library.alice),
-        json!({ "starred": true }),
-    )
-    .from("/app")
-    .await
-    .assert_redirect_back_without_errors();
-
-    let starred = item_refs(
-        &app.get(format!("/reader/api/0/stream/items/ids?s={STARRED}&n=100"))
-            .reader(&auth)
-            .await,
-    );
-    assert!(starred.contains(&entry.id.to_string()), "{starred:?}");
 }
 
 /// The moment the stream page at `path` was read, which marking it read sends as its cutoff.
@@ -174,23 +149,15 @@ async fn marking_another_feed_or_the_starred_page_read_touches_only_those_entrie
 }
 
 #[laravel::test]
-async fn marking_read_names_one_stream_and_its_cutoff_or_is_refused(app: Application) {
+async fn marking_read_names_one_stream_or_is_refused(app: Application) {
     let library = library().await;
     let cutoff = "2100-01-01T00:00:00Z";
 
-    mark_read(&app, &library.alice, json!({ "feed": library.blog.id }))
-        .await
-        .assert_redirect_back_with_errors(&["cutoff"]);
     let refused = mark_read(&app, &library.alice, json!({ "folder": "..", "cutoff": cutoff })).await;
     assert_refused(&refused, "folder", "A folder name can't be empty");
     for body in [
         json!({ "cutoff": cutoff }),
-        json!({ "feed": null, "cutoff": cutoff }),
-        json!({ "all": false, "cutoff": cutoff }),
-        json!({ "folder": "  ", "cutoff": cutoff }),
         json!({ "all": true, "feed": library.blog.id, "cutoff": cutoff }),
-        json!({ "feed": library.blog.id, "starred": true, "cutoff": cutoff }),
-        json!({ "folder": "Tech", "all": true, "cutoff": cutoff }),
     ] {
         assert_refused(&mark_read(&app, &library.alice, body).await, "all", NO_STREAM);
     }

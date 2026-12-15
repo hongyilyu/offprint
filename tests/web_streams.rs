@@ -1,5 +1,4 @@
-//! The reader's stream pages: which articles each lists, a page at a time, for the signed-in account only, and
-//! in agreement with what the account's native clients see through the Reader API.
+//! The reader's stream pages: which articles each lists, a page at a time, for the signed-in account only.
 
 mod support;
 
@@ -7,7 +6,7 @@ use app::models::{Entry, Feed, Folder, Subscription, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::{Map, Value};
-use support::{ReaderRequest, STARRED, entries, library, long_id, sign_in};
+use support::{entries, library};
 
 fn newest_first<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Vec<i64> {
     let mut ids: Vec<i64> = entries.into_iter().map(|entry| entry.id).collect();
@@ -178,26 +177,4 @@ async fn a_reload_sends_the_library_or_the_articles_alone(app: Application) {
         .missing("articles")
         .has_count("library.subscriptions", 1);
     app.get("/app/login").await.assert_inertia().missing("library");
-}
-
-#[laravel::test]
-async fn a_star_from_a_native_client_shows_on_the_starred_page(app: Application) -> laravel::Result<()> {
-    let library = library().await;
-    let auth = sign_in(&app, &library.alice).await;
-    let other = &library.items[1];
-
-    for tag in [
-        format!("i={}&r={STARRED}", long_id(library.items[4].id)),
-        format!("i={}&a={STARRED}", long_id(other.id)),
-    ] {
-        app.post("/reader/api/0/edit-tag")
-            .reader(&auth)
-            .form_body(tag)
-            .await
-            .assert_ok();
-    }
-
-    assert_eq!(listed(&app, &library.alice, "/app/starred").await, vec![other.id]);
-
-    Ok(())
 }

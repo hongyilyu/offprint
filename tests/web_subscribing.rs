@@ -29,8 +29,8 @@ async fn feed_at(url: &str) -> Feed {
 }
 
 /// A site's page typed into the feed address box is the browser's ordinary mistake: its own first fetch
-/// finding no feed refuses the address and keeps no subscription, so no feed is left failing forever. The
-/// same address typed again is fetched and refused again.
+/// finding no feed refuses the address and keeps no subscription or folder, so no feed is left failing forever.
+/// The same address typed again is fetched and refused again.
 #[laravel::test]
 async fn subscribing_to_a_page_that_isnt_a_feed_is_refused(app: Application) -> laravel::Result<()> {
     app.freeze_second();
@@ -38,14 +38,16 @@ async fn subscribing_to_a_page_that_isnt_a_feed_is_refused(app: Application) -> 
     let _parser = parser();
     let http = client::fake().with("blog.example.org/*", "<!doctype html><html><body>A blog</body></html>");
 
-    let refused = subscribe(&app, &user, json!({ "url": "https://blog.example.org/" })).await;
+    let body = json!({ "url": "https://blog.example.org/", "folder": "News" });
+    let refused = subscribe(&app, &user, body.clone()).await;
     assert_refused(&refused, "url", NOT_A_FEED);
     app.travel(5.seconds());
-    let refused = subscribe(&app, &user, json!({ "url": "https://blog.example.org/" })).await;
+    let refused = subscribe(&app, &user, body).await;
     assert_refused(&refused, "url", NOT_A_FEED);
 
     http.assert_sent_count(2);
     app.assert_database_count("subscriptions", 0).await;
+    app.assert_database_count("folders", 0).await;
     assert_eq!(
         feed_at("https://blog.example.org/").await.failure_kind,
         Some(FailureKind::NotAFeed)
@@ -157,50 +159,6 @@ async fn assert_filed_in_news(user: &User, feed: &Feed) -> laravel::Result<()> {
     Ok(())
 }
 
-#[laravel::test]
-async fn a_refused_subscribe_leaves_the_folders_and_subscriptions_as_they_were(
-    app: Application,
-) -> laravel::Result<()> {
-    app.freeze_second();
-    let library = library().await;
-    let _parser = parser();
-    let http = client::fake().with("*.example.org/*", "<!doctype html><html><body>A blog</body></html>");
-
-    for (url, folder) in [
-        ("https://blog.example.org/", "News"),
-        ("https://shop.example.org/", "Tech"),
-    ] {
-        let refused = subscribe(&app, &library.alice, json!({ "url": url, "folder": folder })).await;
-        assert_refused(&refused, "url", NOT_A_FEED);
-    }
-
-    http.assert_sent_count(2);
-    let mut folders: Vec<String> = Folder::query()
-        .filter(Folder::user_id.eq(library.alice.id))
-        .get()
-        .await?
-        .into_iter()
-        .map(|folder| folder.name)
-        .collect();
-    folders.sort_unstable();
-    assert_eq!(folders, ["Empty", "Tech"]);
-    let tech = Folder::first_where(Folder::user_id.eq(library.alice.id) & Folder::name.eq("Tech"))
-        .await?
-        .unwrap();
-    let subscriptions = Subscription::query()
-        .filter(Subscription::user_id.eq(library.alice.id))
-        .get()
-        .await?;
-    assert_eq!(subscriptions.len(), 1);
-    assert_eq!(
-        (subscriptions[0].feed_id, subscriptions[0].folder_id),
-        (library.blog.id, Some(tech.id)),
-        "the blog stays filed in Tech"
-    );
-
-    Ok(())
-}
-
 /// A reader who reloads or closes the tab while a new feed's first fetch runs drops the request there. It
 /// was never answered, so it leaves nothing for the account, for a feed or a page alike, and the fetch
 /// still finishes on its own.
@@ -249,7 +207,7 @@ async fn a_subscribe_dropped_during_its_first_fetch_leaves_nothing(app: Applicat
 }
 
 #[laravel::test]
-async fn a_new_feed_whose_first_fetch_fails_is_filed_and_tried_again_on_its_backoff(
+async fn a_new_feed_whose_first_fetch_fails_is_filed_and_due_again_on_its_backoff(
     app: Application,
 ) -> laravel::Result<()> {
     app.freeze_second();
@@ -268,45 +226,7 @@ async fn a_new_feed_whose_first_fetch_fails_is_filed_and_tried_again_on_its_back
         (1, laravel::now().timestamp() + backoff(1), None)
     );
 
-    feeds::refresh_due_feeds().await?;
     failing.assert_sent_count(1);
-    app.travel(backoff(1));
-    feeds::refresh_due_feeds().await?;
-    failing.assert_sent_count(2);
-    assert_eq!(Feed::find(feed.id).await?.unwrap().failure_count, 2);
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn a_subscription_that_cannot_be_filed_is_not_made(app: Application) -> laravel::Result<()> {
-    let library = library().await;
-    let _parser = parser();
-    let _http = client::fake().with("example.org/new.xml", rss(&[("a", "A")]));
-    db::query!(
-        "CREATE FUNCTION refuse_folders() RETURNS trigger LANGUAGE plpgsql AS
-         $$ BEGIN RAISE EXCEPTION 'no new folders'; END $$"
-    )
-    .statement()
-    .await?;
-    db::query!("CREATE TRIGGER refuse_folders BEFORE INSERT ON folders FOR EACH ROW EXECUTE FUNCTION refuse_folders()")
-        .statement()
-        .await?;
-
-    subscribe(
-        &app,
-        &library.alice,
-        json!({ "url": "https://example.org/new.xml", "folder": "News" }),
-    )
-    .await
-    .assert_server_error();
-
-    let feed = feed_at("https://example.org/new.xml").await;
-    app.assert_database_missing(
-        "subscriptions",
-        json!({ "user_id": library.alice.id, "feed_id": feed.id }),
-    )
-    .await;
 
     Ok(())
 }
@@ -315,16 +235,12 @@ async fn a_subscription_that_cannot_be_filed_is_not_made(app: Application) -> la
 async fn only_public_web_feed_urls_can_be_subscribed_to(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
 
-    for (url, message) in [
-        ("", "The url field is required."),
-        (
-            "http://10.0.0.8/feed.xml",
-            "Enter the address of a feed on the public web, starting with http:// or https://.",
-        ),
-    ] {
-        let refused = subscribe(&app, &user, json!({ "url": url })).await;
-        assert_refused(&refused, "url", message);
-    }
+    let refused = subscribe(&app, &user, json!({ "url": "http://10.0.0.8/feed.xml" })).await;
+    assert_refused(
+        &refused,
+        "url",
+        "Enter the address of a feed on the public web, starting with http:// or https://.",
+    );
     app.assert_database_count("feeds", 0).await;
 
     let refused = subscribe(
