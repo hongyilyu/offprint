@@ -225,12 +225,19 @@ async fn a_refused_subscribe_leaves_the_folders_and_subscriptions_as_they_were(
         .collect();
     folders.sort_unstable();
     assert_eq!(folders, ["Empty", "Tech"]);
+    let tech = Folder::first_where(Folder::user_id.eq(library.alice.id) & Folder::name.eq("Tech"))
+        .await?
+        .unwrap();
     let subscriptions = Subscription::query()
         .filter(Subscription::user_id.eq(library.alice.id))
         .get()
         .await?;
     assert_eq!(subscriptions.len(), 1);
-    assert_eq!(subscriptions[0].feed_id, library.blog.id);
+    assert_eq!(
+        (subscriptions[0].feed_id, subscriptions[0].folder_id),
+        (library.blog.id, Some(tech.id)),
+        "the blog stays filed in Tech"
+    );
 
     Ok(())
 }
@@ -369,6 +376,7 @@ async fn only_public_web_feed_urls_can_be_subscribed_to(app: Application) -> lar
     .await;
     assert_refused(&refused, "folder", "A folder name can't be empty");
     app.assert_database_count("feeds", 0).await;
+    app.assert_database_count("folders", 0).await;
 
     Ok(())
 }
