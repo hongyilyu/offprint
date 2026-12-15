@@ -2,9 +2,9 @@
 
 offprint is a self-hosted, multi-user feed reader. NetNewsWire and Newsboat sync with it through the Google Reader API. Its web reader in the browser manages subscriptions and folders, and lists articles by title to mark read, star or open on the publisher's site. Each feed URL is fetched once and its articles are stored once. Every account keeps its own subscriptions, folders, read state and stars, so marking an article read on your phone shows up in Newsboat and in the browser.
 
-It ships as one binary, or one container image, with the web reader and the database migrations compiled in. Its only dependency is PostgreSQL 15 or later. The server polls feeds itself, so it needs no queue, cron job or cache server. It parses each fetched feed in a short-lived child process of the same binary, under operating-system limits on memory and CPU time. Polling works only on Linux, so on macOS or Windows run the Docker image.
+It ships as one binary, or one container image, with the web reader and the database migrations compiled in. Its only dependency is PostgreSQL 15 or later. The server polls feeds itself, so it needs no queue, cron job or cache server. Polling works only on Linux, so on macOS or Windows run the Docker image.
 
-Give offprint 512 MiB for ordinary feeds and 1 GiB to be safe from hostile ones, since each of its two parse children may take 256 MiB more than it starts with.
+Give offprint 512 MiB for ordinary feeds and 1 GiB to be safe from hostile ones.
 
 ## Quick start with Docker
 
@@ -48,22 +48,13 @@ The database stays on the private `offprint` network, and the app is published o
 
 - Have the proxy pass on the original `Host`, the client's address in `X-Forwarded-For` and the scheme in `X-Forwarded-Proto`. Caddy's `reverse_proxy 127.0.0.1:8000` does all three. In nginx, put `proxy_set_header Host $host;`, `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` and `proxy_set_header X-Forwarded-Proto $scheme;` beside `proxy_pass http://127.0.0.1:8000;`. A proxy that sends its upstream's host instead gets 400 for every page but `/up`.
 - In `offprint.env`, set `APP_URL` to the proxy's origin, such as `https://reader.example.org`.
-- In `offprint.env`, set `TRUSTED_PROXIES`, or the server ignores the proxy's `X-Forwarded-For` and `X-Forwarded-Proto`: the web reader's redirects then point at `http://`, which the browser refuses, so signing in appears to do nothing, and the sign-in limits count every client as one. Docker's port publishing hides the proxy's 127.0.0.1, so the container sees each connection to the published port come from another address. On Linux that address is the `offprint` network's gateway, which `docker network inspect offprint --format '{{(index .IPAM.Config 0).Gateway}}'` prints; set `TRUSTED_PROXIES` to it. On Docker Desktop, set `*`. For a proxy that runs in a container on the `offprint` network instead, use the network's subnet, from `docker network inspect offprint --format '{{(index .IPAM.Config 0).Subnet}}'`. `*` and the subnet both trust every container on the `offprint` network that connects to offprint directly, and such a container can choose the address its sign-ins count against, so attach only containers you trust.
+- In `offprint.env`, set `TRUSTED_PROXIES`, or the server ignores the proxy's `X-Forwarded-For` and `X-Forwarded-Proto`: the web reader's redirects then point at `http://`, which the browser refuses, so signing in appears to do nothing, and the sign-in limits count every client as one. Docker's port publishing hides the proxy's 127.0.0.1, so the container sees each connection to the published port come from another address. On Linux that address is the `offprint` network's gateway, which `docker network inspect offprint --format '{{(index .IPAM.Config 0).Gateway}}'` prints; set `TRUSTED_PROXIES` to it. On Docker Desktop, set `*`, which trusts every container on the `offprint` network that connects to offprint directly, and such a container can choose the address its sign-ins count against, so attach only containers you trust.
 
-Then replace the container (`docker stop offprint && docker rm offprint`, and the `docker run` above), since a container keeps the environment it started with. To check the value, sign in at `/app` through the proxy and read your own session's address as step 6 of [Deploying to Railway](#deploying-to-railway) does, with `docker exec -it offprint-db psql -U postgres -d offprint` in place of `railway connect`. It should be your device's address. The gateway's or the proxy's address means the sign-in limits still count every client as one.
+Then replace the container (`docker stop offprint && docker rm offprint`, and the `docker run` above), since a container keeps the environment it started with.
 
 ### Upgrading
 
-Accounts, sessions, articles and reading state all live in PostgreSQL, so replacing the app container keeps them. From the updated checkout:
-
-```shell
-docker build -t offprint .
-cd ~/offprint
-docker run --rm --network offprint --env-file offprint.env offprint /app/offprint migrate --force
-docker stop offprint && docker rm offprint
-docker run -d --name offprint --network offprint --env-file offprint.env --restart unless-stopped \
-    -p 127.0.0.1:8000:8000 offprint
-```
+Accounts, sessions, articles and reading state all live in PostgreSQL. From the updated checkout, build the image again, run `migrate --force` as above, then replace the container.
 
 ## Accounts
 
@@ -126,7 +117,7 @@ offprint reads its settings from environment variables, or from a `.env` file in
 
 ## Deploying to Railway
 
-The repository's `railway.json` builds the Dockerfile, runs `/app/offprint migrate --force` before each deploy, checks `/up`, and keeps one replica with App Sleeping off.
+The repository's `railway.json` builds the Dockerfile, runs `/app/offprint migrate --force` before each deploy, checks `/up`, and keeps one replica with App Sleeping off, since the server polls feeds every minute and a sleeping service stops polling.
 
 1. Create a project with a PostgreSQL service (version 15 or later) and a service deployed from this repository.
 2. On the offprint service, set `PORT` to `8080`, then generate a public domain for the service with target port 8080. offprint listens on `PORT`.
@@ -134,21 +125,12 @@ The repository's `railway.json` builds the Dockerfile, runs `/app/offprint migra
     - `DATABASE_URL` to `${{Postgres.DATABASE_URL}}`, the database's private URL.
     - `APP_KEY` to the output of `echo "base64:$(openssl rand -base64 32)"`, or of `docker run --rm offprint /app/offprint key:generate --show`.
     - `APP_URL` to `https://${{RAILWAY_PUBLIC_DOMAIN}}`, or to `https://` and your own domain.
-    - `TRUSTED_PROXIES` to `*`. Railway's edge is the only public way in, and it replaces any `X-Forwarded-For` a client sends rather than appending to it ([Railway staff, October 2026](https://station.railway.com/questions/supported-client-ip-trust-boundary-for-f-0e4c52d9)), so a client can't choose the address its sign-ins count against. Other services in the same project reach the port privately, without the edge, and can send any `X-Forwarded-For`, so keep only services you trust in the project. If you put Cloudflare or another proxy in front of Railway, the server sees that proxy's address, and its clients share one sign-in limit.
+    - `TRUSTED_PROXIES` to `*`. Railway's edge is the only public way in, and it replaces any `X-Forwarded-For` a client sends rather than appending to it ([Railway staff, October 2026](https://station.railway.com/questions/supported-client-ip-trust-boundary-for-f-0e4c52d9)), so a client can't choose the address its sign-ins count against. Other services in the same project reach the port privately, without the edge, and can send any `X-Forwarded-For`, so keep only services you trust in the project.
     - `LOG_FORMAT` to `json`, so Railway shows each line at its level. It shows plain text lines on standard error as errors.
 4. Deploy. Railway runs the migrations, waits for `/up` to answer 200, then switches traffic to the new deployment.
 5. Create your account with `railway ssh`, then `/app/offprint user:create you@example.org`.
-6. Check that sign-in limits count your own address. Sign in at `/app`, run `railway connect` on the PostgreSQL service, which opens `psql` and needs it installed locally, and read your session's address: `SELECT s.ip_address FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.email = lower('you@example.org') ORDER BY s.last_activity DESC LIMIT 1`. It should match the address a what's-my-IP page shows on the same device, IPv4 with IPv4 or IPv6 with IPv6. If it doesn't, report it at https://github.com/hongyilyu/offprint/issues, and don't change `TRUSTED_PROXIES` in response. The tracker is public, so post the address itself only when it's a private one.
 
 Clients must use the `https://` URL. Railway redirects plain HTTP to HTTPS, and a redirected POST arrives as a GET, so a native client's sign-in over `http://` fails.
-
-Keep exactly one replica running, and leave Serverless (App Sleeping) off. The server polls feeds every minute, and a sleeping service stops polling until someone visits it.
-
-If you set PostgreSQL's `idle_in_transaction_session_timeout`, keep it above 5 minutes: the poller holds a transaction open while it refreshes a batch.
-
-Each minute that refreshes at least one feed logs one `info` line, such as `Polled due feeds feeds=3 failed=1 duration_ms=812`. It names no feed. The web reader shows why a feed failed on the feed's page, in its Feed settings, and in the failing feeds listed on All articles.
-
-`/up` answers 200 once the server has booted, for any `Host`, including Railway's `healthcheck.railway.app`. It doesn't query the database, so a database outage shows up as errors on other pages, not as a failed health check.
 
 ## Security
 
@@ -181,8 +163,6 @@ npm run dev
 ```
 
 `npm run dev` runs the Rust server on `127.0.0.1`, on port `SERVER_PORT`, else `PORT`, else 8000, and rebuilds the web reader into `dist/` whenever its source changes. The server restarts on each rebuild, since the binary embeds `dist/`. Open <http://127.0.0.1:8000/app>. After a change, the next click in an open tab loads the new build.
-
-Polling works only on Linux. On macOS a native server serves every page, but every feed refresh fails, so run the server in Docker to poll.
 
 The binary embeds the reader's production build from `dist/`, which `npm run build` writes, so run it before `cargo build` or `cargo test`.
 
