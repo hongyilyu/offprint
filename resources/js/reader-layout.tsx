@@ -68,7 +68,7 @@ export function ReaderLayout({
                 </div>
 
                 <div className={`flex-1 pb-3 ${menuOpen ? '' : 'max-md:hidden'}`}>
-                    <FeedNav library={library} open={stream} show={show} onNavigate={showArticles} />
+                    <FeedNav library={library} current={stream} show={show} onNavigate={showArticles} />
                 </div>
 
                 <div className={`border-t border-rule px-2 py-2 ${menuOpen ? '' : 'max-md:hidden'}`}>
@@ -106,7 +106,7 @@ export function ReaderLayout({
 /** One line of the sidebar. A screen reader hears the name, then that it is failing, then its unread count. */
 function NavItem({
     stream,
-    open,
+    current,
     show,
     name,
     unread,
@@ -115,7 +115,7 @@ function NavItem({
     onNavigate,
 }: {
     stream: Stream;
-    open: Stream | undefined;
+    current: Stream | undefined;
     show: Show;
     name: string;
     unread: number | null;
@@ -130,7 +130,7 @@ function NavItem({
         <Link
             href={href}
             onClick={onNavigate}
-            aria-current={open && streamHref(open, show) === href ? 'page' : undefined}
+            aria-current={current && streamHref(current, show) === href ? 'page' : undefined}
             aria-label={[name, failing && 'failing', counted && `${unread} unread`].filter(Boolean).join(', ')}
             className="flex h-[30px] w-full items-center gap-2 rounded-md pr-2 pl-7 hover:bg-wash aria-[current=page]:bg-selected aria-[current=page]:font-semibold"
         >
@@ -144,19 +144,19 @@ function NavItem({
 
 function FeedNav({
     library,
-    open,
+    current,
     show,
     onNavigate,
 }: {
     library: Library;
-    open: Stream | undefined;
+    current: Stream | undefined;
     show: Show;
     onNavigate: () => void;
 }) {
     const [closed, setClosed] = useState<string[]>([]);
     const all = streamView(library, ALL);
     const starred = streamView(library, STARRED);
-    const item = { open, show, onNavigate };
+    const item = { current, show, onNavigate };
 
     const feed = (subscription: Subscription) => (
         <li key={subscription.feed_id}>
