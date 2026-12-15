@@ -14,8 +14,7 @@ import { Button, BUTTON, DANGER, FIELD, FolderInput, FormError, LABEL, Modal, PR
 const ELSEWHERE = {
     preserveState: 'errors',
     preserveScroll: 'errors',
-    // Once the new page and the closing dialog have settled.
-    onSuccess: () => requestAnimationFrame(focusArticles),
+    onSuccess: focusArticles,
 } as const;
 
 /** Fetch one feed now. The server answers once the fetch is done, and the library then says how it went. */
@@ -45,7 +44,7 @@ export function SubscribeDialog({ folders, onClose }: { folders: string[]; onClo
             onSuccess: () => {
                 // An open modal dialog keeps the articles inert, so it goes before they take the keyboard.
                 flushSync(onClose);
-                ELSEWHERE.onSuccess();
+                focusArticles();
             },
         });
     }
@@ -71,8 +70,8 @@ export function SubscribeDialog({ folders, onClose }: { folders: string[]; onClo
                     <FolderInput
                         folders={folders}
                         value={form.data.folder}
-                        onChange={(folder) => form.setData('folder', folder)}
-                        invalid={'folder' in form.errors}
+                        aria-invalid={'folder' in form.errors}
+                        onChange={(event) => form.setData('folder', event.currentTarget.value)}
                     />
                 </label>
                 <FormError>{form.processing ? null : (form.errors.url ?? form.errors.folder)}</FormError>
@@ -139,8 +138,8 @@ export function FeedSettingsDialog({
                         <FolderInput
                             folders={folders}
                             value={folder}
-                            onChange={(typed) => edits.setData('folder', typed)}
-                            invalid={'folder' in edits.errors}
+                            aria-invalid={'folder' in edits.errors}
+                            onChange={(event) => edits.setData('folder', event.currentTarget.value)}
                         />
                     </label>
                 </div>

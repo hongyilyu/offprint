@@ -80,6 +80,8 @@ export function Modal({
     }, [initialFocus]);
 
     return (
+        // The backdrop's colour is a literal because `bg-black/40` builds to one that reads a variable, which
+        // Chrome before 122 and Safari before 17.4 can't read on a backdrop.
         <dialog
             ref={dialog}
             aria-labelledby={heading}
@@ -101,29 +103,12 @@ export function Modal({
 
 /** A folder's name, typed or picked from the folders the account has. A new name makes a new folder, and an
  * empty field means no folder. Give it a name with a wrapping label. */
-export function FolderInput({
-    folders,
-    value,
-    onChange,
-    invalid,
-}: {
-    folders: string[];
-    value: string;
-    onChange: (value: string) => void;
-    invalid: boolean;
-}) {
+export function FolderInput({ folders, ...input }: ComponentProps<'input'> & { folders: string[] }) {
     const list = useId();
 
     return (
         <>
-            <input
-                list={list}
-                value={value}
-                placeholder="No folder"
-                aria-invalid={invalid}
-                onChange={(event) => onChange(event.currentTarget.value)}
-                className={FIELD}
-            />
+            <input {...input} list={list} placeholder="No folder" className={FIELD} />
             <datalist id={list}>
                 {folders.map((folder) => (
                     <option key={folder} value={folder} />
