@@ -27,7 +27,7 @@ pub async fn create_app_password(
     console.info(format!(
         "Sign in with server URL {base} (not {base}/api/greader.php), username {}, and the password above.",
         user.email,
-        base = laravel::config().app.url.trim_end_matches('/'),
+        base = laravel::config().app.url,
     ));
 
     Ok(0)
