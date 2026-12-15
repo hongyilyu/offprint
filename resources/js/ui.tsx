@@ -1,6 +1,5 @@
-import { Dialog } from '@base-ui/react/dialog';
 import { Link } from '@inertiajs/react';
-import { type ComponentProps, type ReactNode, type RefObject, useId } from 'react';
+import { type ComponentProps, type ReactNode, type RefObject, useEffect, useId, useRef } from 'react';
 
 const CONTROL =
     'inline-flex h-8 shrink-0 items-center justify-center rounded-md px-3 text-[13px] font-medium whitespace-nowrap aria-disabled:pointer-events-none aria-disabled:opacity-45';
@@ -61,7 +60,7 @@ export function Segmented<Value extends string>({
     );
 }
 
-/** A dialog over the page. `initialFocus` is the field to start in. */
+/** A dialog over the page, closed by its Close button or Escape. `initialFocus` is the field to start in. */
 export function Modal({
     title,
     onClose,
@@ -73,24 +72,30 @@ export function Modal({
     initialFocus?: RefObject<HTMLElement | null>;
     children: ReactNode;
 }) {
+    const dialog = useRef<HTMLDialogElement>(null);
+    const heading = useId();
+    useEffect(() => {
+        dialog.current?.showModal();
+        initialFocus?.current?.focus();
+    }, [initialFocus]);
+
     return (
-        <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
-            <Dialog.Portal>
-                <Dialog.Backdrop className="fixed inset-0 bg-black/40" />
-                <Dialog.Popup
-                    initialFocus={initialFocus}
-                    className="fixed top-1/2 left-1/2 max-h-[calc(100dvh-2rem)] w-[min(34rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-rule bg-surface p-5 font-ui text-[14px] text-ink shadow-[0_16px_48px_rgb(0_0_0/0.22)]"
-                >
-                    <div className="mb-4 flex items-start justify-between gap-4">
-                        <Dialog.Title className="text-[17px] leading-tight font-semibold wrap-anywhere">
-                            {title}
-                        </Dialog.Title>
-                        <Dialog.Close className={QUIET}>Close</Dialog.Close>
-                    </div>
-                    {children}
-                </Dialog.Popup>
-            </Dialog.Portal>
-        </Dialog.Root>
+        <dialog
+            ref={dialog}
+            aria-labelledby={heading}
+            onClose={onClose}
+            className="m-auto max-h-[calc(100dvh-2rem)] w-[min(34rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-rule bg-surface p-5 font-ui text-[14px] text-ink shadow-[0_16px_48px_rgb(0_0_0/0.22)] backdrop:bg-black/40"
+        >
+            <div className="mb-4 flex items-start justify-between gap-4">
+                <h2 id={heading} className="text-[17px] leading-tight font-semibold wrap-anywhere">
+                    {title}
+                </h2>
+                <button type="button" className={QUIET} onClick={() => dialog.current?.close()}>
+                    Close
+                </button>
+            </div>
+            {children}
+        </dialog>
     );
 }
 

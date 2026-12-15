@@ -1,5 +1,6 @@
 import { router, useForm } from '@inertiajs/react';
 import { type FormEvent, useRef } from 'react';
+import { flushSync } from 'react-dom';
 
 import { focusArticles } from './focus';
 import { describeStatus, FETCHING } from './format';
@@ -42,7 +43,8 @@ export function SubscribeDialog({ folders, onClose }: { folders: string[]; onClo
         form.post('/app/subscriptions', {
             ...ELSEWHERE,
             onSuccess: () => {
-                onClose();
+                // An open modal dialog keeps the articles inert, so it goes before they take the keyboard.
+                flushSync(onClose);
                 ELSEWHERE.onSuccess();
             },
         });
