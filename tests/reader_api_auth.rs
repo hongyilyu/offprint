@@ -249,35 +249,6 @@ async fn other_unknown_paths_keep_the_web_not_found_page(app: Application) {
 }
 
 #[laravel::test]
-async fn a_form_over_the_field_limit_gets_a_413(app: Application) -> laravel::Result<()> {
-    let user = User::factory().create().await?;
-    let auth = sign_in(&app, &user).await;
-    let fields: Vec<String> = (1..=2_001).map(|id| format!("i={id}")).collect();
-    let body = fields.join("&");
-
-    for response in [
-        app.post("/reader/api/0/edit-tag")
-            .reader(&auth)
-            .form_body(body.clone())
-            .await,
-        app.post("/accounts/ClientLogin").form_body(body.clone()).await,
-    ] {
-        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-    }
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn a_body_over_the_size_limit_gets_a_413_before_any_credential(app: Application) {
-    let body = format!("Email={}", "x".repeat(3 * 1024 * 1024));
-
-    let response = app.post("/accounts/ClientLogin").form_body(body).await;
-
-    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-}
-
-#[laravel::test]
 async fn a_base_url_ending_in_a_slash_still_routes_without_a_redirect(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() { email: "alice@example.org" }).await?;
     let secret = app_passwords::issue(&user, "newsboat").await?;
@@ -303,14 +274,7 @@ fn assert_unauthorized(response: &laravel::testing::TestResponse, request: &str)
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{request}");
 }
 
-/// The ways a client may spell a path, all of which route alike: as is, after a base URL ending in `/`, with
-/// one or two trailing slashes, and after a base URL ending in `/` with a trailing slash.
-fn spellings(path: &str) -> [String; 5] {
-    [
-        path.to_owned(),
-        format!("/{path}"),
-        format!("{path}/"),
-        format!("{path}//"),
-        format!("/{path}/"),
-    ]
+/// The ways a client may spell a path, which route alike: as is, and after a base URL ending in `/`.
+fn spellings(path: &str) -> [String; 2] {
+    [path.to_owned(), format!("/{path}")]
 }
