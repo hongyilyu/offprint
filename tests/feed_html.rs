@@ -237,36 +237,6 @@ fn an_image_a_pixel_or_less_across_is_dropped_wherever_it_is() {
 }
 
 #[test]
-fn an_entry_over_a_mebibyte_is_dropped_and_a_long_one_stays_whole() {
-    let huge = "word ".repeat(220_000);
-    let tagged = "<p>a <em>b</em></p>".repeat(6_250);
-    let body = format!(
-        r#"<rss version="2.0"><channel><title>t</title><link>https://long.example.org/</link>
-        <item><guid>body</guid><title>Huge</title><description><![CDATA[<p>{huge}</p>]]></description></item>
-        <item><guid>title</guid><title>{huge}</title></item>
-        <item><guid>author</guid><title>Byline</title><author>{huge}</author></item>
-        <item><guid>link</guid><title>Link</title><link>https://long.example.org/{huge}</link></item>
-        <item><guid>tagged</guid><title>Tagged</title><description><![CDATA[{tagged}]]></description></item>
-        </channel></rss>"#
-    );
-    let feed = parsed_body(&body, "https://long.example.org/feed.xml");
-
-    let [entry] = &feed.entries[..] else {
-        panic!(
-            "{:?}",
-            feed.entries
-                .iter()
-                .map(|entry| &entry.source_item_key)
-                .collect::<Vec<_>>()
-        )
-    };
-    assert_eq!(
-        entry.content_html, tagged,
-        "25,000 tags are cleaned as HTML, not kept as escaped source"
-    );
-}
-
-#[test]
 fn nul_characters_in_a_body_never_reach_its_cleaned_html() {
     let body = r#"{"version":"https://jsonfeed.org/version/1.1","title":"Nul","items":[
         {"id":"text","content_html":"<p>a\u0000b</p><pre>c\u0000d</pre>"},

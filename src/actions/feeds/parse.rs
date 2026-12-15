@@ -19,10 +19,6 @@ use crate::models::{Enclosure, Feed, Subscription};
 /// `(feed_id, source_item_key)`, which refuses keys of more than about 2.7 KB.
 const MAX_KEY_BYTES: usize = 512;
 
-/// The most text an entry's link, title, author and cleaned HTML hold together, what one row costs to store
-/// and to serve: about twice the longest real entry on record, 562 KB on danluu.com. A longer entry is dropped.
-const MAX_ENTRY_BYTES: usize = 1024 * 1024;
-
 /// The most files an entry keeps. A real episode carries one, often listed twice, as an `<enclosure>`
 /// and as Media RSS content, and clients play the first.
 const MAX_ENCLOSURES: usize = 8;
@@ -101,13 +97,6 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
         .zip(feed.entries)
         .filter(|(key, _)| seen.insert(key.clone()))
         .map(|(key, entry)| self::entry(key, entry, &source))
-        .filter(|entry| {
-            entry.url.as_ref().map_or(0, String::len)
-                + entry.title.len()
-                + entry.author.as_ref().map_or(0, String::len)
-                + entry.content_html.len()
-                <= MAX_ENTRY_BYTES
-        })
         .collect();
     // Feeds list newest first, so undated entries keep that order reversed...
     entries.reverse();
