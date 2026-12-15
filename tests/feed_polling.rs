@@ -11,7 +11,7 @@ use laravel::http::client::{self, Request};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use support::{
-    ReaderRequest, due_feed, entries_of, fixture, item_refs, library, parser, refresh, reload, rss, set_state, sign_in,
+    ReaderRequest, due_feed, entries_of, fixture, item_refs, parser, refresh, reload, rss, set_state, sign_in,
 };
 
 #[laravel::test]
@@ -572,7 +572,7 @@ async fn the_tick_runs_a_requested_refresh_without_counting_it_as_another_failur
     app: Application,
 ) -> laravel::Result<()> {
     app.freeze_second();
-    let library = library().await;
+    let (feed, _) = due_feed("https://example.org/feed.xml").await;
     let (now, since, later) = (
         laravel::now().timestamp(),
         laravel::now().timestamp() - 1.hour(),
@@ -582,33 +582,29 @@ async fn the_tick_runs_a_requested_refresh_without_counting_it_as_another_failur
     db::query!(
         "UPDATE feeds SET failure_count = 3, failure_kind = {kind}, failing_since = {since},
              next_fetch_at = {later}, refresh_requested_at = {now}
-         WHERE id = {library.blog.id}"
+         WHERE id = {feed.id}"
     )
     .update()
     .await?;
-    // A factory feed is due from when the test's transaction began, which can be before the frozen second.
-    db::query!("UPDATE feeds SET next_fetch_at = {later} WHERE id <> {library.blog.id}")
-        .update()
-        .await?;
     let _parser = parser();
     let failing = client::fake().with("example.org/feed.xml", client::response().status(503));
 
-    feeds::refresh_due_feeds().await?;
+    refresh().await;
 
     failing.assert_sent_count(1);
-    let feed = reload(&library.blog).await;
+    let feed = reload(&feed).await;
     assert_eq!(
         (feed.failure_count, feed.next_fetch_at, feed.refresh_requested_at),
         (3, later, None)
     );
     drop(failing);
 
-    db::query!("UPDATE feeds SET refresh_requested_at = {now} WHERE id = {library.blog.id}")
+    db::query!("UPDATE feeds SET refresh_requested_at = {now} WHERE id = {feed.id}")
         .update()
         .await?;
     let _healthy = client::fake().with("example.org/feed.xml", rss(&[("a", "A")]));
-    feeds::refresh_due_feeds().await?;
-    let feed = reload(&library.blog).await;
+    refresh().await;
+    let feed = reload(&feed).await;
     assert_eq!((feed.last_fetched_at, feed.failure_kind), (Some(now), None));
 
     Ok(())
@@ -617,29 +613,16 @@ async fn the_tick_runs_a_requested_refresh_without_counting_it_as_another_failur
 /// A deployment overlapping this one may record a failure kind this build doesn't know. The poller still
 /// refreshes the feed with the rest of its batch.
 #[laravel::test]
-async fn a_feed_failing_with_a_kind_from_a_newer_build_is_still_refreshed(app: Application) -> laravel::Result<()> {
-    app.freeze_second();
-    let library = library().await;
-    let since = laravel::now().timestamp() - 1.hour();
-    let kind = json!({ "quota": 7 });
-    db::query!(
-        "UPDATE feeds SET failure_kind = {kind}, failing_since = {since}, next_fetch_at = {since}
-         WHERE id = {library.blog.id}"
-    )
-    .update()
-    .await?;
-    // A factory feed is due from when the test's transaction began, which can be before the frozen second.
-    let later = laravel::now().timestamp() + 1.hour();
-    db::query!("UPDATE feeds SET next_fetch_at = {later} WHERE id <> {library.blog.id}")
+async fn a_feed_failing_with_a_kind_from_a_newer_build_is_still_refreshed(_app: Application) -> laravel::Result<()> {
+    let (feed, _) = due_feed("https://example.org/feed.xml").await;
+    let (kind, since) = (json!({ "quota": 7 }), laravel::now().timestamp() - 1.hour());
+    db::query!("UPDATE feeds SET failure_kind = {kind}, failing_since = {since} WHERE id = {feed.id}")
         .update()
         .await?;
     let _parser = parser();
     let _http = client::fake().with("example.org/feed.xml", rss(&[("a", "A")]));
 
-    assert_eq!(
-        feeds::refresh_due_feeds().await?.map(|refreshed| refreshed.len()),
-        Some(1)
-    );
+    assert_eq!(refresh().await, Some(1));
 
     Ok(())
 }

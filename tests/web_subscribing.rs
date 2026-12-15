@@ -363,7 +363,7 @@ async fn only_public_web_feed_urls_can_be_subscribed_to(app: Application) -> lar
     let refused = subscribe(
         &app,
         &user,
-        json!({ "url": "https://example.org/feed.xml", "folder": "a\u{0}b" }),
+        json!({ "url": "https://example.org/feed.xml", "folder": "." }),
     )
     .await;
     assert_refused(&refused, "folder", "A folder name can't be empty");

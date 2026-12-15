@@ -194,12 +194,9 @@ async fn a_failure_kind_from_a_newer_build_reads_as_failing_in_general_words(app
     let since = laravel::now().timestamp() - 1.hour();
     for kind in [r#""dns_rebound""#, r#"{"quota": 7}"#] {
         let kind = serde_json::from_str::<Value>(kind).unwrap();
-        db::query!(
-            "UPDATE feeds SET failure_kind = {kind}, failing_since = {since}, next_fetch_at = {since}
-             WHERE id = {library.blog.id}"
-        )
-        .update()
-        .await?;
+        db::query!("UPDATE feeds SET failure_kind = {kind}, failing_since = {since} WHERE id = {library.blog.id}")
+            .update()
+            .await?;
 
         let (_, status) = first_status(&app, &library.alice).await;
 

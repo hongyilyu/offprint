@@ -9,9 +9,11 @@ use app::models::{FailureKind, User};
 use laravel::db;
 use laravel::http::client;
 use laravel::task;
+use laravel::testing::TestRequest;
 use laravel::testing::prelude::*;
-use laravel::testing::{TestRequest, TestResponse};
-use support::{entries_of, inertia_form, library, parser, reload, rss};
+use support::{assert_refused, entries_of, inertia_form, library, parser, reload, rss};
+
+const TOO_SOON: &str = "This feed was checked or asked for in the last minute. Try again in a minute.";
 
 /// "Fetch now", pressed in the feed's settings on its page.
 fn fetch_now(app: &Application, user: &User, feed_id: i64) -> TestRequest {
@@ -21,15 +23,6 @@ fn fetch_now(app: &Application, user: &User, feed_id: i64) -> TestRequest {
         json!({}),
     )
     .from(&format!("/app/feeds/{feed_id}"))
-}
-
-fn assert_too_soon(response: &TestResponse) {
-    response
-        .assert_redirect_back_with_errors(&["refresh"])
-        .assert_invalid_messages(&[(
-            "refresh",
-            "This feed was checked or asked for in the last minute. Try again in a minute.",
-        )]);
 }
 
 #[laravel::test]
@@ -88,7 +81,8 @@ async fn fetch_now_within_a_minute_of_a_refresh_is_refused(app: Application) -> 
     for waited in [0, 18, 41] {
         app.travel(waited.seconds());
 
-        assert_too_soon(&fetch_now(&app, &library.bob, library.blog.id).await);
+        let refused = fetch_now(&app, &library.bob, library.blog.id).await;
+        assert_refused(&refused, "refresh", TOO_SOON);
     }
     assert_eq!(blog_fetches(), 1);
 
@@ -101,7 +95,8 @@ async fn fetch_now_within_a_minute_of_a_refresh_is_refused(app: Application) -> 
     app.travel_to(reload(&library.blog).await.next_fetch_at);
     feeds::refresh_due_feeds().await?;
     assert_eq!(blog_fetches(), 3);
-    assert_too_soon(&fetch_now(&app, &library.alice, library.blog.id).await);
+    let refused = fetch_now(&app, &library.alice, library.blog.id).await;
+    assert_refused(&refused, "refresh", TOO_SOON);
     assert_eq!(blog_fetches(), 3);
 
     Ok(())
@@ -120,7 +115,8 @@ async fn fetch_now_waits_a_minute_after_an_attempt_that_failed(app: Application)
 
     assert_eq!(reload(&library.blog).await.failure_kind, Some(FailureKind::Status(503)));
     app.travel(59.seconds());
-    assert_too_soon(&fetch_now(&app, &library.alice, library.blog.id).await);
+    let refused = fetch_now(&app, &library.alice, library.blog.id).await;
+    assert_refused(&refused, "refresh", TOO_SOON);
     http.assert_sent_count(1);
 }
 
@@ -216,7 +212,8 @@ async fn fetch_now_while_another_refresh_holds_the_lock_queues_the_feed(app: App
         .await
         .assert_redirect_back_without_errors()
         .assert_nothing_reported();
-    assert_too_soon(&fetch_now(&app, &library.bob, library.blog.id).await);
+    let refused = fetch_now(&app, &library.bob, library.blog.id).await;
+    assert_refused(&refused, "refresh", TOO_SOON);
 
     http.assert_nothing_sent();
     let feed = reload(&library.blog).await;

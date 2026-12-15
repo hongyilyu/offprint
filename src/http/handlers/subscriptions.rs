@@ -33,7 +33,7 @@ pub async fn store(
     let Some(url) = FeedUrl::parse(&input.url) else {
         invalid!(url => "Enter the address of a feed on the public web, starting with http:// or https://.");
     };
-    let folder = optional_folder_name("folder", input.folder.as_deref())?;
+    let folder = optional_folder_name(input.folder.as_deref())?;
 
     let Some(feed_id) = subscriptions::add(user.id, &url, folder.as_ref()).await? else {
         invalid!(url => "That address isn't a feed. Enter the address of the site's RSS or Atom feed.");
@@ -60,7 +60,7 @@ pub async fn update(
     let folder = input
         .folder
         .present()
-        .map(|name| optional_folder_name("folder", name.as_deref()))
+        .map(|name| optional_folder_name(name.as_deref()))
         .transpose()?;
     let file = match &folder {
         Some(Some(name)) => Filing::In(name),

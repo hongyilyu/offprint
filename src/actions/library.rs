@@ -24,7 +24,6 @@ struct SubscriptionRow {
     status: Status,
 }
 
-/// One of the account's folders, by name.
 #[derive(Serialize)]
 struct FolderRow {
     name: String,

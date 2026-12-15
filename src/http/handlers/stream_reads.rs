@@ -26,7 +26,7 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<StreamRead>,
 ) -> laravel::Result<Redirect> {
-    let folder = optional_folder_name("folder", input.folder.as_deref())?;
+    let folder = optional_folder_name(input.folder.as_deref())?;
     let selection = match (input.feed, folder, input.starred, input.all) {
         (Some(feed_id), None, false, false) => Selection::of(Scope::Feed(feed_id)),
         (None, Some(name), false, false) => Selection::of(Scope::Folder(name)),

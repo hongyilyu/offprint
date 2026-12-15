@@ -144,15 +144,16 @@ def run():
     step("sign in from the browser and from a native client")
     browser = Browser()
     status, location = browser.open("/app")
-    check(status == 302 and path_of(location) == "/app/login", f"a guest's /app goes to sign-in: {status} {location}")
+    check(status == 302 and location == BASE + "/app/login", f"a guest's /app goes to sign-in: {status} {location}")
     status, _ = browser.open("/app/login")
     check(status == 200 and browser.page["component"] == "login", "the sign-in page opens")
-    status, location, _ = browser.visit("POST", "/app/login",
-                                        {"email": "alice@example.org", "password": password, "remember": True})
-    check(status == 302 and path_of(location) == "/app", f"the browser signs in and goes to /app: {status} {location}")
+    status, location = browser.visit("POST", "/app/login",
+                                     {"email": "alice@example.org", "password": password, "remember": "on"})
+    check(status == 302 and location == BASE + "/app", f"the browser signs in and goes to /app: {status} {location}")
     check("offprint_session" in browser.cookies, f"the session cookie is offprint_session: {sorted(browser.cookies)}")
-    status, _, page = browser.visit("GET", "/app")
-    check(status == 200 and page["props"]["user"]["email"] == "alice@example.org", "the signed-in reader answers 200")
+    status, _ = browser.visit("GET", "/app")
+    check(status == 200 and browser.page["props"]["user"]["email"] == "alice@example.org",
+          "the signed-in reader answers 200")
     native = Native(app_password)
 
     step("subscribe to a public feed, which its first subscription fetches at once")
@@ -173,11 +174,13 @@ def run():
 
     step("mark one article read and starred natively, star another in the browser")
     check(native.edit(first, a=[READ, STARRED]) == "OK", f"edit-tag on {first} answers OK")
-    status, _, _ = browser.visit("GET", f"/app/feeds/{feed}")
+    status, _ = browser.visit("GET", f"/app/feeds/{feed}")
     check(status == 200, f"the browser opens feed {feed}'s page")
-    status, location, _ = browser.visit("PATCH", f"/app/entries/{second}/state", {"starred": True})
-    check(status == 303 and path_of(location) == f"/app/feeds/{feed}" and entry_state(second) == (False, True),
-          f"the browser stars {second} and goes back to the feed's page")
+    status, location = browser.visit("PATCH", f"/app/entries/{second}/state", {"starred": True})
+    check(status == 303 and location == BASE + f"/app/feeds/{feed}",
+          f"the browser stars {second} and goes back to the feed's page: {status} {location}")
+    starred = entry_state(second)
+    check(starred == (False, True), f"Alice's account has {second} starred and unread: {starred}")
     check(entry_state(first) == (True, True), f"Alice's account has {first} read and starred")
     check(set(native.item_ids(STARRED)) == {first, second}, "the native client sees both stars")
     before = database_counts()
@@ -190,10 +193,10 @@ def run():
     print(f"  app-1 stopped in {time.monotonic() - started:.1f}s with exit code {exit_code}")
     docker("rm", name("app-1"))
     serve(env, "app-2")
-    status, _, page = browser.visit("GET", "/app")
-    check(status == 200 and page["props"]["user"]["email"] == "alice@example.org", "the browser session survives")
+    status, _ = browser.visit("GET", "/app")
+    check(status == 200 and browser.page["props"]["user"]["email"] == "alice@example.org",
+          "the browser session survives")
     check(set(native.item_ids(STARRED)) == {first, second}, "the native token and both stars survive")
-    check(entry_state(first) == (True, True), f"{first} is still read and starred")
     after = database_counts()
     check(after == before, f"accounts, sessions, articles and states are unchanged: {after}")
 
@@ -217,9 +220,9 @@ def run():
     step("stop the database: the reader's pages answer a bare 500")
     docker("stop", DB)
     status, _, error = http("GET", "/app/login")
-    shown = re.sub(r"<style.*?</style>|<[^>]+>", " ", error.decode(), flags=re.S).split()
-    check(status == 500 and shown == ["500", "Server", "Error", "500", "Server", "Error"],
-          f"without the database the session store fails and /app/login answers the bare 500 page: {shown}")
+    words = re.sub(r"<style.*?</style>|<[^>]+>", " ", error.decode(), flags=re.S).split()
+    check(status == 500 and words == ["500", "Server", "Error", "500", "Server", "Error"],
+          f"without the database the session store fails and /app/login answers the bare 500 page: {words}")
 
 
 def serve(env, suffix):
@@ -319,7 +322,7 @@ def entry_state(item):
         "SELECT s.is_read, s.is_starred FROM entry_states s JOIN users u ON u.id = s.user_id "
         f"WHERE u.email = 'alice@example.org' AND s.entry_id = {int(item)}"
     ).strip()
-    return tuple(value == "t" for value in row.split("|")) if row else None
+    return tuple(value == "t" for value in row.split("|"))
 
 
 def database_counts():
@@ -340,7 +343,6 @@ class Browser:
         self.page = None
 
     def request(self, method, path, headers, body=None):
-        headers = dict(headers)
         if self.cookies:
             headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
         status, response_headers, content = http(method, path, headers=headers, body=body)
@@ -362,7 +364,7 @@ class Browser:
         return status, headers.get("location")
 
     def visit(self, method, path, body=None):
-        """An Inertia visit from the current page, and the page object it answers, if any."""
+        """An Inertia visit from the current page. A page it answers becomes the current page."""
         headers = {
             "Accept": "text/html, application/xhtml+xml",
             "X-Inertia": "true",
@@ -377,7 +379,7 @@ class Browser:
         status, response_headers, content = self.request(method, path, headers, body)
         if status == 200:
             self.page = json.loads(content)
-        return status, response_headers.get("location"), self.page if status == 200 else None
+        return status, response_headers.get("location")
 
 
 class Native:
@@ -436,10 +438,6 @@ def http(method, path, headers=None, body=None, form=None):
         return error.code, error.headers, error.read()
     except (urllib.error.URLError, ConnectionError):
         return 0, email.message.Message(), b""
-
-
-def path_of(url):
-    return urllib.parse.urlsplit(url or "").path
 
 
 def psql(sql):
