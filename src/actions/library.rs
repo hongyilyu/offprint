@@ -10,8 +10,8 @@ pub struct Library {
     folders: Vec<FolderRow>,
 }
 
-/// A subscription with its unread count, and where its feed's polling stands so the reader can say when a
-/// feed failed and when it's tried again.
+/// A subscription with its unread count, and where its feed's polling stands so the reader can say why a
+/// feed is failing and when it's tried again.
 #[derive(Serialize)]
 struct SubscriptionRow {
     feed_id: i64,

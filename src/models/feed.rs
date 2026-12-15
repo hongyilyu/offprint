@@ -18,7 +18,6 @@ pub struct Feed {
     pub failure_count: i32,
     pub last_error: Option<String>,
     pub failure_kind: Option<FailureKind>,
-    pub failing_since: Option<Timestamp>,
 }
 
 impl Feed {

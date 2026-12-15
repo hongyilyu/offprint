@@ -49,27 +49,22 @@ const MAX_ERROR_CHARS: usize = 500;
 pub enum Status {
     /// No refresh has ended yet.
     Waiting,
-    /// The last refresh failed, for a reason in words fit to show any subscriber, as every refresh has
-    /// since `since`. The poller tries again from `retry_at`.
-    Failing {
-        error: String,
-        retry_at: Timestamp,
-        since: Timestamp,
-    },
+    /// The last refresh failed, for a reason in words fit to show any subscriber. The poller tries again
+    /// from `retry_at`.
+    Failing { error: String, retry_at: Timestamp },
     /// The last refresh succeeded.
     Fetched { at: Timestamp },
 }
 
 impl Status {
     pub fn of(listing: &Listing) -> Self {
-        match (listing.failure_kind, listing.failing_since, listing.last_fetched_at) {
-            (Some(kind), Some(since), _) => Self::Failing {
+        match (listing.failure_kind, listing.last_fetched_at) {
+            (Some(kind), _) => Self::Failing {
                 error: sentence(kind),
                 retry_at: listing.next_fetch_at,
-                since,
             },
-            (_, _, None) => Self::Waiting,
-            (_, _, Some(at)) => Self::Fetched { at },
+            (None, None) => Self::Waiting,
+            (None, Some(at)) => Self::Fetched { at },
         }
     }
 }
@@ -299,7 +294,7 @@ async fn store(feed_id: i64, parsed: &ParsedFeed, validators: &Validators) -> la
             "UPDATE feeds SET title = COALESCE({parsed.title}, title), site_url = COALESCE({parsed.site_url}, site_url),
                  etag = {validators.etag}, last_modified = {validators.last_modified},
                  last_fetched_at = {now}, next_fetch_at = {next_fetch_at}, failure_count = 0, last_error = NULL,
-                 failure_kind = NULL, failing_since = NULL
+                 failure_kind = NULL
              WHERE id = {feed_id}"
         )
         .update()
@@ -362,8 +357,7 @@ async fn insert(tx: &mut Transaction<'_>, rows: &[EntryRow<'_>]) -> laravel::Res
     Ok(())
 }
 
-/// Record a feed's failure and back it off. The first failure of a run says since when the feed has
-/// been failing, which later ones keep.
+/// Record a feed's failure and back it off.
 async fn failed(feed: &Feed, failure: &Failure) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
     let failures = feed.failure_count.saturating_add(1);
@@ -371,7 +365,7 @@ async fn failed(feed: &Feed, failure: &Failure) -> laravel::Result<()> {
 
     db::query!(
         "UPDATE feeds SET failure_count = {failures}, next_fetch_at = {next_fetch_at}, last_error = {failure.reason},
-             failure_kind = {failure.kind}, failing_since = COALESCE(failing_since, {now})
+             failure_kind = {failure.kind}
          WHERE id = {feed.id}"
     )
     .update()

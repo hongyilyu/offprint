@@ -393,7 +393,6 @@ async fn failures_back_off_and_a_success_resets_them(app: Application) -> larave
             .push(rss(&[("a", "A")])),
     );
 
-    let first_failed_at = laravel::now().timestamp();
     for (failures, error, kind) in [
         (1, "the server answered 503", FailureKind::Status(503)),
         (2, "the connection failed", FailureKind::Unreachable),
@@ -410,11 +409,6 @@ async fn failures_back_off_and_a_success_resets_them(app: Application) -> larave
             feed.last_error
         );
         assert_eq!(feed.failure_kind, Some(kind));
-        assert_eq!(
-            feed.failing_since,
-            Some(first_failed_at),
-            "the first failure says since when, and later ones keep it"
-        );
         assert_eq!(feed.last_fetched_at, None);
 
         app.travel_to(feed.next_fetch_at - 1.second());
@@ -426,7 +420,7 @@ async fn failures_back_off_and_a_success_resets_them(app: Application) -> larave
     http.assert_sent_count(4);
     let feed = reload(&feed).await;
     assert_eq!((feed.failure_count, feed.last_error.as_deref()), (0, None));
-    assert_eq!((feed.failure_kind, feed.failing_since), (None, None));
+    assert_eq!(feed.failure_kind, None);
     assert_eq!(entries_of(&feed).await.len(), 1);
 
     Ok(())

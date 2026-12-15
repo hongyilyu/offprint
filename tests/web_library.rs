@@ -87,7 +87,6 @@ async fn each_subscription_says_where_its_feeds_polling_stands(app: Application)
     let feed = async || Feed::first_where(Feed::url.eq(url)).await.unwrap().unwrap();
     let _parser = parser();
     assert_eq!(status().await, json!({ "state": "waiting" }));
-    let failed_at = laravel::now().timestamp();
 
     for _ in 0..2 {
         app.travel_to(feed().await.next_fetch_at);
@@ -102,9 +101,7 @@ async fn each_subscription_says_where_its_feeds_polling_stands(app: Application)
                 "state": "failing",
                 "error": "the server answered 503",
                 "retry_at": failed.next_fetch_at,
-                "since": failed_at,
-            }),
-            "later failures keep the first one's time"
+            })
         );
     }
 
@@ -118,7 +115,7 @@ async fn each_subscription_says_where_its_feeds_polling_stands(app: Application)
     let fetched_at = laravel::now().timestamp();
     assert_eq!(status().await, json!({ "state": "fetched", "at": fetched_at }));
     let fetched = feed().await;
-    assert_eq!((fetched.failure_kind, fetched.failing_since), (None, None));
+    assert_eq!(fetched.failure_kind, None);
 
     app.travel_to(fetched.next_fetch_at);
     let _unreachable = client::fake().with("flaky.example.org/*", client::failed_connection());
@@ -129,7 +126,6 @@ async fn each_subscription_says_where_its_feeds_polling_stands(app: Application)
             "state": "failing",
             "error": "the server couldn't be reached",
             "retry_at": feed().await.next_fetch_at,
-            "since": laravel::now().timestamp(),
         })
     );
 
@@ -150,13 +146,9 @@ async fn each_kind_of_failure_reaches_the_reader_as_its_fixed_sentence(app: Appl
         (FailureKind::ParseFailed, "the feed couldn't be parsed"),
         (FailureKind::NotStored, "the feed couldn't be stored"),
     ] {
-        let since = laravel::now().timestamp() - 1.hour();
-        db::query!(
-            "UPDATE feeds SET last_error = {raw}, failure_kind = {kind}, failing_since = {since}
-             WHERE id = {library.blog.id}"
-        )
-        .update()
-        .await?;
+        db::query!("UPDATE feeds SET last_error = {raw}, failure_kind = {kind} WHERE id = {library.blog.id}")
+            .update()
+            .await?;
 
         let (page, status) = first_status(&app, &library.alice).await;
 

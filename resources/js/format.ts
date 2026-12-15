@@ -62,7 +62,7 @@ export function describeStatus(status: FeedStatus, now = Date.now()): string {
         case 'waiting':
             return 'Waiting for the first fetch.';
         case 'failing':
-            return `${sentence(status.error)} Failing since ${ago(status.since, now)}, next try ${until(status.retry_at, now)}.`;
+            return `${sentence(status.error)} Next try ${until(status.retry_at, now)}.`;
         case 'fetched':
             return `Fetched ${ago(status.at, now)}.`;
     }
