@@ -1,5 +1,6 @@
 //! The reader's lists of articles: all of them, the starred ones, one feed's and one folder's.
 
+use laravel::head::{self, Head};
 use laravel::inertia::{self, Page, ProvidesScrollMetadata, ScrollMetadata, props};
 use laravel::prelude::*;
 use serde::Serialize;
@@ -70,7 +71,8 @@ pub mod feeds {
         Params(feed_id): Params<i64>,
         Query(filters): Query<Filters>,
     ) -> laravel::Result<Page> {
-        subscriptions::find(user.id, feed_id).await?.or_abort(404)?;
+        let listing = subscriptions::find(user.id, feed_id).await?.or_abort(404)?;
+        head::merge(Head::new().title(&listing.title));
 
         Ok(render(
             user.id,
@@ -96,6 +98,7 @@ pub mod folders {
             .exists()
             .await?;
         laravel::abort_unless(owned, 404)?;
+        head::merge(Head::new().title(name.as_str()));
         let stream = Stream::Folder {
             name: name.as_str().to_owned(),
         };

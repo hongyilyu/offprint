@@ -35,7 +35,9 @@ async fn listed(app: &Application, user: &User, path: &str) -> Vec<i64> {
 async fn all_articles_lists_the_accounts_articles_newest_first_without_bodies(app: Application) {
     let library = library().await;
 
-    let page = app.get("/app").acting_as(&library.alice).await.assert_inertia();
+    let response = app.get("/app").acting_as(&library.alice).await;
+    response.assert_head().title("All articles · offprint");
+    let page = response.assert_inertia();
 
     page.component("stream")
         .equals("stream", json!({ "kind": "all" }))
@@ -80,23 +82,18 @@ async fn each_stream_lists_its_own_articles_or_only_the_unread_ones(app: Applica
     assert_eq!(listed(&app, alice, "/app/folders/Empty").await, Vec::<i64>::new());
     assert_eq!(listed(&app, &library.bob, "/app/folders/Tech").await, Vec::<i64>::new());
 
-    let page = app
-        .get(format!("{feed}?show=unread"))
-        .acting_as(alice)
-        .await
-        .assert_inertia();
-    page.equals("stream", json!({ "kind": "feed", "feed_id": library.blog.id }))
+    let page = app.get(format!("{feed}?show=unread")).acting_as(alice).await;
+    page.assert_head().title("Example Blog · offprint");
+    page.assert_inertia()
+        .equals("stream", json!({ "kind": "feed", "feed_id": library.blog.id }))
         .equals("show", "unread");
-    app.get("/app/folders/Tech")
-        .acting_as(alice)
-        .await
-        .assert_inertia()
+    let page = app.get("/app/folders/Tech").acting_as(alice).await;
+    page.assert_head().title("Tech · offprint");
+    page.assert_inertia()
         .equals("stream", json!({ "kind": "folder", "name": "Tech" }));
-    app.get("/app/starred")
-        .acting_as(alice)
-        .await
-        .assert_inertia()
-        .equals("stream", json!({ "kind": "starred" }));
+    let page = app.get("/app/starred").acting_as(alice).await;
+    page.assert_head().title("Starred · offprint");
+    page.assert_inertia().equals("stream", json!({ "kind": "starred" }));
 }
 
 #[laravel::test]
@@ -164,7 +161,7 @@ async fn a_reload_sends_the_library_or_the_articles_alone(app: Application) {
     let page = app.get("/app").acting_as(&library.alice).await.assert_inertia();
     page.has("library.subscriptions").has("library.folders");
 
-    page.reload_only(&["articles"]).await.missing("library");
+    page.reload_only(&["articles"]).await.missing("library").missing("head");
     page.reload_only(&["library"])
         .await
         .missing("articles")
