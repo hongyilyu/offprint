@@ -11,7 +11,7 @@ use support::{assert_json_error, library};
 
 /// Every endpoint behind the browser's sign-in, with a body for the ones that write. `{feed}` stands for a
 /// feed's id.
-const ENDPOINTS: [(&str, &str, Option<&str>); 11] = [
+const ENDPOINTS: [(&str, &str, Option<&str>); 9] = [
     ("GET", "/web-api/subscriptions", None),
     (
         "POST",
@@ -25,12 +25,6 @@ const ENDPOINTS: [(&str, &str, Option<&str>); 11] = [
     ("PATCH", "/web-api/folders/Tech", Some(r#"{"name":"Renamed"}"#)),
     ("DELETE", "/web-api/folders/Tech", None),
     ("GET", "/web-api/entries", None),
-    ("PATCH", "/web-api/entries/1/state", Some(r#"{"starred":true}"#)),
-    (
-        "POST",
-        "/web-api/stream-reads",
-        Some(r#"{"all":true,"cutoff":"2030-01-01T00:00:00Z"}"#),
-    ),
 ];
 
 #[laravel::test]

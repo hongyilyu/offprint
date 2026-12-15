@@ -1,4 +1,3 @@
-use laravel::http::NoContent;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::validation::invalid;
@@ -26,7 +25,7 @@ pub struct StreamRead {
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<StreamRead>,
-) -> laravel::Result<NoContent> {
+) -> laravel::Result<Redirect> {
     let folder = optional_folder_name("folder", input.folder.as_deref())?;
     let selection = match (input.feed, folder, input.starred, input.all) {
         (Some(feed_id), None, false, false) => Selection::of(Scope::Feed(feed_id)),
@@ -37,5 +36,5 @@ pub async fn store(
     };
     entry_states::mark_read(user.id, &selection, input.cutoff).await?;
 
-    Ok(NoContent)
+    Ok(Redirect::back())
 }
