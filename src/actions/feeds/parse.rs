@@ -141,13 +141,14 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
         entry.links.iter().filter(|link| !is_attachment(link, feed_type)),
         fetched_from,
     );
-    let guid = rss.then(|| permalink(&entry.id)).flatten();
     let enclosures = enclosures(&entry, fetched_from, feed_type);
-    let file = enclosures
-        .first()
-        .and_then(|enclosure| Url::parse(&enclosure.href).ok());
-    let url = page.clone().or_else(|| guid.clone()).or(file);
-    let content_base = page.or(guid).unwrap_or_else(|| site.clone());
+    // An item with no page of its own, as some podcasts' older episodes, opens its first file.
+    let url = page.clone().or_else(|| {
+        enclosures
+            .first()
+            .and_then(|enclosure| Url::parse(&enclosure.href).ok())
+    });
+    let content_base = page.unwrap_or_else(|| site.clone());
     let content_html = body(&entry, *rss)
         .map(|(body, is_html)| {
             if is_html {
@@ -301,14 +302,6 @@ fn page_link<'a>(links: impl IntoIterator<Item = &'a Link>, base: &Url) -> Optio
         .into_iter()
         .filter(|link| link.rel.as_deref().is_none_or(|rel| rel == "alternate"))
         .find_map(|link| web_url(&link.href, base))
-}
-
-/// An RSS `<guid>` that's an absolute web address. RSS reads a guid as the item's permalink unless
-/// it says `isPermaLink="false"`, which feed-rs doesn't keep, so any such guid counts.
-fn permalink(id: &str) -> Option<Url> {
-    Url::parse(id.trim())
-        .ok()
-        .filter(|url| matches!(url.scheme(), "http" | "https"))
 }
 
 pub(super) fn web_url(href: &str, base: &Url) -> Option<Url> {
