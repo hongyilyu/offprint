@@ -122,7 +122,6 @@ async fn another_accounts_feed_or_folder_is_not_found(app: Application) {
         "/app/feeds/nope".to_owned(),
         "/app/folders/Bob's".to_owned(),
         "/app/folders/Nope".to_owned(),
-        "/app/folders/a%00b".to_owned(),
     ] {
         let missing = app.get(&path).acting_as(&library.alice).await;
 

@@ -5,7 +5,6 @@ use url::Url;
 
 use crate::actions::feeds::{self, outbound};
 use crate::actions::folders::{self, FolderName};
-use crate::actions::sql_text;
 use crate::models::{FailureKind, Feed, Subscription};
 
 /// One of the account's subscriptions, with its feed's polling state.
@@ -47,7 +46,7 @@ async fn listings(user_id: i64, feed_id: Option<i64>) -> laravel::Result<Vec<Lis
     .await
 }
 
-/// A URL an account may subscribe to: a public `http` or `https` URL with no NUL, short enough for the
+/// A URL an account may subscribe to: a public `http` or `https` URL short enough for the
 /// unique index on `feeds.url`. Only trimming normalizes it, so the full URL, query string included,
 /// names the shared feed.
 #[derive(Debug, PartialEq, Eq)]
@@ -55,10 +54,10 @@ pub struct FeedUrl(String);
 
 impl FeedUrl {
     pub fn parse(raw: &str) -> Option<Self> {
-        let url = sql_text(raw.trim()).filter(|url| url.len() <= Feed::MAX_URL_BYTES)?;
-        outbound::check(&Url::parse(url).ok()?).ok()?;
+        let url = raw.trim();
+        let public = url.len() <= Feed::MAX_URL_BYTES && outbound::check(&Url::parse(url).ok()?).is_ok();
 
-        Some(Self(url.to_owned()))
+        public.then(|| Self(url.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -176,16 +175,17 @@ fn unread_backlog() -> Span {
 }
 
 /// A title an account gives its subscription: trimmed, never empty, at most
-/// `Subscription::MAX_TITLE_CHARS` characters, and without a NUL, which PostgreSQL refuses.
+/// `Subscription::MAX_TITLE_CHARS` characters.
 #[derive(Debug, PartialEq, Eq)]
 pub struct SubscriptionTitle(String);
 
 impl SubscriptionTitle {
     pub fn parse(raw: &str) -> Option<Self> {
-        let title = sql_text(raw.trim())
-            .filter(|title| !title.is_empty() && title.chars().count() <= Subscription::MAX_TITLE_CHARS)?;
+        let title = raw.trim();
 
-        Some(Self(title.to_owned()))
+        let storable = !title.is_empty() && title.chars().count() <= Subscription::MAX_TITLE_CHARS;
+
+        storable.then(|| Self(title.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {

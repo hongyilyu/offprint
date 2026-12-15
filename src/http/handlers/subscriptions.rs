@@ -88,7 +88,7 @@ pub async fn destroy(
 fn subscription_title(raw: &str) -> laravel::Result<SubscriptionTitle> {
     SubscriptionTitle::parse(raw).ok_or_else(|| {
         let refused = format!(
-            "A title can't be empty, and can have at most {} characters and no NUL character.",
+            "A title can't be empty, and can have at most {} characters.",
             Subscription::MAX_TITLE_CHARS
         );
         InvalidInput::new().with("title", refused).into()

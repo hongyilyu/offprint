@@ -530,7 +530,6 @@ async fn rename_tag_renames_only_the_accounts_own_folder(app: Application) -> la
         "s=user/-/label/Empty&dest=user/-/state/com.google/starred",
         "s=feed/1&dest=user/-/label/Other",
         "s=user/-/label/Empty",
-        "s=user/-/label/Empty&dest=user/-/label/Bad%00Name",
     ] {
         assert_bad_request(&alice.post("rename-tag", body).await, body);
     }
@@ -573,12 +572,9 @@ async fn disable_tag_deletes_folders_and_leaves_their_feeds_unfiled(app: Applica
         "s=user/-/state/com.google/starred",
         "s=user%2F-%2Flabel%2FEmpty",
         "s=user%2F-%2Flabel%2FEmpty&s=feed/1",
-        "s=user%2F-%2Flabel%2FBad%00Name",
-        "s=user/-/label/Bad\0Name",
     ] {
         assert_bad_request(&alice.post("disable-tag", body).await, body);
     }
-    assert_ok_body(&alice.post("disable-tag", "s=user/-/label/Bad%00Name").await);
 
     Ok(())
 }

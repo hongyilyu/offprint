@@ -1,10 +1,9 @@
 use laravel::db;
 
-use crate::actions::sql_text;
 use crate::models::Folder;
 
 /// A name a folder can have, without surrounding whitespace: not empty, `.` or `..`, at most
-/// `Folder::MAX_NAME_CHARS` characters, and without a NUL.
+/// `Folder::MAX_NAME_CHARS` characters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FolderName(String);
 
@@ -12,10 +11,11 @@ impl FolderName {
     /// The name `raw` gives a folder, trimmed as the browser's input is, so the reader and the Reader API
     /// name a folder alike. A browser drops `.` and `..` from a URL path, where the reader puts a folder's name.
     pub fn parse(raw: &str) -> Option<Self> {
-        let name = sql_text(raw.trim())
-            .filter(|name| !matches!(*name, "" | "." | "..") && name.chars().count() <= Folder::MAX_NAME_CHARS)?;
+        let name = raw.trim();
 
-        Some(Self(name.to_owned()))
+        let storable = !matches!(name, "" | "." | "..") && name.chars().count() <= Folder::MAX_NAME_CHARS;
+
+        storable.then(|| Self(name.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
