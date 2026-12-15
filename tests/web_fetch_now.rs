@@ -198,8 +198,11 @@ async fn fetch_now_while_another_refresh_holds_the_lock_queues_the_feed(app: App
     app.freeze_second();
     let library = library().await;
     subscriptions::subscribe(library.bob.id, &FeedUrl::parse(&library.blog.url).unwrap(), None).await?;
-    let later = laravel::now().timestamp() + 1.hour();
-    db::query!("UPDATE feeds SET next_fetch_at = {later} WHERE id = {library.blog.id}")
+    let (earlier, later) = (
+        laravel::now().timestamp() - 1.hour(),
+        laravel::now().timestamp() + 1.hour(),
+    );
+    db::query!("UPDATE feeds SET last_fetched_at = {earlier}, next_fetch_at = {later} WHERE id = {library.blog.id}")
         .update()
         .await?;
     let _parser = parser();
@@ -222,6 +225,11 @@ async fn fetch_now_while_another_refresh_holds_the_lock_queues_the_feed(app: App
         (Some(laravel::now().timestamp()), later),
         "the next tick refreshes it, and its own schedule stays"
     );
+    app.get("/app")
+        .acting_as(&library.alice)
+        .await
+        .assert_inertia()
+        .equals("library.subscriptions.0.status", json!({ "state": "queued" }));
 
     Ok(())
 }

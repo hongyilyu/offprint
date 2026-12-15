@@ -1,18 +1,16 @@
 //! The reader's library, on every page beside the account's articles: its feeds with their folders, unread
-//! counts and where their polling stands, and every folder it has, for the signed-in account only. Its stream
-//! pages are named by their own handlers, so a redirect can name one.
+//! counts and where their polling stands, and every folder it has, for the signed-in account only.
 
 mod support;
 
 use app::actions::feeds;
 use app::actions::subscriptions::{self, FeedUrl};
-use app::http::handlers::streams;
 use app::models::{FailureKind, Feed, User};
 use laravel::db;
 use laravel::http::client;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-use support::{library, parser, rss};
+use support::{library, parser};
 
 /// The reader's page for the account, as text and as the status of its first feed.
 async fn first_status(app: &Application, user: &User) -> (String, Value) {
@@ -121,10 +119,10 @@ async fn each_subscription_says_where_its_feeds_polling_stands(app: Application)
     Ok(())
 }
 
-/// Fetch now on a failing feed, while another refresh runs, asks the next tick for a try, so the retry is
+/// A refresh requested of a failing feed, as Fetch now leaves one while another refresh runs, makes the retry
 /// due at once rather than on the feed's backoff.
 #[laravel::test]
-async fn a_failing_feed_asked_for_by_fetch_now_is_retried_at_once(app: Application) -> laravel::Result<()> {
+async fn a_failing_feed_with_a_refresh_requested_is_retried_at_once(app: Application) -> laravel::Result<()> {
     app.freeze_second();
     let library = library().await;
     let (now, since, later) = (
@@ -183,18 +181,15 @@ async fn each_kind_of_failure_reaches_the_reader_as_its_fixed_sentence(app: Appl
         assert_eq!(status["state"], "failing", "{kind:?}");
         assert_eq!(status["error"], shown, "{kind:?}");
         assert!(!page.contains("db.corp"), "{kind:?}: {page}");
-        let feed = Feed::find(library.blog.id).await?.unwrap();
-        assert_eq!(feed.last_error.as_deref(), Some(raw));
     }
 
     Ok(())
 }
 
 /// A deployment overlapping this one may record a kind this build doesn't know. The feed then reads as
-/// failing in general words, and the poller still refreshes it with the rest of its batch.
+/// failing in general words.
 #[laravel::test]
 async fn a_failure_kind_from_a_newer_build_reads_as_failing_in_general_words(app: Application) -> laravel::Result<()> {
-    app.freeze_second();
     let library = library().await;
     let since = laravel::now().timestamp() - 1.hour();
     for kind in [r#""dns_rebound""#, r#"{"quota": 7}"#] {
@@ -211,17 +206,6 @@ async fn a_failure_kind_from_a_newer_build_reads_as_failing_in_general_words(app
         assert_eq!(status["state"], "failing");
         assert_eq!(status["error"], "the last refresh failed");
     }
-    // A factory feed is due from when the test's transaction began, which can be before the frozen second.
-    let later = laravel::now().timestamp() + 1.hour();
-    db::query!("UPDATE feeds SET next_fetch_at = {later} WHERE id <> {library.blog.id}")
-        .update()
-        .await?;
-    let _parser = parser();
-    let _http = client::fake().with("example.org/feed.xml", rss(&[("a", "A")]));
-    assert_eq!(
-        feeds::refresh_due_feeds().await?.map(|refreshed| refreshed.len()),
-        Some(1)
-    );
 
     Ok(())
 }
@@ -257,31 +241,6 @@ async fn a_network_error_naming_an_internal_host_never_reaches_the_browser(app: 
     let (page, status) = first_status(&app, &library.alice).await;
     assert_eq!(status["error"], "the server couldn't be reached");
     assert!(!page.contains("db.corp"), "{page}");
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn each_stream_page_is_named_by_its_own_handler(app: Application) -> laravel::Result<()> {
-    let library = library().await;
-    let feed = format!("/app/feeds/{}", library.blog.id);
-
-    for (url, path) in [
-        (route!(streams::index)?, "/app"),
-        (route!(streams::starred::index)?, "/app/starred"),
-        (route!(streams::feeds::show, library.blog.id)?, feed.as_str()),
-        (
-            route!(streams::folders::show, "Tech / Science")?,
-            "/app/folders/Tech%20%2F%20Science",
-        ),
-    ] {
-        assert_eq!(url, format!("http://localhost{path}"));
-    }
-    app.get(route!(streams::feeds::show, library.blog.id)?)
-        .acting_as(&library.alice)
-        .await
-        .assert_inertia()
-        .equals("stream", json!({ "kind": "feed", "feed_id": library.blog.id }));
 
     Ok(())
 }

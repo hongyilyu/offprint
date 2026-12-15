@@ -614,6 +614,36 @@ async fn the_tick_runs_a_requested_refresh_without_counting_it_as_another_failur
     Ok(())
 }
 
+/// A deployment overlapping this one may record a failure kind this build doesn't know. The poller still
+/// refreshes the feed with the rest of its batch.
+#[laravel::test]
+async fn a_feed_failing_with_a_kind_from_a_newer_build_is_still_refreshed(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    let since = laravel::now().timestamp() - 1.hour();
+    let kind = json!({ "quota": 7 });
+    db::query!(
+        "UPDATE feeds SET failure_kind = {kind}, failing_since = {since}, next_fetch_at = {since}
+         WHERE id = {library.blog.id}"
+    )
+    .update()
+    .await?;
+    // A factory feed is due from when the test's transaction began, which can be before the frozen second.
+    let later = laravel::now().timestamp() + 1.hour();
+    db::query!("UPDATE feeds SET next_fetch_at = {later} WHERE id <> {library.blog.id}")
+        .update()
+        .await?;
+    let _parser = parser();
+    let _http = client::fake().with("example.org/feed.xml", rss(&[("a", "A")]));
+
+    assert_eq!(
+        feeds::refresh_due_feeds().await?.map(|refreshed| refreshed.len()),
+        Some(1)
+    );
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn a_failure_reason_keeps_none_of_the_publishers_control_characters(_app: Application) -> laravel::Result<()> {
     let (feed, _) = due_feed("https://escapes.example.org/feed.json").await;

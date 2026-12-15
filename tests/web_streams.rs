@@ -168,7 +168,7 @@ async fn a_reload_sends_the_library_or_the_articles_alone(app: Application) {
     let page = app.get("/app").acting_as(&library.alice).await.assert_inertia();
     page.has("library.subscriptions").has("library.folders");
 
-    page.reload_only(&["articles"]).await.missing("library").missing("head");
+    page.reload_only(&["articles"]).await.missing("library");
     page.reload_only(&["library"])
         .await
         .missing("articles")

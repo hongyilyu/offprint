@@ -29,8 +29,8 @@ tracing = "0.1"
 url = "2"
 
 [dev-dependencies]
-tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 percent-encoding = "2"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]
