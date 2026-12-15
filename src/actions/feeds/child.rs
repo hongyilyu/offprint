@@ -47,9 +47,7 @@ static PARSING: Semaphore = Semaphore::const_new(MAX_CHILDREN);
 ///
 /// The child's own environment holds no secret: it gets none of this process's environment, so not
 /// `DATABASE_URL` or `APP_KEY`, and it runs from `/`, so it reads no `.env`. That isn't isolation, since
-/// it runs as the same user as the server, whose `/proc/<pid>/environ` it could read. It gets two
-/// variables: mimalloc's arena reserve of 0, since mimalloc otherwise reserves a GiB up front that a
-/// limit relative to what the child maps once started would let it fill, and no logging.
+/// it runs as the same user as the server, whose `/proc/<pid>/environ` it could read.
 pub async fn parse(
     body: &[u8],
     charset: Option<&str>,
@@ -61,7 +59,6 @@ pub async fn parse(
     let mut child = Process::new(["/proc/self/exe", "feeds:parse"])
         .path("/")
         .without_inheriting_env()
-        .env("MIMALLOC_ARENA_RESERVE", "0")
         .env("LOG_LEVEL", "off")
         .input(request(body, charset, feed_url, fetched_from, now))
         .timeout((PARSE_SECONDS as i64).seconds())

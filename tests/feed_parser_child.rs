@@ -90,7 +90,7 @@ impl ParserRun {
 }
 
 /// The environment the poller gives a parser child, and nothing else.
-const PARSER_ENV: [(&str, &str); 2] = [("MIMALLOC_ARENA_RESERVE", "0"), ("LOG_LEVEL", "off")];
+const PARSER_ENV: [(&str, &str); 1] = [("LOG_LEVEL", "off")];
 
 /// Fake the feed parser child with runs of the real `offprint` binary, made by `run_parser` on each
 /// input before the poll: a run can take seconds, longer than the test database's one connection lets

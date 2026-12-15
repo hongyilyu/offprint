@@ -4,7 +4,7 @@ offprint is a self-hosted, multi-user feed reader. NetNewsWire and Newsboat sync
 
 It ships as one binary, or one container image, with the web reader and the database migrations compiled in. Its only dependency is PostgreSQL 15 or later. The server polls feeds itself, so it needs no queue, cron job or cache server. It parses each fetched feed in a short-lived child process of the same binary, under operating-system limits on memory and CPU time. Polling works only on Linux, so on macOS or Windows run the Docker image.
 
-Give offprint 512 MiB for ordinary feeds and 1 GiB to be safe from hostile ones. One test ran it at about 30 times its real load: it fetched and parsed the saved bodies of 41 real feeds in full every minute, and its 120 polls match about 60 hours of real polling. Server and parse children together peaked at 347 MiB. The server's memory drifted up 0.2 to 0.3 MiB a poll, and it had not leveled off after 120 polls.
+Give offprint 512 MiB for ordinary feeds and 1 GiB to be safe from hostile ones, since each of its two parse children may take 256 MiB more than it starts with.
 
 ## Quick start with Docker
 
@@ -124,7 +124,6 @@ offprint reads its settings from environment variables, or from a `.env` file in
 | `SESSION_LIFETIME` | Minutes an idle browser session lasts. "Keep me signed in" outlasts it, until the account signs out in any browser. | `120` | |
 | `LOG_LEVEL`, `LOG_FORMAT` | Log level, such as `info` or `info,app=debug`, and `text` or `json`. Logs go to standard error. | `info`, `text` | |
 | `SERVER_SHUTDOWN_TIMEOUT` | Seconds in-flight requests get to finish after `SIGTERM`. | `20` | |
-| `MIMALLOC_ALLOW_THP`, `MIMALLOC_ARENA_RESERVE` | The memory allocator's transparent huge pages and the 1 GiB of address space it reserves up front. Set them in the process environment, since the allocator reads them before a `.env` file is read. At `0`, after five polls, the server held about a third less memory. | on, 1 GiB | `0`, `0` |
 
 ## Deploying to Railway
 

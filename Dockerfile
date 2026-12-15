@@ -31,16 +31,11 @@ WORKDIR /app
 COPY --from=server /src/target/release/offprint /app/offprint
 USER 10001:10001
 # The container's network is the boundary: publish the port on 127.0.0.1 locally, or put a platform's proxy in front.
-# mimalloc reads its options before `main` runs, so they're set here: no transparent huge pages, which keep memory a
-# poll freed resident, and no arena reserved up front. The parse children run without huge pages whenever the server
-# does, since mimalloc turns that setting into a prctl the kernel keeps across exec.
 ENV APP_NAME=offprint \
     APP_ENV=production \
     APP_DEBUG=false \
     SERVER_HOST=0.0.0.0 \
     SESSION_DRIVER=database \
-    CACHE_STORE=database \
-    MIMALLOC_ALLOW_THP=0 \
-    MIMALLOC_ARENA_RESERVE=0
+    CACHE_STORE=database
 EXPOSE 8000
 CMD ["/app/offprint"]
