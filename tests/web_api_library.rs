@@ -41,7 +41,6 @@ async fn a_guest_gets_a_json_401_from_every_endpoint(app: Application) {
         let path = path.replace("{feed}", "1");
         let response = app
             .request(method.parse().unwrap(), &path)
-            .header("x-offprint-account", "1")
             .header("content-type", "application/json")
             .body(body.unwrap_or_default())
             .await;
