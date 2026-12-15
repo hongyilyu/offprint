@@ -23,7 +23,7 @@ Build a self-hosted feed reader with a client-rendered React web app and a Googl
 3. A batch of 1,000 item IDs is processed in full. Fetching or changing an item by ID requires a subscription to its feed.
 4. Replaying a feed response preserves article IDs and reading state. A publisher’s HTTP 304 response leaves stored articles untouched. Unsubscribing one account leaves the other able to sync, and polling stops after the last unsubscribe.
 5. Restart the server with an overdue feed. The startup tick picks it up using its saved next-fetch time. A slow refresh finishes before the next tick begins.
-6. Open a feed by direct browser URL and reload it. The React reader displays the feed, and a star changed in the browser appears in the same account’s native client after sync. Missing API routes return API errors.
+6. Open a feed by direct browser URL and reload it. The React reader displays the feed, and a star changed in the browser appears in the same account’s native client after sync. A GET of a missing API route returns an API error.
 7. Deploy the image with PostgreSQL, run its migrations and pass the HTTP health check. Replacing the app container preserves accounts, sessions, articles and reading state. Overlapping deployments coordinate polling through the same database.
 
 ## Delivery order
