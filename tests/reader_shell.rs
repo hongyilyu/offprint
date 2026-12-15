@@ -1,7 +1,7 @@
 //! The web reader's pages: the document Inertia renders each into, its built assets, and the headers on every
 //! answer. These tests need `npm run build` to have run.
 
-use app::models::User;
+use app::models::{Feed, Folder, Subscription, User};
 use laravel::model::create;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -12,18 +12,30 @@ const POLICY: &str = "default-src 'self'; object-src 'none'; frame-src 'none'; b
 #[laravel::test]
 async fn a_direct_link_to_any_reader_page_opens_it_for_the_account(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() { email: "alice@example.org" }).await?;
+    let feed = Feed::factory().create().await?;
+    let folder = create!(Folder {
+        user: &user,
+        name: "Tech news"
+    })
+    .await?;
+    create!(Subscription {
+        user: &user,
+        feed: &feed,
+        folder: &folder
+    })
+    .await?;
 
     for path in [
-        "/app",
-        "/app/starred",
-        "/app/feeds/123",
-        "/app/folders/Tech%20news",
-        "/app?show=unread",
+        "/app".to_owned(),
+        "/app/starred".to_owned(),
+        format!("/app/feeds/{}", feed.id),
+        "/app/folders/Tech%20news".to_owned(),
+        "/app?show=unread".to_owned(),
     ] {
-        let page = app.get(path).acting_as(&user).await;
+        let page = app.get(&path).acting_as(&user).await;
 
         assert_eq!(page.status(), StatusCode::OK, "GET {path}: {}", page.text());
-        assert_reader_headers(&page, path);
+        assert_reader_headers(&page, &path);
         page.assert_header("content-type", "text/html; charset=utf-8")
             .assert_inertia()
             .component("stream")
