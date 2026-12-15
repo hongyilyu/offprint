@@ -17,17 +17,6 @@ const ELSEWHERE = {
     onSuccess: focusArticles,
 } as const;
 
-/** Fetch one feed now. The server answers once the fetch is done, or after about 10 seconds, and the library then
- * says where the feed stands. */
-function useFetchNow(feedId: number) {
-    const form = useForm<Record<string, never>>({});
-
-    return {
-        fetching: form.processing,
-        fetch: () => form.post(`/app/subscriptions/${feedId}/refresh`, { only: ['library'], preserveScroll: true }),
-    };
-}
-
 export function SubscribeDialog({ folders, onClose }: { folders: string[]; onClose: () => void }) {
     const form = useForm({ url: '', folder: '' });
     const address = useRef<HTMLInputElement>(null);
@@ -95,7 +84,9 @@ export function FeedSettingsDialog({
     onClose: () => void;
 }) {
     const edits = useForm<{ title: string | null; folder: string | null }>({ title: null, folder: null });
-    const fetchNow = useFetchNow(feed.feed_id);
+    // The server answers a fetch once it is done, or after about 10 seconds, and the library then says where the
+    // feed stands.
+    const fetchNow = useForm({});
     const name = useRef<HTMLInputElement>(null);
     const address = `/app/subscriptions/${feed.feed_id}`;
 
@@ -144,7 +135,7 @@ export function FeedSettingsDialog({
                     <span className="text-[14px] font-normal break-all text-ink select-all">{feed.url}</span>
                 </div>
                 <p role="status" className={isFailing(feed) ? 'text-alert' : 'text-muted'}>
-                    {fetchNow.fetching ? FETCHING : describeStatus(feed.status)}
+                    {fetchNow.processing ? FETCHING : describeStatus(feed.status)}
                 </p>
                 <FormError>{edits.processing ? null : (edits.errors.title ?? edits.errors.folder)}</FormError>
 
@@ -158,7 +149,11 @@ export function FeedSettingsDialog({
                     >
                         Unsubscribe
                     </button>
-                    <Button className={`${BUTTON} ml-auto`} unavailable={fetchNow.fetching} onClick={fetchNow.fetch}>
+                    <Button
+                        className={`${BUTTON} ml-auto`}
+                        unavailable={fetchNow.processing}
+                        onClick={() => fetchNow.post(`${address}/refresh`, { only: ['library'], preserveScroll: true })}
+                    >
                         Fetch now
                     </Button>
                     <Button type="submit" className={PRIMARY} unavailable={!savable}>
