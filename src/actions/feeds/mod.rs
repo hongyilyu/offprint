@@ -251,21 +251,13 @@ async fn fetch_and_store(feed: &Feed) -> Result<(), Failure> {
     };
 
     let (parsed, validators) = match outbound::fetch(&feed_url, &validators).await? {
-        Fetched::NotModified(validators) => (ParsedFeed::default(), validators),
+        Fetched::NotModified => (ParsedFeed::default(), validators),
         Fetched::Feed {
             body,
-            charset,
             fetched_from,
             validators,
         } => (
-            child::parse(
-                &body,
-                charset.as_deref(),
-                &feed_url,
-                &fetched_from,
-                laravel::now().timestamp(),
-            )
-            .await?,
+            child::parse(&body, &feed_url, &fetched_from, laravel::now().timestamp()).await?,
             validators,
         ),
     };
@@ -332,7 +324,7 @@ struct EntryRow<'a> {
 
 /// Insert new entries oldest first and update replayed ones only where they changed, so an entry
 /// keeps its id, its arrival time and every account's state for it. A `304` stores no entries, so
-/// only the feed's validators and schedule move.
+/// only the feed's schedule moves.
 async fn store(feed_id: i64, parsed: &ParsedFeed, validators: &Validators) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
     let next_fetch_at = now + refresh_interval();

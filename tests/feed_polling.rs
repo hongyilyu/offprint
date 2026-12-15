@@ -262,42 +262,6 @@ async fn guid_less_updates_sharing_a_link_stay_one_entry_as_they_come_and_go(app
 }
 
 #[laravel::test]
-async fn a_feed_that_declares_no_encoding_is_read_in_the_charset_its_response_names(
-    _app: Application,
-) -> laravel::Result<()> {
-    let (feed, _) = due_feed("https://latin.example.org/feed.xml").await;
-    let body = b"<rss version=\"2.0\"><channel><title>Caf\xe9</title><item><guid>1</guid><title>Na\xefve</title></item></channel></rss>";
-    let declared = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><rss version=\"2.0\"><channel><title>Caf\xc3\xa9</title></channel></rss>";
-    let _parser = parser();
-    let _http = client::fake()
-        .with(
-            "latin.example.org/feed.xml",
-            client::response()
-                .header("content-type", "text/xml; charset=\"ISO-8859-1\"")
-                .body(&body[..]),
-        )
-        .with(
-            "declared.example.org/*",
-            client::response()
-                .header("content-type", "text/xml; charset=ISO-8859-1")
-                .body(&declared[..]),
-        );
-    let (declared_feed, _) = due_feed("https://declared.example.org/feed.xml").await;
-
-    assert_eq!(refresh().await, Some(2));
-
-    assert_eq!(reload(&feed).await.title, "Café");
-    assert_eq!(entries_of(&feed).await[0].title, "Naïve");
-    assert_eq!(
-        reload(&declared_feed).await.title,
-        "Café",
-        "the document's own declaration wins"
-    );
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn an_episodes_enclosures_are_stored_and_a_moved_file_updates_them_in_place(
     app: Application,
 ) -> laravel::Result<()> {
@@ -369,10 +333,6 @@ async fn a_304_moves_only_the_schedule(app: Application) -> laravel::Result<()> 
             .push(client::response().header("etag", "\"v1\"").body(fixture("rss2.xml")))
             .push(|request: &Request| {
                 assert_eq!(request.header("if-none-match"), Some("\"v1\""));
-                client::response().status(304)
-            })
-            .push(|request: &Request| {
-                assert_eq!(request.header("if-none-match"), Some("\"v1\""));
                 client::response().status(304).header("etag", "\"v2\"")
             }),
     );
@@ -390,15 +350,6 @@ async fn a_304_moves_only_the_schedule(app: Application) -> laravel::Result<()> 
     assert_eq!(feed.last_fetched_at, Some(now));
     assert_eq!(feed.next_fetch_at, now + 30.minutes());
     assert_eq!(feed.etag.as_deref(), Some("\"v1\""));
-
-    app.travel(31.minutes());
-    refresh().await;
-    assert_eq!(
-        reload(&feed).await.etag.as_deref(),
-        Some("\"v2\""),
-        "a 304 refreshes the validators it sends"
-    );
-    assert_eq!(format!("{:?}", entries_of(&feed).await), format!("{before:?}"));
 
     Ok(())
 }

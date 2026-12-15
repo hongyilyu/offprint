@@ -51,7 +51,6 @@ fn only_public_web_urls_that_fit_the_feeds_index_may_be_subscribed_to() {
         "ftp://example.org/feed.xml",
         "file:///etc/passwd",
         "http://127.0.0.1:8000/feed",
-        "http://localhost/feed",
         "http://10.0.0.7/feed",
         "not a url",
         "",

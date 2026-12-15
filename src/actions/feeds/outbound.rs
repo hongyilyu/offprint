@@ -24,10 +24,6 @@ const FETCH_TIMEOUT: SignedDuration = SignedDuration::from_secs(30);
 const ACCEPT: &str = "application/rss+xml, application/atom+xml, application/feed+json, application/json;q=0.9, \
                       application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8";
 
-/// Host names that never name a public host: loopback, link-local multicast DNS, private use, and
-/// names reserved for documentation and testing (RFC 6761, RFC 6762, RFC 8375).
-const PRIVATE_NAMES: [&str; 6] = ["localhost", "local", "internal", "home.arpa", "test", "example"];
-
 /// The validators of a stored response, sent back so an unchanged feed answers `304`.
 #[derive(Debug)]
 pub struct Validators {
@@ -37,12 +33,10 @@ pub struct Validators {
 
 #[derive(Debug)]
 pub enum Fetched {
-    /// A `304`, with the validators to keep: those it sent, or else the ones it was asked with.
-    NotModified(Validators),
+    /// A `304`, so the validators it was asked with still hold.
+    NotModified,
     Feed {
         body: Vec<u8>,
-        /// The `charset` its `Content-Type` named, if any.
-        charset: Option<String>,
         /// The URL that answered, after redirects, which relative links resolve against.
         fetched_from: Url,
         validators: Validators,
@@ -50,11 +44,11 @@ pub enum Fetched {
 }
 
 /// Check what can be known about a URL without resolving it: an `http` or `https` scheme, and a host
-/// that isn't a private name or a non-public IP literal.
+/// that is a name, whose addresses `PublicResolver` checks, or a public IP literal.
 pub fn check(url: &Url) -> Result<(), FailureKind> {
     let public = matches!(url.scheme(), "http" | "https")
         && match url.host() {
-            Some(Host::Domain(name)) => !is_private_name(name),
+            Some(Host::Domain(_)) => true,
             Some(Host::Ipv4(ip)) => is_public(IpAddr::V4(ip)),
             Some(Host::Ipv6(ip)) => is_public(IpAddr::V6(ip)),
             None => false,
@@ -95,16 +89,7 @@ async fn follow(mut url: Url, validators: &Validators) -> Result<Fetched, Failur
 
         let status = response.status();
         if status == StatusCode::NOT_MODIFIED {
-            return Ok(Fetched::NotModified(Validators {
-                etag: response
-                    .header("etag")
-                    .map(str::to_owned)
-                    .or_else(|| validators.etag.clone()),
-                last_modified: response
-                    .header("last-modified")
-                    .map(str::to_owned)
-                    .or_else(|| validators.last_modified.clone()),
-            }));
+            return Ok(Fetched::NotModified);
         }
         if status.is_redirection()
             && redirects < MAX_REDIRECTS
@@ -122,26 +107,14 @@ async fn follow(mut url: Url, validators: &Validators) -> Result<Fetched, Failur
             etag: response.header("etag").map(str::to_owned),
             last_modified: response.header("last-modified").map(str::to_owned),
         };
-        let charset = response.header("content-type").and_then(charset).map(str::to_owned);
         let body = read_capped(response).await?;
 
         return Ok(Fetched::Feed {
             body,
-            charset,
             fetched_from: url,
             validators,
         });
     }
-}
-
-/// The `charset` parameter of a `Content-Type`, such as `ISO-8859-1` in `text/xml; charset="ISO-8859-1"`.
-fn charset(content_type: &str) -> Option<&str> {
-    content_type
-        .split(';')
-        .skip(1)
-        .filter_map(|parameter| parameter.split_once('='))
-        .find(|(name, _)| name.trim().eq_ignore_ascii_case("charset"))
-        .map(|(_, value)| value.trim().trim_matches('"'))
 }
 
 async fn read_capped(response: client::StreamedResponse) -> Result<Vec<u8>, Failure> {
@@ -195,14 +168,6 @@ impl Resolve for PublicResolver {
     }
 }
 
-fn is_private_name(name: &str) -> bool {
-    let name = name.trim_end_matches('.');
-
-    PRIVATE_NAMES
-        .iter()
-        .any(|private| name == *private || name.strip_suffix(private).is_some_and(|prefix| prefix.ends_with('.')))
-}
-
 fn is_public_v4(ip: Ipv4Addr) -> bool {
     const BLOCKED: [(Ipv4Addr, u8); 15] = [
         (Ipv4Addr::new(0, 0, 0, 0), 8),       // this network
@@ -228,8 +193,7 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
         .any(|(network, prefix)| bits >> (32 - prefix) == u32::from(*network) >> (32 - prefix))
 }
 
-/// Global unicast (2000::/3) outside its special-purpose blocks, or an IPv4 address embedded by
-/// NAT64 that is itself public.
+/// Global unicast (2000::/3) outside its special-purpose blocks.
 fn is_public_v6(ip: Ipv6Addr) -> bool {
     const BLOCKED: [(u128, u8); 4] = [
         (0x2001_0000 << 96, 23), // IETF protocol assignments, Teredo, benchmarking
@@ -237,13 +201,8 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
         (0x2002 << 112, 16),     // 6to4
         (0x3fff << 112, 20),     // documentation
     ];
-    const NAT64: u128 = 0x0064_ff9b << 96;
 
     let bits = u128::from(ip);
-    if bits >> 32 == NAT64 >> 32 {
-        return is_public_v4(Ipv4Addr::from(bits as u32));
-    }
-
     bits >> 125 == 1
         && !BLOCKED
             .iter()
