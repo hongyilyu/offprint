@@ -116,18 +116,20 @@ offprint reads its settings from environment variables, or from a `.env` file in
 
 ## Deploying to Railway
 
-The repository's `railway.json` builds the Dockerfile, runs `/app/offprint migrate --force` before each deploy, checks `/up`, and keeps one replica with App Sleeping off, since the server polls feeds every minute and a sleeping service stops polling.
+Railway builds the repository's Dockerfile, and the rest is set on the service: Railway no longer reads a `railway.json` for a new service.
 
 1. Create a project with a PostgreSQL service (version 15 or later) and a service deployed from this repository.
 2. On the offprint service, set `PORT` and `SERVER_PORT` to `8080`, then generate a public domain for the service with target port 8080. Railway uses `PORT`, and offprint listens on `SERVER_PORT`.
-3. Set these variables on the offprint service:
+3. In the offprint service's settings, set the pre-deploy command to `/app/offprint migrate --force` and the healthcheck path to `/up`. Keep one replica and leave Serverless off, as they are by default: the server polls feeds every minute, and a sleeping service stops polling.
+4. Set these variables on the offprint service:
     - `DATABASE_URL` to `${{Postgres.DATABASE_URL}}`, the database's private URL.
     - `APP_KEY` to the output of `echo "base64:$(openssl rand -base64 32)"`, or of `docker run --rm offprint /app/offprint key:generate --show`.
     - `APP_URL` to `https://${{RAILWAY_PUBLIC_DOMAIN}}`, or to `https://` and your own domain.
     - `TRUSTED_PROXIES` to `*`. Railway's edge is the only public way in, and it replaces any `X-Forwarded-For` a client sends rather than appending to it ([Railway staff, October 2026](https://station.railway.com/questions/supported-client-ip-trust-boundary-for-f-0e4c52d9)), so a client can't choose the address its sign-ins count against. Other services in the same project reach the port privately, without the edge, and can send any `X-Forwarded-For`, so keep only services you trust in the project.
     - `LOG_FORMAT` to `json`, so Railway shows each line at its level. It shows plain text lines on standard error as errors.
-4. Deploy. Railway runs the migrations, waits for `/up` to answer 200, then switches traffic to the new deployment.
-5. Create your account with `railway ssh`, then `/app/offprint user:create you@example.org`.
+    - `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` to `30`. Railway otherwise kills the old deployment the moment it tells it to stop, and offprint takes up to 20 seconds to finish the requests it's answering.
+5. Deploy. Railway runs the migrations, waits for `/up` to answer 200, then switches traffic to the new deployment.
+6. Create your account with `railway ssh`, then `/app/offprint user:create you@example.org`.
 
 Clients must use the `https://` URL. Railway redirects plain HTTP to HTTPS, and a redirected POST arrives as a GET, so a native client's sign-in over `http://` fails.
 
