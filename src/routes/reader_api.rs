@@ -33,4 +33,10 @@ pub fn routes(route: &mut Router) {
             route.post("/rename-tag", tags::update);
             route.post("/disable-tag", tags::destroy);
         });
+
+    // The API has no prefix, so the framework's own JSON fallback would sit at the root, where the web's
+    // fallback replaces it. This one answers a path under `/reader/api` that no route matches, in JSON.
+    route.prefix("/reader/api").group(|route| {
+        route.fallback(async || laravel::abort(404));
+    });
 }

@@ -5,7 +5,7 @@ use laravel::{Application, inertia, model};
 
 use crate::actions::feeds;
 use crate::config::proxies::Proxies;
-use crate::http::middleware::{HandleInertiaRequests, api_json, collapse_leading_slashes, reader_headers};
+use crate::http::middleware::{HandleInertiaRequests, collapse_leading_slashes, reader_headers};
 use crate::http::reader_api::MAX_FORM_FIELDS;
 use crate::models::User;
 use crate::routes;
@@ -42,7 +42,6 @@ pub fn configure() -> ApplicationBuilder {
                 .remove::<HandleCors>()
                 .remove::<SpoofMethods>()
                 .append(collapse_leading_slashes)
-                .append(api_json)
                 .web(|web| {
                     web.prepend(reader_headers)
                         .append(inertia::middleware(HandleInertiaRequests));

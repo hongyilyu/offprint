@@ -15,9 +15,7 @@ use crate::models::User;
 #[validate(anyone)]
 pub struct Login {
     #[transform(lowercase)]
-    #[validate(required, email)]
     email: String,
-    #[validate(required)]
     password: Password,
     #[serde(default)]
     remember: bool,
