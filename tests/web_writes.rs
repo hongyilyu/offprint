@@ -9,11 +9,12 @@ use laravel::testing::TestRequest;
 use laravel::testing::prelude::*;
 use support::{Library, inertia_form, library, state, visit};
 
-/// Each of the reader's writes on Alice's library, as its page sends it.
+/// Sign-out and each of the reader's writes on Alice's library, as its page sends them.
 fn writes(app: &Application, library: &Library) -> Vec<TestRequest> {
     let (feed, entry) = (library.blog.id, library.items[0].id);
 
     vec![
+        inertia_form(app.delete("/app/session"), json!({})),
         inertia_form(
             app.post("/app/subscriptions"),
             json!({ "url": "https://example.org/new.xml" }),
@@ -84,7 +85,7 @@ async fn a_cross_site_write_without_the_xsrf_token_is_refused(app: Application) 
     assert_unchanged(&app, &library).await;
 }
 
-/// Bob has signed in on the browser since Alice's tab was drawn: the tab's visits and writes load `/app` afresh
+/// Alice has signed in on the browser since Bob's tab was drawn: the tab's visits and writes load `/app` afresh
 /// instead of running.
 #[laravel::test]
 async fn a_tab_drawn_for_another_account_is_sent_to_the_reader_and_nothing_changes(app: Application) {

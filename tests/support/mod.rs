@@ -418,7 +418,7 @@ pub fn visit(app: &Application, path: &str, version: &str) -> TestRequest {
         .header("x-requested-with", "XMLHttpRequest")
 }
 
-/// Assert the reader's write was refused back to its page, with `message` beside `field`.
+/// Assert a form submission was refused back to its page, with `message` beside `field`.
 pub fn assert_refused(response: &TestResponse, field: &str, message: &str) {
     response
         .assert_redirect_back_with_errors(&[field])

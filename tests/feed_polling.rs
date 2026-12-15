@@ -610,8 +610,7 @@ async fn the_tick_runs_a_requested_refresh_without_counting_it_as_another_failur
     Ok(())
 }
 
-/// A deployment overlapping this one may record a failure kind this build doesn't know. The poller still
-/// refreshes the feed with the rest of its batch.
+/// A deployment overlapping this one may record a failure kind this build doesn't know.
 #[laravel::test]
 async fn a_feed_failing_with_a_kind_from_a_newer_build_is_still_refreshed(_app: Application) -> laravel::Result<()> {
     let (feed, _) = due_feed("https://example.org/feed.xml").await;

@@ -96,7 +96,8 @@ fn render(user_id: i64, selection: Selection, filters: Filters) -> Page {
             stream,
             show => if unread { "unread" } else { "all" },
             as_of => laravel::now().timestamp(),
-            articles => inertia::scroll_with(async move || streams::summaries(user_id, &selection, PAGE_SIZE).await),
+            articles => inertia::scroll_with(async move || streams::summaries(user_id, &selection, PAGE_SIZE).await)
+                .match_on("data.id"),
         },
     )
 }

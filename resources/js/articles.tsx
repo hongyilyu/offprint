@@ -1,11 +1,11 @@
-import { InfiniteScroll, router, usePage } from '@inertiajs/react';
+import { InfiniteScroll, router } from '@inertiajs/react';
 import { useState } from 'react';
 
+import { useKeyboardHandOff } from './focus';
 import { ago, byDay, entryLink } from './format';
 import type { StreamView } from './library';
-import { useKeyboardHandOff } from './focus';
 import { Star } from './marks';
-import { type Show, type Stream, streamHref } from './stream';
+import { type Show, type Stream, streamHref, streamToMark } from './stream';
 import type { Entry } from './types';
 import { Button, BUTTON, Segmented } from './ui';
 
@@ -13,15 +13,16 @@ export function Articles({
     stream,
     show,
     articles,
+    as_of,
     view,
 }: {
     stream: Stream;
     show: Show;
     articles: Entry[];
+    as_of: string;
     view: StreamView;
 }) {
     const unread = view.unread ?? articles.filter((article) => !article.is_read).length;
-    const { as_of } = usePage<{ as_of: string }>().props;
     const [marking, setMarking] = useState(false);
 
     const markAllRead = () =>
@@ -106,10 +107,9 @@ function OlderArticles({ loading, onClick }: { loading: boolean; onClick: () => 
     );
 }
 
-type StateChange = { read?: boolean; starred?: boolean };
-
-// Only the library is read again: a reload naming `articles` would append page one to the rows on screen.
-function changeState(article: Entry, change: StateChange) {
+// Only the library is read again: a reload naming `articles` would put any article newer than the rows on
+// screen below the oldest of them.
+function changeEntryState(article: Entry, change: { read?: boolean; starred?: boolean }) {
     router
         .optimistic<{ articles: { data: Entry[] } }>(({ articles }) => ({
             articles: {
@@ -127,31 +127,19 @@ function changeState(article: Entry, change: StateChange) {
         });
 }
 
-function streamToMark(stream: Stream) {
-    switch (stream.kind) {
-        case 'all':
-            return { all: true };
-        case 'starred':
-            return { starred: true };
-        case 'feed':
-            return { feed: stream.feed_id };
-        case 'folder':
-            return { folder: stream.name };
-    }
-}
-
 function ArticleRow({ article, namesFeed }: { article: Entry; namesFeed: boolean }) {
     const title = article.title || 'Untitled article';
     const link = entryLink(article);
     const weight = article.is_read ? 'text-muted' : 'font-semibold';
+    const readLabel = article.is_read ? 'Mark unread' : 'Mark read';
 
     return (
         <li className="flex items-start gap-1.5 border-b border-rule px-2 py-2.5 hover:bg-wash/60">
             <button
                 type="button"
-                aria-label={`${article.is_read ? 'Mark unread' : 'Mark read'}: ${title}`}
-                title={article.is_read ? 'Mark unread' : 'Mark read'}
-                onClick={() => changeState(article, { read: !article.is_read })}
+                aria-label={`${readLabel}: ${title}`}
+                title={readLabel}
+                onClick={() => changeEntryState(article, { read: !article.is_read })}
                 className="-mt-0.5 grid size-7 shrink-0 place-items-center"
             >
                 <span
@@ -176,7 +164,7 @@ function ArticleRow({ article, namesFeed }: { article: Entry; namesFeed: boolean
                 aria-label={`Star: ${title}`}
                 title={article.is_starred ? 'Remove star' : 'Star'}
                 aria-pressed={article.is_starred}
-                onClick={() => changeState(article, { starred: !article.is_starred })}
+                onClick={() => changeEntryState(article, { starred: !article.is_starred })}
                 className={`-mt-0.5 grid size-7 shrink-0 place-items-center ${
                     article.is_starred ? 'text-ink' : 'text-muted/45 hover:text-ink'
                 }`}

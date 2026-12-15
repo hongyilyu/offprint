@@ -14,8 +14,8 @@ const LIBRARY_REFRESH_MS = 60_000;
 
 type Dialog = 'subscribe' | 'setup' | null;
 
-/** It stays across visits, and with it which folders are closed, whether the phone menu is open and which
- * dialog is. The stream and its `show` choice are absent on an error page. */
+/** The frame stays across visits, and with it which folders are closed, whether the phone menu is open and
+ * which dialog is. The stream and its `show` choice are absent on an error page. */
 export function ReaderLayout({
     library,
     user,
@@ -116,7 +116,7 @@ export function ReaderLayout({
 
 function NavItem({
     stream,
-    current,
+    currentHref,
     show,
     name,
     unread,
@@ -125,7 +125,7 @@ function NavItem({
     onNavigate,
 }: {
     stream: Stream;
-    current: Stream | undefined;
+    currentHref: string | undefined;
     show: Show;
     name: string;
     unread: number | null;
@@ -140,7 +140,7 @@ function NavItem({
         <Link
             href={href}
             onClick={onNavigate}
-            aria-current={current && streamHref(current, show) === href ? 'page' : undefined}
+            aria-current={currentHref === href ? 'page' : undefined}
             aria-label={[name, failing && 'failing', counted && `${unread} unread`].filter(Boolean).join(', ')}
             className="flex h-[30px] w-full items-center gap-2 rounded-md pr-2 pl-7 hover:bg-wash aria-[current=page]:bg-selected aria-[current=page]:font-semibold"
         >
@@ -166,7 +166,7 @@ function FeedNav({
     const [closed, setClosed] = useState<string[]>([]);
     const all = streamView(library, ALL);
     const starred = streamView(library, STARRED);
-    const item = { current, show, onNavigate };
+    const item = { currentHref: current && streamHref(current, show), show, onNavigate };
 
     const feed = (subscription: Subscription) => (
         <li key={subscription.feed_id}>
