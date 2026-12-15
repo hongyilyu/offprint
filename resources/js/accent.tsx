@@ -9,24 +9,14 @@ const ACCENTS = [
 ];
 const STORAGE_KEY = 'offprint-accent';
 
-// A browser can refuse storage outright, by a privacy setting or in some private windows. The accent then
-// lasts for the visit.
 function storedAccent(): string {
-    try {
-        const stored = window.localStorage.getItem(STORAGE_KEY);
-        return ACCENTS.find((accent) => accent.id === stored)?.id ?? ACCENTS[0].id;
-    } catch {
-        return ACCENTS[0].id;
-    }
+    const stored = window.localStorage.getItem(STORAGE_KEY);
+    return ACCENTS.find((accent) => accent.id === stored)?.id ?? ACCENTS[0].id;
 }
 
 function applyAccent(id: string) {
     document.documentElement.dataset.theme = id;
-    try {
-        window.localStorage.setItem(STORAGE_KEY, id);
-    } catch {
-        // Kept for this visit only.
-    }
+    window.localStorage.setItem(STORAGE_KEY, id);
 }
 
 /** Colour the page with the accent this browser last chose, before anything is drawn. */
@@ -35,7 +25,6 @@ export function applyStoredAccent() {
 }
 
 export function AccentPicker() {
-    // What the page wears, which is the stored accent unless this browser refuses storage.
     const [accent, setAccent] = useState(() => document.documentElement.dataset.theme ?? ACCENTS[0].id);
 
     return (
