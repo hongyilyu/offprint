@@ -172,6 +172,23 @@ async fn a_feed_too_large_for_one_insert_stores_every_entry_oldest_first(app: Ap
 }
 
 #[laravel::test]
+async fn a_feed_with_more_entries_than_one_insert_can_bind_stores_them_all(_app: Application) {
+    let (feed, _) = due_feed("https://archive.example.org/feed.xml").await;
+    let _parser = parser();
+    let posts: Vec<String> = (0..7_300).map(|n| format!("post-{n}")).collect();
+    let items: Vec<(&str, &str)> = posts.iter().map(|post| (post.as_str(), post.as_str())).collect();
+    let _http = client::fake().with("archive.example.org/*", rss(&items));
+
+    refresh().await;
+
+    assert_eq!(
+        entries_of(&feed).await.len(),
+        7_300,
+        "at 9 bind parameters a row, 7,300 rows are more than one statement can carry"
+    );
+}
+
+#[laravel::test]
 async fn guid_less_updates_sharing_a_link_stay_one_entry_as_they_come_and_go(app: Application) -> laravel::Result<()> {
     app.freeze_second();
     let (feed, alice) = due_feed("https://status.example.org/feed.xml").await;
