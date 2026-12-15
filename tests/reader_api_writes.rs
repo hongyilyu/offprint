@@ -118,7 +118,7 @@ async fn edit_tag_ignores_unknown_tags_and_ids_and_never_touches_another_account
 
     assert_eq!(state(&lib.bob, bobs).await, None);
     assert_eq!(state(&lib.alice, bobs).await, None);
-    assert_eq!(state(&lib.alice, &lib.items[0]).await, None);
+    assert_eq!(state(&lib.alice, &lib.items[0]).await, stored_state(false, false));
 
     Ok(())
 }

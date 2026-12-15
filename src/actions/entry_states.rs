@@ -10,18 +10,12 @@ pub struct StateChange {
     pub starred: Option<bool>,
 }
 
-impl StateChange {
-    pub const fn is_empty(self) -> bool {
-        self.read.is_none() && self.starred.is_none()
-    }
-}
-
 /// Apply the change to each listed entry the account subscribes to, ignoring the others.
 ///
 /// One upsert covers the whole batch, writing rows in id order so concurrent batches for the same
 /// account lock rows in the same order and never deadlock.
 pub async fn change(user_id: i64, entry_ids: &[i64], change: StateChange) -> laravel::Result<()> {
-    if entry_ids.is_empty() || change.is_empty() {
+    if entry_ids.is_empty() {
         return Ok(());
     }
 
