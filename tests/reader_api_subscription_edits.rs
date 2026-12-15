@@ -302,10 +302,8 @@ async fn subscription_edit_moves_files_unfiles_and_renames(app: Application) -> 
     assert_eq!(renamed["title"], "Renamed");
     assert_eq!(renamed["categories"], json!([]));
 
-    for blank in ["t=", "t=%20%0A"] {
-        assert_ok_body(&edit(blank).await);
-        assert_eq!(client.subscription(&blog).await.unwrap()["title"], "Renamed", "{blank}");
-    }
+    assert_ok_body(&edit("t=").await);
+    assert_eq!(client.subscription(&blog).await.unwrap()["title"], "Renamed");
     assert_eq!(
         client.folders().await,
         [

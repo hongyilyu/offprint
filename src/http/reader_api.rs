@@ -25,9 +25,9 @@ impl Form {
         Self(pairs(request.content().map_or(&[][..], |body| body.as_ref())).collect())
     }
 
-    /// The first value of a single-valued field, trimmed, since Newsboat ends its last field with `\n`.
+    /// The first value of a single-valued field.
     pub fn first<'a>(&'a self, key: &'a str) -> Option<&'a str> {
-        self.all(key).next().map(str::trim)
+        self.all(key).next()
     }
 
     pub fn all<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> {
