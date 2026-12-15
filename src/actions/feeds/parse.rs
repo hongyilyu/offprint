@@ -58,10 +58,7 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
         "both reads of one body hold the same entries"
     );
 
-    let site_url = match feed.feed_type {
-        FeedType::JSON => json_home_page(body, fetched_from),
-        _ => page_link(&feed.links, fetched_from),
-    };
+    let site_url = page_link(&feed.links, fetched_from);
     let site = site_url.clone().unwrap_or_else(|| fetched_from.clone());
 
     let source = Source {
@@ -365,7 +362,8 @@ fn byline(person: &Person, feed_type: &FeedType) -> Option<String> {
     Some(name.trim().to_owned()).filter(|name| !name.is_empty())
 }
 
-/// The first link to a web page rather than to the feed itself, made absolute, if it's http or https.
+/// The first link without a rel, or with rel `alternate`, made absolute, if it's http or https. A JSON Feed
+/// lists its `feed_url` as such a link, after its `home_page_url`.
 fn page_link<'a>(links: impl IntoIterator<Item = &'a Link>, base: &Url) -> Option<Url> {
     links
         .into_iter()
@@ -379,17 +377,6 @@ fn permalink(id: &str) -> Option<Url> {
     Url::parse(id.trim())
         .ok()
         .filter(|url| matches!(url.scheme(), "http" | "https"))
-}
-
-/// A JSON Feed's home page. feed-rs lists `home_page_url` and the feed's own `feed_url` as links that
-/// nothing tells apart, so it's read from the document itself.
-fn json_home_page(body: &[u8], base: &Url) -> Option<Url> {
-    #[derive(Deserialize)]
-    struct Home {
-        home_page_url: Option<String>,
-    }
-
-    web_url(&serde_json::from_slice::<Home>(body).ok()?.home_page_url?, base)
 }
 
 pub(super) fn web_url(href: &str, base: &Url) -> Option<Url> {

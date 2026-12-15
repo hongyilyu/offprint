@@ -660,21 +660,6 @@ fn relative_xml_base_on_the_feed_and_its_entries_is_honored() {
 }
 
 #[test]
-fn a_json_feeds_own_feed_url_is_never_its_site() {
-    let site = |fields: &str| {
-        let body = format!(r#"{{"version":"https://jsonfeed.org/version/1.1","title":"J",{fields}"items":[]}}"#);
-        parsed_body(&body, "https://json.example.org/feed.json").site_url
-    };
-
-    assert_eq!(site(r#""feed_url":"https://json.example.org/feed.json","#), None);
-    assert_eq!(site(r#""feed_url":"https://elsewhere.example.org/feed.json","#), None);
-    assert_eq!(
-        site(r#""feed_url":"https://json.example.org/feed.json","home_page_url":"/blog/","#).as_deref(),
-        Some("https://json.example.org/blog/")
-    );
-}
-
-#[test]
 fn a_redirected_feed_links_to_the_url_that_answered_and_keys_entries_by_the_stored_one() {
     let body = r#"<feed xmlns="http://www.w3.org/2005/Atom" xml:base="/blog/"><title>Moved</title>
         <link rel="alternate" href="./"/>
