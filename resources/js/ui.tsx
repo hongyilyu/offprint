@@ -3,8 +3,6 @@ import { Dialog } from '@base-ui/react/dialog';
 import { Link } from '@inertiajs/react';
 import { type ComponentProps, type ReactNode, type RefObject, useState } from 'react';
 
-import { sameFolderName } from './library';
-
 const CONTROL =
     'inline-flex h-8 shrink-0 items-center justify-center rounded-md px-3 text-[13px] font-medium whitespace-nowrap disabled:opacity-45 aria-disabled:pointer-events-none aria-disabled:opacity-45';
 export const BUTTON = `${CONTROL} border border-rule bg-surface hover:bg-wash`;
@@ -114,7 +112,7 @@ export function FolderInput({
     const { contains } = Autocomplete.useFilter();
     // With nothing but the typed name to suggest there is no list to show, and an open list covers the form's
     // buttons and hides the rest of the form from assistive technology.
-    const suggests = folders.some((folder) => contains(folder, value.trim()) && !sameFolderName(folder, value));
+    const suggests = folders.some((folder) => contains(folder, value.trim()) && folder !== value.trim());
 
     return (
         <Autocomplete.Root

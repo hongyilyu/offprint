@@ -3,7 +3,7 @@ import { type FormEvent, useRef } from 'react';
 
 import { focusArticles } from './focus';
 import { describeStatus, FETCHING } from './format';
-import { folderNamed, isFailing } from './library';
+import { isFailing } from './library';
 import type { Subscription } from './types';
 import { Button, BUTTON, DANGER, FIELD, FolderInput, FormError, LABEL, Modal, PRIMARY } from './ui';
 
@@ -38,7 +38,7 @@ export function SubscribeDialog({ folders, onClose }: { folders: string[]; onClo
 
     function submit(event: FormEvent) {
         event.preventDefault();
-        form.transform(({ url, folder }) => ({ url, folder: folderNamed(folders, folder) }));
+        form.transform(({ url, folder }) => ({ url, folder: folder.trim() || null }));
         form.post('/app/subscriptions', {
             ...ELSEWHERE,
             onSuccess: () => {
@@ -104,7 +104,7 @@ export function FeedSettingsDialog({
 
     const title = edits.data.title ?? feed.title;
     const folder = edits.data.folder ?? feed.folder ?? '';
-    const chosenFolder = folderNamed(folders, folder);
+    const chosenFolder = folder.trim() || null;
     const changes: { title?: string | null; folder?: string | null } = {};
     // An emptied name gives the feed its publisher's title back.
     if (edits.data.title !== null && title.trim() !== feed.title) changes.title = title.trim() || null;
