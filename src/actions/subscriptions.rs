@@ -301,12 +301,12 @@ async fn file(user_id: i64, feed_id: i64, folder_id: Option<i64>) -> laravel::Re
     Ok(())
 }
 
-/// Remove the account's subscription to this feed, if it has one. Its read and starred states stay, so
-/// subscribing again restores them, and other accounts keep the feed.
-pub async fn unsubscribe(user_id: i64, feed_id: i64) -> laravel::Result<()> {
-    db::query!("DELETE FROM subscriptions WHERE user_id = {user_id} AND feed_id = {feed_id}")
+/// Remove the account's subscription to this feed, saying whether it had one. Its read and starred states
+/// stay, so subscribing again restores them, and other accounts keep the feed.
+pub async fn unsubscribe(user_id: i64, feed_id: i64) -> laravel::Result<bool> {
+    let removed = db::query!("DELETE FROM subscriptions WHERE user_id = {user_id} AND feed_id = {feed_id}")
         .delete()
         .await?;
 
-    Ok(())
+    Ok(removed > 0)
 }
