@@ -58,6 +58,12 @@ async fn fetch_now_refreshes_the_feed_while_the_reader_waits(app: Application) -
         .map(|entry| entry.title)
         .collect();
     assert!(titles.contains(&"New two".to_owned()), "{titles:?}");
+    let page = app.get("/app").acting_as(&library.alice).await;
+    assert_eq!(
+        page.assert_inertia().page().props["library"]["subscriptions"][0]["unread"],
+        6,
+        "the library's 4 unread entries and the 2 new ones"
+    );
 
     Ok(())
 }
