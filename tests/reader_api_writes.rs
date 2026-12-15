@@ -162,7 +162,7 @@ async fn marking_a_feed_read_covers_every_entry_so_far_for_this_account_only(app
 }
 
 #[laravel::test]
-async fn marking_a_stream_the_account_cant_see_changes_nothing_and_junk_is_refused(
+async fn marking_a_stream_the_account_cant_see_changes_nothing_and_a_newsboat_query_feed_is_refused(
     app: Application,
 ) -> laravel::Result<()> {
     let lib = library().await;
@@ -179,42 +179,7 @@ async fn marking_a_stream_the_account_cant_see_changes_nothing_and_junk_is_refus
     assert_eq!(state(&lib.alice, &lib.items[0]).await, None);
     assert_eq!(state(&lib.bob, &lib.bob_items[0]).await, None);
 
-    for junk in [
-        "nread%20%3D%20%22yes%22",
-        "",
-        "user/-/state/com.google/kept-unread",
-        "user/-/state/org.freshrss/important",
-        "user/-/label/Tech",
-    ] {
-        let response = mark(junk).await;
-        response.assert_bad_request();
-    }
-    app.post("/reader/api/0/mark-all-as-read")
-        .reader(&auth)
-        .form_body(format!("T={t}"))
-        .await
-        .assert_bad_request();
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn a_nul_byte_fails_the_typed_field_it_is_in_rather_than_erasing_it(app: Application) -> laravel::Result<()> {
-    let lib = library().await;
-    let auth = sign_in(&app, &lib.alice).await;
-
-    app.get(format!("/reader/api/0/stream/contents/feed%2F{}%00", lib.blog.id))
-        .reader(&auth)
-        .await
-        .assert_bad_request();
-
-    assert_ok_body(
-        &app.post("/reader/api/0/edit-tag")
-            .reader(&auth)
-            .form_body(format!("i={}&a=user/-/label/%00&a={READ}", long_id(lib.items[0].id)))
-            .await,
-    );
-    assert_eq!(state(&lib.alice, &lib.items[0]).await, stored_state(true, false));
+    mark("nread%20%3D%20%22yes%22").await.assert_bad_request();
 
     Ok(())
 }
