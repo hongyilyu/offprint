@@ -1,4 +1,5 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
+use laravel::head::Head;
 use laravel::prelude::*;
 
 use crate::http::handlers::web_api::{
@@ -10,12 +11,17 @@ pub fn routes(route: &mut Router) {
     route.redirect("/", "/app");
     route
         .get("/app/login", sessions::create)
-        .middleware(RedirectIfAuthenticated);
+        .middleware(RedirectIfAuthenticated)
+        .with_head(Head::new().title("Sign in"));
     route.post("/app/login", sessions::store);
 
     route.middleware(Authenticate).group(|route| {
-        route.get("/app", streams::index);
-        route.get("/app/starred", streams::show);
+        route
+            .get("/app", streams::index)
+            .with_head(Head::new().title("All articles"));
+        route
+            .get("/app/starred", streams::show)
+            .with_head(Head::new().title("Starred"));
         route.get("/app/feeds/{feed}", streams::show);
         route.get("/app/folders/{folder}", streams::show);
         route.delete("/app/session", sessions::destroy);

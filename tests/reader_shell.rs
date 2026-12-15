@@ -44,6 +44,7 @@ async fn a_guest_is_sent_to_sign_in_under_the_same_headers(app: Application) {
 
     let sign_in = app.get("/app/login").await;
     sign_in.assert_ok().assert_inertia().component("login");
+    sign_in.assert_head().title("Sign in · offprint");
     assert_reader_headers(&sign_in, "/app/login");
 }
 

@@ -1,4 +1,4 @@
-import { Form, Head } from '@inertiajs/react';
+import { Form } from '@inertiajs/react';
 
 import { Wordmark } from '../marks';
 import { Button, FIELD, FormError, LABEL, PRIMARY } from '../ui';
@@ -6,7 +6,6 @@ import { Button, FIELD, FormError, LABEL, PRIMARY } from '../ui';
 export default function Login() {
     return (
         <main className="grid min-h-screen place-items-center bg-bg px-4 font-ui text-[14px] text-ink">
-            <Head title="Sign in" />
             <Form
                 action="/app/login"
                 method="post"
@@ -47,7 +46,7 @@ export default function Login() {
                             <input type="checkbox" name="remember" className="size-4 accent-accent" />
                             Keep me signed in
                         </label>
-                        <FormError>{errors.email ?? errors.password}</FormError>
+                        <FormError>{processing ? null : (errors.email ?? errors.password)}</FormError>
                         <Button type="submit" className={PRIMARY} unavailable={processing}>
                             {processing ? 'Signing in' : 'Sign in'}
                         </Button>

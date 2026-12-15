@@ -20,7 +20,7 @@ const pages = import.meta.glob<{ default: ComponentType }>('./pages/*.tsx', { ea
 void createInertiaApp({
     resolve: (name) => pages[`./pages/${name}.tsx`],
     strictMode: true,
-    title: (title) => (title ? `${title} - offprint` : 'offprint'),
+    serverHead: true,
     // The page's policy refuses the inline style the bar would bring, so its rules are in app.css.
     progress: { includeCSS: false },
 });
