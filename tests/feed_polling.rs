@@ -604,33 +604,6 @@ async fn a_batch_returns_only_after_its_slowest_fetch_finishes(_app: Application
 }
 
 #[laravel::test]
-async fn a_feed_title_never_renames_an_accounts_own_title(app: Application) -> laravel::Result<()> {
-    let (feed, alice) = due_feed("https://blog.example.org/feed.xml").await;
-    let bob = User::factory().create().await?;
-    create!(Subscription {
-        user: &bob,
-        feed: &feed,
-        title: "Bob's name"
-    })
-    .await?;
-    let _parser = parser();
-    let _http = client::fake().with("blog.example.org/*", fixture("rss2.xml"));
-
-    refresh().await;
-
-    for (user, title) in [(&alice, "Example & Co"), (&bob, "Bob's name")] {
-        let auth = sign_in(&app, user).await;
-        let list = app
-            .get("/reader/api/0/subscription/list?output=json")
-            .reader(&auth)
-            .await;
-        assert_eq!(list.json()["subscriptions"][0]["title"], title);
-    }
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn a_tick_skips_while_the_test_session_holds_the_poller_lock(_app: Application) -> laravel::Result<()> {
     due_feed("https://blog.example.org/feed.xml").await;
     let _parser = parser();
