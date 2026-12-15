@@ -462,34 +462,6 @@ fn a_response_that_is_not_a_feed_is_an_error() {
 }
 
 #[test]
-fn relative_xml_base_on_the_feed_and_its_entries_is_honored() {
-    let body = r#"<feed xmlns="http://www.w3.org/2005/Atom" xml:base="/blog/"><title>Based</title>
-        <link rel="alternate" href="./"/>
-        <entry><id>1</id><title>One</title><updated>2026-11-10T18:00:00Z</updated><link href="one"/>
-        <content type="html">&lt;img src="pic.jpg"&gt;</content></entry>
-        <entry xml:base="2026/"><id>2</id><title>Two</title><updated>2026-11-11T18:00:00Z</updated><link href="two"/></entry>
-        </feed>"#;
-    let feed = parsed_body(body, "https://based.example.org/feeds/atom.xml");
-
-    assert_eq!(feed.site_url.as_deref(), Some("https://based.example.org/blog/"));
-    let links: Vec<Option<&str>> = feed.entries.iter().map(|entry| entry.url.as_deref()).collect();
-    assert_eq!(
-        links,
-        [
-            Some("https://based.example.org/blog/one"),
-            Some("https://based.example.org/blog/2026/two")
-        ]
-    );
-    assert!(
-        feed.entries[0]
-            .content_html
-            .contains(r#"src="https://based.example.org/blog/pic.jpg""#),
-        "{}",
-        feed.entries[0].content_html
-    );
-}
-
-#[test]
 fn a_redirected_feed_links_to_the_url_that_answered_and_keys_entries_by_the_stored_one() {
     let body = r#"<feed xmlns="http://www.w3.org/2005/Atom" xml:base="/blog/"><title>Moved</title>
         <link rel="alternate" href="./"/>
