@@ -28,7 +28,9 @@ export function Articles({
                 <Segmented
                     label="Show"
                     value={show}
-                    onChange={(value) => router.visit(streamHref(stream, value), { replace: true })}
+                    onChange={(value) =>
+                        router.visit(streamHref(stream, value), { replace: true, preserveState: true })
+                    }
                     options={[
                         { value: 'all', label: 'All' },
                         { value: 'unread', label: unread > 0 ? `Unread ${unread}` : 'Unread' },
@@ -43,6 +45,7 @@ export function Articles({
                     </p>
                 ) : (
                     <InfiniteScroll
+                        key={show}
                         data="articles"
                         manual
                         preserveUrl
