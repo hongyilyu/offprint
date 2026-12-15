@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use laravel::db;
 
@@ -7,7 +7,7 @@ use crate::models::Folder;
 /// The account's unread counts per subscribed feed and per folder, empty ones included.
 #[derive(Debug)]
 pub struct UnreadCounts {
-    pub feeds: Vec<(i64, i64)>,
+    pub feeds: HashMap<i64, i64>,
     pub folders: BTreeMap<String, i64>,
 }
 
@@ -25,8 +25,7 @@ pub async fn for_user(user_id: i64) -> laravel::Result<UnreadCounts> {
          LEFT JOIN folders fo ON fo.id = s.folder_id
          LEFT JOIN account_entries e ON e.user_id = s.user_id AND e.feed_id = s.feed_id AND NOT e.is_read
          WHERE s.user_id = {user_id}
-         GROUP BY s.feed_id, fo.name
-         ORDER BY s.feed_id"
+         GROUP BY s.feed_id, fo.name"
     )
     .select_as()
     .await?;
@@ -38,13 +37,13 @@ pub async fn for_user(user_id: i64) -> laravel::Result<UnreadCounts> {
         .into_iter()
         .map(|name| (name, 0))
         .collect();
-    let mut feeds = Vec::with_capacity(rows.len());
+    let mut feeds = HashMap::with_capacity(rows.len());
 
     for row in rows {
         if let Some(folder) = row.folder {
             *folders.entry(folder).or_default() += row.unread;
         }
-        feeds.push((row.feed_id, row.unread));
+        feeds.insert(row.feed_id, row.unread);
     }
 
     Ok(UnreadCounts { feeds, folders })

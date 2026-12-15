@@ -54,19 +54,14 @@ async fn the_read_exclusion_narrows_the_reading_list(app: Application) -> larave
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;
     let [one, two, _, four, five] = ids(&lib.items).try_into().unwrap();
-    let refs = async |query: &str| {
-        item_refs(
-            &app.get(format!("/reader/api/0/stream/items/ids?n=100&{query}"))
-                .reader(&auth)
-                .await,
-        )
-    };
+    let response = app
+        .get(format!(
+            "/reader/api/0/stream/items/ids?n=100&s={READING_LIST}&xt=user/-/state/com.google/read"
+        ))
+        .reader(&auth)
+        .await;
 
-    let read = "user/-/state/com.google/read";
-    assert_eq!(
-        refs(&format!("s={READING_LIST}&xt={read}")).await,
-        [five, four, two, one]
-    );
+    assert_eq!(item_refs(&response), [five, four, two, one]);
 
     Ok(())
 }

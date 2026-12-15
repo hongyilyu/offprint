@@ -25,7 +25,6 @@ impl Form {
         Self(pairs(request.content().map_or(&[][..], |body| body.as_ref())).collect())
     }
 
-    /// The first value of a single-valued field.
     pub fn first<'a>(&'a self, key: &'a str) -> Option<&'a str> {
         self.all(key).next()
     }

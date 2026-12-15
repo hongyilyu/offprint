@@ -13,8 +13,8 @@ Mount the following routes relative to the base URL entered in the client. For a
 | Client operation | Routes | Behavior clients rely on |
 | --- | --- | --- |
 | Sign in | `POST /accounts/ClientLogin`, then `GET /reader/api/0/token` | Accept form fields `Email` and `Passwd`. Return an `Auth=` line. Subsequent requests use `Authorization: GoogleLogin auth=<token>`. The token endpoint returns plain text for the `T` form field. |
-| List the library | `GET subscription/list`, `tag/list`, `unread-count` | Return account-scoped data. Subscription entries include a stable `feed/<id>`, title and categories. Counts for the reading list, folders and feeds must agree with the unread stream. |
-| Sync articles | `GET stream/items/ids`, `POST stream/items/contents`, `GET stream/contents/{*stream}` | Return `itemRefs` for ID pages and `items` for article bodies. Support feed, reading-list, folder and starred streams. Honor stream selection `s`, the exclusion `xt` of read items, page size `n`, continuation `c` and the time bound `ot`; pages run newest first. |
+| List the library | `GET subscription/list`, `tag/list` | Return account-scoped data. Subscription entries include a stable `feed/<id>`, title and categories. |
+| Sync articles | `GET stream/items/ids`, `POST stream/items/contents`, `GET stream/contents/{*stream}` | Return `itemRefs` for ID pages and `items` for article bodies. Support feed, reading-list and starred streams. Honor stream selection `s`, the exclusion `xt` of read items, page size `n`, continuation `c` and the time bound `ot`; pages run newest first. |
 | Change reading state | `POST edit-tag`, `mark-all-as-read` | Accept repeated `i` item IDs and `a` / `r` state additions or removals. Bulk marking takes a stream and marks it read up to now. Newsboat compares the success body with the exact text `OK`. |
 | Manage subscriptions | `POST subscription/quickadd`, `subscription/edit`, `rename-tag`, `disable-tag` | NetNewsWire follows a successful quick-add with a subscription list lookup. Commit the subscription before returning its `streamId`. Answer 400 for a URL that can't be subscribed to. |
 

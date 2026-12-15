@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use serde::Serialize;
 
 use crate::actions::feeds::Status;
@@ -32,14 +30,13 @@ struct FolderRow {
 
 pub async fn for_user(user_id: i64) -> laravel::Result<Library> {
     let counts = unread_counts::for_user(user_id).await?;
-    let unread: HashMap<i64, i64> = counts.feeds.into_iter().collect();
     let now = laravel::now().timestamp();
 
     let subscriptions = subscriptions::list(user_id)
         .await?
         .into_iter()
         .map(|listing| SubscriptionRow {
-            unread: unread.get(&listing.feed_id).copied().unwrap_or_default(),
+            unread: counts.feeds.get(&listing.feed_id).copied().unwrap_or_default(),
             status: Status::of(now, &listing),
             feed_id: listing.feed_id,
             title: listing.title,
