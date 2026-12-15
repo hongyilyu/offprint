@@ -1,7 +1,7 @@
 mod support;
 
 use app::actions::feeds::parse::parse;
-use app::models::Enclosure;
+use app::models::{Enclosure, Subscription};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use support::{now, parsed, parsed_body};
@@ -253,6 +253,10 @@ fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_
         [enclosure("https://json.example.org/2.m4a", "audio/x-m4a", 0)]
     );
     assert_eq!(second.url.as_deref(), Some("https://json.example.org/2.m4a"));
+    assert_eq!(
+        third.enclosures,
+        [enclosure("https://cdn.example.org/j3/c.png", "image/png", 0)]
+    );
     assert_eq!(third.content_html, r#"<img src="https://json.example.org/pic.png">"#);
 }
 
@@ -559,7 +563,10 @@ fn a_redirected_feed_links_to_the_url_that_answered_and_keys_entries_by_the_stor
 
 #[test]
 fn a_feed_title_is_kept_up_to_255_characters() {
-    for (length, kept) in [(255, true), (256, false)] {
+    for (length, kept) in [
+        (Subscription::MAX_TITLE_CHARS, true),
+        (Subscription::MAX_TITLE_CHARS + 1, false),
+    ] {
         let title = "é".repeat(length);
         let body =
             format!(r#"<rss version="2.0"><channel><title>{title}</title><item><guid>1</guid></item></channel></rss>"#);

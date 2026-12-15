@@ -21,7 +21,9 @@ pub struct Subscription {
 }
 
 impl Subscription {
-    /// The longest title an account may give a subscription. `title` is unbounded `text`, so this bounds
-    /// what one rename stores.
+    /// The longest title an account may give a subscription, and the longest feed title kept.
+    /// `title` is unbounded `text`, so this bounds what one rename or one refresh stores. Every entry
+    /// row the reader lists carries its feed's title, so a longer one would be read once per entry of
+    /// every page.
     pub const MAX_TITLE_CHARS: usize = 255;
 }

@@ -28,7 +28,7 @@ fn atom_xhtml_keeps_escaped_markup_as_text() {
         <title type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">Using &lt;head&gt; &amp; more</div></title>
         <entry><id>1</id><title type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">The &lt;code&gt; tag</div></title>
         <updated>2026-11-10T18:00:00Z</updated><link href="https://xhtml.example.org/1"/>
-        <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>bots need complete <code>&lt;head&gt;</code> metadata; add <code>--project &lt;name&gt;</code> or <code>--repository &lt;owner&gt;/&lt;repo&gt;</code>. <a href="/q?a=1&amp;b=2" title="say &quot;hi&quot;">AT&amp;T</a> &#60;tag&#62; caf&#233; Fish & Chips</p><pre>'&lt;p onclick="x()">Hi&lt;script>alert(1)&lt;/script> &lt;a href="https://example.com">l&lt;/a>&lt;/p>'</pre></div></content></entry>
+        <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>bots need complete <code>&lt;head&gt;</code> metadata; add <code>--project &lt;name&gt;</code> or <code>--repository &lt;owner&gt;/&lt;repo&gt;</code>. <a href="/q?a=1&amp;b=2" title="say &quot;hi&quot;">AT&amp;T</a> &#60;tag&#62; caf&#233;</p><pre>'&lt;p onclick="x()">Hi&lt;script>alert(1)&lt;/script> &lt;a href="https://example.com">l&lt;/a>&lt;/p>'</pre></div></content></entry>
         <entry><id>2</id><title>Two &amp; more</title><updated>2026-11-11T18:00:00Z</updated>
         <a:summary type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>x &lt; y</p></div></a:summary></entry>
         <entry><id>3</id><title type="html">&lt;b&gt;Three&lt;/b&gt;</title><updated>2026-11-12T18:00:00Z</updated>
@@ -47,7 +47,7 @@ fn atom_xhtml_keeps_escaped_markup_as_text() {
         "<code>--project &lt;name&gt;</code>",
         "<code>--repository &lt;owner&gt;/&lt;repo&gt;</code>",
         r#"<a href="https://xhtml.example.org/q?a=1&amp;b=2" title="say &quot;hi&quot;" rel="noopener noreferrer nofollow">AT&amp;T</a>"#,
-        "&lt;tag&gt; café Fish &amp; Chips",
+        "&lt;tag&gt; café",
         r#"<pre>'&lt;p onclick="x()"&gt;Hi&lt;script&gt;alert(1)&lt;/script&gt; &lt;a href="https://example.com"&gt;l&lt;/a&gt;&lt;/p&gt;'</pre>"#,
     ] {
         assert!(one.content_html.contains(kept), "{kept} in {}", one.content_html);

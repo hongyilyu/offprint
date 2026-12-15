@@ -13,15 +13,11 @@ use url::Url;
 
 use super::html::{decoded, sanitize};
 use super::repair;
-use crate::models::Enclosure;
+use crate::models::{Enclosure, Subscription};
 
 /// The most an entry stores, which is what one row costs to keep and to serve: about twice the longest real
 /// entry on record, 562 KB on danluu.com. A longer entry is dropped.
 const MAX_ENTRY_BYTES: usize = 1024 * 1024;
-
-/// The longest feed title kept. Every entry row the reader lists carries its feed's title, so one fetch's
-/// 10 MiB title would be read once per entry of every page.
-const MAX_FEED_TITLE_CHARS: usize = 255;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParsedFeed {
@@ -110,7 +106,7 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
         title: feed
             .title
             .map(|title| plain_text(&title, rss))
-            .filter(|title| !title.is_empty() && title.chars().count() <= MAX_FEED_TITLE_CHARS),
+            .filter(|title| !title.is_empty() && title.chars().count() <= Subscription::MAX_TITLE_CHARS),
         site_url: site_url.map(String::from),
         entries,
     })

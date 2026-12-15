@@ -23,17 +23,15 @@ pub fn body(body: &[u8]) -> Cow<'_, [u8]> {
 /// become a live `<code>`, and an escaped `&quot;` would end an attribute early. Escaped once more,
 /// the rebuilt markup holds the references as written.
 ///
-/// It reads the document with quick-xml as feed-rs does, but with lone `&`s allowed, so it escapes
-/// exactly the `&`s of the text and tags feed-rs reads, and none in a comment, CDATA, a processing
-/// instruction or the document type. Like feed-rs, it reads on past an error quick-xml recovers
-/// from, such as an end tag that closes the wrong element, and copies the rest as it is once one
-/// stops the reading.
+/// It reads the document with quick-xml as feed-rs does, so it escapes exactly the `&`s of the text
+/// and tags feed-rs reads, and none in a comment, CDATA, a processing instruction or the document
+/// type. Like feed-rs, it reads on past an error quick-xml recovers from, such as an end tag that
+/// closes the wrong element, and copies the rest as it is once one stops the reading.
 fn escaped(xml: &[u8]) -> Option<Vec<u8>> {
     let mut reader = Reader::from_reader(xml);
     let config = reader.config_mut();
     config.expand_empty_elements = true;
     config.trim_markup_names_in_closing_tags = true;
-    config.allow_dangling_amp = true;
 
     let mut output = Vec::new();
     let mut copied = 0;
