@@ -155,13 +155,14 @@ Each minute that refreshes at least one feed logs one `info` line, such as `Poll
 
 - App passwords are 32 random characters, and offprint stores only their SHA-256 hashes. Browser passwords are hashed with bcrypt. Failed sign-ins are limited per account and client address: 10 a minute for native clients (ClientLogin) and 5 a minute in the browser.
 - Each account sees and changes only the articles of feeds it subscribes to.
-- The server fetches only public HTTP and HTTPS addresses, checked again after every redirect and DNS lookup, and it reads at most 10 MiB per feed with a 30-second limit. It never fetches private, loopback or link-local addresses, so a subscription can't reach your internal network.
+- The server fetches only public HTTP and HTTPS addresses, checked again after every redirect and DNS lookup, and it reads at most 10 MiB per feed with a 30-second limit. It never fetches private, loopback or link-local addresses, so a subscription can't reach a host on your network that has only such an address.
 - Feed HTML is sanitized when it's stored, so native clients receive only sanitized HTML. The web reader's pages carry no article HTML, only titles and links, and may run only their own scripts.
 - The image runs as an unprivileged user and holds no secrets. Pass them as environment variables.
 
 ## Known limitations
 
 - A feed encoded in UTF-16 or ISO-2022-JP fails with "the response isn't a feed", whatever its declaration says. UTF-8 reads. The encodings that keep ASCII as is, such as Shift_JIS, EUC-JP and windows-1252, read when the feed's XML declaration names them, not when only its `Content-Type` does.
+- On an IPv6-only host that reaches IPv4 through NAT64, a feed served only over IPv4 can't be fetched.
 - Newsboat never marks a cached article unread again when another client does, and it doesn't show server-side stars in its flags. Starred articles appear in its Starred feed.
 - Newsboat reads only the first page of each feed (`freshrss-min-items`, 20 by default), so older unread articles may be missing there.
 - Newsboat marks a feed read up to the moment the server gets the request, so an article that arrived after Newsboat's last reload is marked read unseen. Reload before you mark a feed read.

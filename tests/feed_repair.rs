@@ -113,15 +113,14 @@ fn xml_with_bare_ampersands_or_stray_bytes_reads_as_other_readers_read_it() {
 #[test]
 fn an_encoding_declared_after_whitespace_a_comment_or_a_bare_declaration_is_read() {
     let iso = r#"<?xml version="1.0" encoding="ISO-8859-1"?>"#;
-    let utf8 = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
 
-    for (head, latin) in [
-        (format!("\n{iso}"), true),
-        (format!("\r\n{utf8}"), false),
-        (format!("<!-- a comment -->{iso}"), true),
-        (format!(r#"<?xml version="1.0"?>{iso}"#), true),
+    for head in [
+        format!("\n{iso}"),
+        format!("\r\n{iso}"),
+        format!("<!-- a comment -->{iso}"),
+        format!(r#"<?xml version="1.0"?>{iso}"#),
     ] {
-        let body = rss(&head, if latin { b"Caf\xe9" } else { "Café".as_bytes() });
+        let body = rss(&head, b"Caf\xe9");
         assert_eq!(title(&body).as_deref(), Some("Café"), "{head:?}");
     }
 
@@ -160,25 +159,21 @@ fn whatever_encoding_feed_rs_reads_on_its_own_the_repaired_body_reads_the_same()
     let mut wrong = Vec::new();
     for prefix in ["", "\n", "\r\n", "\u{feff}\n", "<!-- a comment -->\n"] {
         for declared in [None, Some("UTF-8"), Some("ISO-8859-1")] {
-            for encoding in ["UTF-8", "ISO-8859-1"] {
-                let latin1_declared_without_a_mark = declared.is_some() && !prefix.starts_with('\u{feff}');
-                let honest = declared.is_none_or(|name| name == encoding)
-                    && (encoding == "UTF-8" || latin1_declared_without_a_mark);
-                if !honest {
-                    continue;
-                }
-                let declaration = declared.map(|name| format!(r#"<?xml version="1.0" encoding="{name}"?>"#));
-                let text = encoding_rs::Encoding::for_label(encoding.as_bytes())
-                    .unwrap()
-                    .encode(truth)
-                    .0;
-                let body = [prefix.as_bytes(), &rss(&declaration.unwrap_or_default(), &text)].concat();
+            let encoding = declared.unwrap_or("UTF-8");
+            if encoding != "UTF-8" && prefix.starts_with('\u{feff}') {
+                continue;
+            }
+            let declaration = declared.map(|name| format!(r#"<?xml version="1.0" encoding="{name}"?>"#));
+            let text = encoding_rs::Encoding::for_label(encoding.as_bytes())
+                .unwrap()
+                .encode(truth)
+                .0;
+            let body = [prefix.as_bytes(), &rss(&declaration.unwrap_or_default(), &text)].concat();
 
-                let alone = feed_rs::parser::parse(&body[..]).ok().and_then(|feed| feed.title);
-                let repaired = title(&body);
-                if alone.is_some_and(|title| title.content == truth) && repaired.as_deref() != Some(truth) {
-                    wrong.push(format!("{prefix:?} {declared:?} {encoding}: {repaired:?}"));
-                }
+            let alone = feed_rs::parser::parse(&body[..]).ok().and_then(|feed| feed.title);
+            let repaired = title(&body);
+            if alone.is_some_and(|title| title.content == truth) && repaired.as_deref() != Some(truth) {
+                wrong.push(format!("{prefix:?} {declared:?}: {repaired:?}"));
             }
         }
     }
