@@ -1,3 +1,0 @@
-# Scripts
-
-- `container_acceptance.py` deploys the image against PostgreSQL 18 on a private Docker network and checks what a deployment must keep: the pre-deploy `migrate --force`, `/up`, the embedded reader, browser and Reader API sign-in, reading state across a container replacement, and two containers started at once taking turns through the poller lock. It publishes only the app port, on 127.0.0.1, and removes everything it creates. Build the image, then run `OFFPRINT_IMAGE=offprint python3 scripts/container_acceptance.py` (its docstring lists every variable). It subscribes to xkcd.com and httpbin.org, so it needs outbound internet.
