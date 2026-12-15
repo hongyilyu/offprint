@@ -3,7 +3,6 @@ import { useState } from 'react';
 
 import { Articles } from '../articles';
 import { FeedSettingsDialog, FolderSettingsDialog, useFetchNow } from '../dialogs';
-import { useKeyboardHandOff } from '../focus';
 import { describeStatus } from '../format';
 import { type Library, streamView } from '../library';
 import { ReaderLayout } from '../reader-layout';
@@ -84,11 +83,9 @@ function FailingFeeds({ feeds, show }: { feeds: Subscription[]; show: Show }) {
 
 function FailingFeed({ feed, show }: { feed: Subscription; show: Show }) {
     const fetchNow = useFetchNow(feed.feed_id);
-    // A feed that is fetched leaves this list, and its button with it.
-    const row = useKeyboardHandOff<HTMLLIElement>();
 
     return (
-        <li ref={row} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1">
+        <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1">
             <span className="min-w-0 flex-1 basis-56">
                 <Link
                     href={streamHref({ kind: 'feed', feed_id: feed.feed_id }, show)}
