@@ -1,7 +1,7 @@
 import { Autocomplete } from '@base-ui/react/autocomplete';
 import { Dialog } from '@base-ui/react/dialog';
 import { Link } from '@inertiajs/react';
-import { type ComponentProps, Fragment, type ReactNode, type RefObject, useId, useState } from 'react';
+import { type ComponentProps, type ReactNode, type RefObject, useState } from 'react';
 
 import { sameFolderName } from './library';
 
@@ -10,8 +10,7 @@ const CONTROL =
 export const BUTTON = `${CONTROL} border border-rule bg-surface hover:bg-wash`;
 export const PRIMARY = `${CONTROL} border border-accent bg-accent text-accent-ink hover:opacity-90`;
 export const QUIET = `${CONTROL} text-muted hover:bg-wash hover:text-ink`;
-const DANGER = `${BUTTON} text-alert`;
-const DESTROY = `${CONTROL} border border-alert bg-alert text-surface hover:opacity-90`;
+export const DANGER = `${BUTTON} text-alert`;
 export const FIELD =
     'h-8 w-full rounded-md border border-field bg-surface px-2.5 text-[14px] font-normal text-ink placeholder:text-muted hover:border-muted focus:border-accent aria-[invalid=true]:border-alert';
 export const LABEL = 'grid gap-1 text-[12px] font-medium text-muted';
@@ -153,70 +152,6 @@ export function FormError({ children }: { children: ReactNode }) {
         <p role="alert" className="text-[13px] text-alert empty:hidden">
             {children}
         </p>
-    );
-}
-
-/** A destructive button that asks before it acts. The question takes the place of `children`, the other
- * controls in the row. Focus starts on Cancel, which reads the question, and Cancel hands it back. */
-export function Destructive({
-    label,
-    question,
-    action,
-    busy,
-    onConfirm,
-    className = '',
-    children,
-}: {
-    label: string;
-    question: string;
-    action: string;
-    busy: boolean;
-    onConfirm: () => void;
-    className?: string;
-    children: ReactNode;
-}) {
-    const [asking, setAsking] = useState<'no' | 'yes' | 'cancelled'>('no');
-    const questionId = useId();
-
-    // The two rows are keyed apart so that no control of one is reused as a control of the other. A reused
-    // Cancel would not take the keyboard.
-    if (asking !== 'yes') {
-        return (
-            <Fragment key="idle">
-                <button
-                    type="button"
-                    autoFocus={asking === 'cancelled'}
-                    className={`${DANGER} ${className}`}
-                    onClick={() => setAsking('yes')}
-                >
-                    {label}
-                </button>
-                {children}
-            </Fragment>
-        );
-    }
-
-    return (
-        <Fragment key="asking">
-            <span id={questionId} className="mr-auto">
-                {question}
-            </span>
-            <Button
-                autoFocus
-                aria-describedby={questionId}
-                className={BUTTON}
-                unavailable={busy}
-                onClick={() => setAsking('cancelled')}
-            >
-                Cancel
-            </Button>
-            {/* The question took the form's submit button away, and a form without one submits itself when
-                Enter is pressed in its only field. An unusable submit button stops that. */}
-            <button type="submit" disabled hidden />
-            <Button className={DESTROY} unavailable={busy} onClick={onConfirm}>
-                {action}
-            </Button>
-        </Fragment>
     );
 }
 

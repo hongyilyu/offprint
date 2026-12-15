@@ -1,11 +1,11 @@
-import { useForm } from '@inertiajs/react';
+import { router, useForm } from '@inertiajs/react';
 import { type FormEvent, useRef } from 'react';
 
 import { focusArticles } from './focus';
 import { describeStatus, FETCHING } from './format';
 import { folderNamed, isFailing } from './library';
 import type { Subscription } from './types';
-import { Button, BUTTON, Destructive, FIELD, FolderInput, FormError, LABEL, Modal, PRIMARY } from './ui';
+import { Button, BUTTON, DANGER, FIELD, FolderInput, FormError, LABEL, Modal, PRIMARY } from './ui';
 
 /** A write that opens another page opens it afresh, as a link does, so the stream page's dialog closes with it
  * and a renamed folder's page doesn't open Folder settings again. A refused write keeps the dialog, its errors
@@ -98,7 +98,6 @@ export function FeedSettingsDialog({
     onClose: () => void;
 }) {
     const edits = useForm<{ title: string | null; folder: string | null }>({ title: null, folder: null });
-    const unsubscribe = useForm({});
     const fetchNow = useFetchNow(feed.feed_id);
     const name = useRef<HTMLInputElement>(null);
     const address = `/app/subscriptions/${feed.feed_id}`;
@@ -153,24 +152,21 @@ export function FeedSettingsDialog({
                 <FormError>{edits.processing ? null : (edits.errors.title ?? edits.errors.folder)}</FormError>
 
                 <div className="flex flex-wrap items-center gap-2 border-t border-rule pt-4">
-                    <Destructive
-                        label="Unsubscribe"
-                        question="Unsubscribe from this feed?"
-                        action="Unsubscribe"
-                        busy={unsubscribe.processing}
-                        onConfirm={() => unsubscribe.delete(address, ELSEWHERE)}
+                    <button
+                        type="button"
+                        className={DANGER}
+                        onClick={() =>
+                            window.confirm('Unsubscribe from this feed?') && router.delete(address, ELSEWHERE)
+                        }
                     >
-                        <Button
-                            className={`${BUTTON} ml-auto`}
-                            unavailable={fetchNow.fetching}
-                            onClick={fetchNow.fetch}
-                        >
-                            Fetch now
-                        </Button>
-                        <Button type="submit" className={PRIMARY} unavailable={!savable}>
-                            Save changes
-                        </Button>
-                    </Destructive>
+                        Unsubscribe
+                    </button>
+                    <Button className={`${BUTTON} ml-auto`} unavailable={fetchNow.fetching} onClick={fetchNow.fetch}>
+                        Fetch now
+                    </Button>
+                    <Button type="submit" className={PRIMARY} unavailable={!savable}>
+                        Save changes
+                    </Button>
                 </div>
             </form>
         </Modal>
@@ -187,7 +183,6 @@ export function FolderSettingsDialog({
     onClose: () => void;
 }) {
     const rename = useForm({ name });
-    const remove = useForm({});
     const field = useRef<HTMLInputElement>(null);
     const address = `/app/folders/${encodeURIComponent(name)}`;
     const kept = feedCount === 1 ? 'Its feed stays' : `Its ${feedCount} feeds stay`;
@@ -212,26 +207,26 @@ export function FolderSettingsDialog({
                 </label>
                 <FormError>{rename.processing ? null : rename.errors.name}</FormError>
                 <div className="flex flex-wrap items-center gap-2 border-t border-rule pt-4">
-                    <Destructive
-                        label="Remove folder"
-                        question={
-                            feedCount === 0
-                                ? 'Remove this empty folder?'
-                                : `Remove this folder? ${kept}, without a folder.`
+                    <button
+                        type="button"
+                        className={`${DANGER} mr-auto`}
+                        onClick={() =>
+                            window.confirm(
+                                feedCount === 0
+                                    ? 'Remove this empty folder?'
+                                    : `Remove this folder? ${kept}, without a folder.`,
+                            ) && router.delete(address, ELSEWHERE)
                         }
-                        action="Remove folder"
-                        busy={remove.processing}
-                        onConfirm={() => remove.delete(address, ELSEWHERE)}
-                        className="mr-auto"
                     >
-                        <Button
-                            type="submit"
-                            className={PRIMARY}
-                            unavailable={rename.processing || rename.data.name.trim() === name}
-                        >
-                            Rename folder
-                        </Button>
-                    </Destructive>
+                        Remove folder
+                    </button>
+                    <Button
+                        type="submit"
+                        className={PRIMARY}
+                        unavailable={rename.processing || rename.data.name.trim() === name}
+                    >
+                        Rename folder
+                    </Button>
                 </div>
             </form>
         </Modal>
