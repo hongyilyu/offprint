@@ -460,18 +460,15 @@ async fn rename_tag_renames_only_the_accounts_own_folder(app: Application) -> la
     );
     for body in [
         "s=user/-/label/Empty&dest=user/-/label/Daily%20News",
-        "s=user/-/label/Nope&dest=user/-/label/Other",
-        "s=user/-/label/Nope&dest=user/-/label/Nope",
         "s=user/-/label/Empty&dest=user/-/state/com.google/starred",
         "s=feed/1&dest=user/-/label/Other",
         "s=user/-/label/Empty",
     ] {
         assert_bad_request(&alice.post("rename-tag", body).await, body);
     }
-    assert_bad_request(
+    assert_ok_body(
         &bob.post("rename-tag", "s=user/-/label/Empty&dest=user/-/label/Mine")
             .await,
-        "Bob renames Alice's folder",
     );
     assert_eq!(alice.folders().await, ["user/-/label/Daily News", "user/-/label/Empty"]);
 

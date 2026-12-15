@@ -41,18 +41,9 @@ pub async fn find_or_create(user_id: i64, name: &FolderName) -> laravel::Result<
     Ok(folder_id.expect("an upsert returns its row"))
 }
 
-/// What renaming a folder did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Rename {
-    Renamed,
-    /// The account has no folder named `from`.
-    Missing,
-    /// The account already has another folder named `to`.
-    Taken,
-}
-
-/// Rename one of the account's folders, changing nothing unless it can.
-pub async fn rename(user_id: i64, from: &FolderName, to: &FolderName) -> laravel::Result<Rename> {
+/// Rename one of the account's folders. It answers `false`, changing nothing, when the account already
+/// has another folder named `to`.
+pub async fn rename(user_id: i64, from: &FolderName, to: &FolderName) -> laravel::Result<bool> {
     let (from, to) = (from.as_str(), to.as_str());
 
     let renamed = db::query!("UPDATE folders SET name = {to} WHERE user_id = {user_id} AND name = {from}")
@@ -60,9 +51,8 @@ pub async fn rename(user_id: i64, from: &FolderName, to: &FolderName) -> laravel
         .await;
 
     match renamed {
-        Ok(0) => Ok(Rename::Missing),
-        Ok(_) => Ok(Rename::Renamed),
-        Err(error) if db::is_unique_violation(&error) => Ok(Rename::Taken),
+        Ok(_) => Ok(true),
+        Err(error) if db::is_unique_violation(&error) => Ok(false),
         Err(error) => Err(error),
     }
 }

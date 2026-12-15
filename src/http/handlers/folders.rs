@@ -2,7 +2,7 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use super::{folder_name, streams};
-use crate::actions::folders::{self, FolderName, Rename};
+use crate::actions::folders::{self, FolderName};
 use crate::models::User;
 
 #[laravel::input]
@@ -20,11 +20,11 @@ pub async fn update(
     let to = folder_name("name", &input.name)?;
     let from = FolderName::parse(&name).or_abort(404)?;
 
-    match folders::rename(user.id, &from, &to).await? {
-        Rename::Renamed => Ok(redirect!(streams::folders::show, to.as_str())),
-        Rename::Missing => Err(laravel::abort(404)),
-        Rename::Taken => invalid!(name => "You already have a folder with this name."),
+    if !folders::rename(user.id, &from, &to).await? {
+        invalid!(name => "You already have a folder with this name.");
     }
+
+    Ok(redirect!(streams::folders::show, to.as_str()))
 }
 
 /// Delete a folder, leaving its subscriptions unfiled, and open every article.

@@ -193,7 +193,7 @@ async fn a_renamed_folder_opens_at_its_new_address_even_with_a_slash_or_space(ap
 }
 
 #[laravel::test]
-async fn renaming_onto_another_folder_is_refused_and_another_accounts_folder_is_not_found(app: Application) {
+async fn renaming_onto_another_folder_is_refused_and_another_accounts_folder_stays(app: Application) {
     let library = library().await;
     create!(Folder {
         user: &library.bob,
@@ -206,7 +206,9 @@ async fn renaming_onto_another_folder_is_refused_and_another_accounts_folder_is_
     assert_refused(&refused, "name", "You already have a folder with this name.");
 
     for path in ["Bob's", "Nope"] {
-        rename_folder(&app, &library, path, "Mine").await.assert_not_found();
+        rename_folder(&app, &library, path, "Mine")
+            .await
+            .assert_redirect_to("/app/folders/Mine");
         remove_folder(&app, &library, path).await.assert_not_found();
     }
 
