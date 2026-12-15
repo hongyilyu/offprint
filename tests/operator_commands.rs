@@ -9,7 +9,7 @@ use support::{ReaderRequest, browser_sign_in};
 
 #[laravel::test]
 async fn creating_an_account_prints_a_generated_browser_password_once(app: Application) -> laravel::Result<()> {
-    let result = app.command("user:create Alice Alice@Example.org").await;
+    let result = app.command("user:create Alice@Example.org").await;
 
     result
         .assert_successful()
@@ -22,7 +22,6 @@ async fn creating_an_account_prints_a_generated_browser_password_once(app: Appli
         .to_owned();
 
     let user = User::first_where(User::email.eq("alice@example.org")).await?.unwrap();
-    assert_eq!(user.name, "Alice");
     assert!(hash::check(&password, &user.password).await);
 
     Ok(())
@@ -30,7 +29,7 @@ async fn creating_an_account_prints_a_generated_browser_password_once(app: Appli
 
 #[laravel::test]
 async fn an_account_may_be_created_with_a_typed_browser_password(app: Application) -> laravel::Result<()> {
-    app.command("user:create Bob bob@example.org")
+    app.command("user:create bob@example.org")
         .expects_password("Browser password (leave blank to generate one)", "correct horse")
         .expects_password("Type it again", "correct horse")
         .await
@@ -45,7 +44,7 @@ async fn an_account_may_be_created_with_a_typed_browser_password(app: Applicatio
 
 #[laravel::test]
 async fn an_account_is_not_created_when_its_typed_password_is_mistyped(app: Application) {
-    app.command("user:create Bob bob@example.org")
+    app.command("user:create bob@example.org")
         .expects_password("Browser password (leave blank to generate one)", "correct horse")
         .expects_password("Type it again", "correct hrose")
         .await
@@ -59,7 +58,7 @@ async fn an_account_is_not_created_when_its_typed_password_is_mistyped(app: Appl
 async fn an_email_may_have_only_one_account(app: Application) -> laravel::Result<()> {
     create!(User::factory() { email: "alice@example.org" }).await?;
 
-    app.command("user:create Alice alice@example.org")
+    app.command("user:create alice@example.org")
         .await
         .assert_failed()
         .assert_error_output_contains("already exists");
@@ -72,7 +71,7 @@ async fn an_email_may_have_only_one_account(app: Application) -> laravel::Result
 #[laravel::test]
 async fn an_account_needs_an_address_the_browser_sign_in_accepts(app: Application) {
     for email in ["bob@my_nas", "no-at-sign", "two words@example.org"] {
-        app.command_args(["user:create", "Bob", email])
+        app.command_args(["user:create", email])
             .await
             .assert_failed()
             .assert_error_output_contains("isn't an email address");
@@ -215,7 +214,6 @@ async fn listing_app_passwords_never_shows_secrets(app: Application) -> laravel:
     let user = create!(User::factory() { email: "alice@example.org" }).await?;
     let phone = app_passwords::issue(&user, "phone").await?;
     let laptop = app_passwords::issue(&user, "laptop").await?;
-    app_passwords::sign_in("alice@example.org", &laptop).await?;
 
     let result = app.command("app-password:list alice@example.org").await;
 
@@ -223,7 +221,6 @@ async fn listing_app_passwords_never_shows_secrets(app: Application) -> laravel:
         .assert_successful()
         .assert_output_contains("phone")
         .assert_output_contains("laptop")
-        .assert_output_contains("never")
         .assert_output_missing(&phone)
         .assert_output_missing(&laptop);
 

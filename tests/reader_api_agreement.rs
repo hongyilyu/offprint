@@ -30,11 +30,10 @@ async fn restore(user: &User, states: &[StoredState]) {
         .delete()
         .await
         .unwrap();
-    let now = laravel::now().timestamp();
     for state in states {
         db::query!(
-            "INSERT INTO entry_states (user_id, entry_id, is_read, is_starred, updated_at)
-             VALUES ({user.id}, {state.entry_id}, {state.is_read}, {state.is_starred}, {now})"
+            "INSERT INTO entry_states (user_id, entry_id, is_read, is_starred)
+             VALUES ({user.id}, {state.entry_id}, {state.is_read}, {state.is_starred})"
         )
         .insert()
         .await

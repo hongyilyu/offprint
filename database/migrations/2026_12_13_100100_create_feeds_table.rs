@@ -13,11 +13,19 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.timestamp("last_fetched_at").nullable();
             table.integer("failure_count").default(0);
             table.text("last_error").nullable();
-            table.timestamps();
-
-            table.index(["next_fetch_at"]);
+            table.jsonb("failure_kind").nullable();
+            table.timestamp("failing_since").nullable();
+            table.timestamp("last_refresh_at").nullable();
+            table.timestamp("refresh_requested_at").nullable();
         })
         .await?;
+
+    tx.query(
+        "ALTER TABLE feeds ADD CONSTRAINT feeds_failing_since_with_kind
+         CHECK ((failure_kind IS NULL) = (failing_since IS NULL))",
+    )
+    .statement()
+    .await?;
 
     tx.schema()
         .create("entries", |table| {
@@ -30,7 +38,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.text("content_html");
             table.timestamp("published_at").nullable();
             table.timestamp("first_seen_at");
-            table.timestamps();
+            table.jsonb("enclosures").default("[]");
 
             table.unique(["feed_id", "source_item_key"]);
             table.index(["feed_id", "id"]);

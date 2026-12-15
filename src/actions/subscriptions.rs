@@ -127,8 +127,8 @@ async fn subscribe_to(user_id: i64, feed_id: i64, folder: Option<&FolderName>) -
 
     db::transaction_with_attempts(DEADLOCK_ATTEMPTS, async |_| {
         let created = db::query!(
-            "INSERT INTO subscriptions (user_id, feed_id, created_at, updated_at)
-             VALUES ({user_id}, {feed_id}, {now}, {now})
+            "INSERT INTO subscriptions (user_id, feed_id, created_at)
+             VALUES ({user_id}, {feed_id}, {now})
              ON CONFLICT (user_id, feed_id) DO NOTHING
              RETURNING id"
         )
@@ -137,8 +137,8 @@ async fn subscribe_to(user_id: i64, feed_id: i64, folder: Option<&FolderName>) -
         .is_some();
         if created {
             db::query!(
-                "INSERT INTO entry_states (user_id, entry_id, is_read, updated_at)
-                 SELECT {user_id}, id, true, {now} FROM entries
+                "INSERT INTO entry_states (user_id, entry_id, is_read)
+                 SELECT {user_id}, id, true FROM entries
                  WHERE feed_id = {feed_id} AND first_seen_at < {backlog_before}
                  ON CONFLICT (user_id, entry_id) DO NOTHING"
             )
@@ -168,8 +168,8 @@ async fn shared_feed(url: &str) -> laravel::Result<(i64, bool)> {
     let now = laravel::now().timestamp();
 
     let inserted = db::query!(
-        "INSERT INTO feeds (url, title, next_fetch_at, created_at, updated_at)
-         VALUES ({url}, {url}, {now}, {now}, {now})
+        "INSERT INTO feeds (url, title, next_fetch_at)
+         VALUES ({url}, {url}, {now})
          ON CONFLICT (url) DO NOTHING
          RETURNING id"
     )
@@ -246,7 +246,6 @@ pub enum Filing<'a> {
 /// deadlock; PostgreSQL then aborts one, and a change it aborts runs again.
 pub async fn change(user_id: i64, feed_id: i64, retitle: Retitle<'_>, change: &Change<'_>) -> laravel::Result<bool> {
     db::transaction_with_attempts(DEADLOCK_ATTEMPTS, async |_| {
-        let now = laravel::now().timestamp();
         let subscribed = db::query!(
             "SELECT feed_id FROM subscriptions WHERE user_id = {user_id} AND feed_id = {feed_id} FOR UPDATE"
         )
@@ -258,7 +257,7 @@ pub async fn change(user_id: i64, feed_id: i64, retitle: Retitle<'_>, change: &C
 
         if let Some(name) = change.leave.map(FolderName::as_str) {
             db::query!(
-                "UPDATE subscriptions s SET folder_id = NULL, updated_at = {now}
+                "UPDATE subscriptions s SET folder_id = NULL
                  FROM folders fo
                  WHERE s.user_id = {user_id} AND s.feed_id = {feed_id}
                    AND fo.id = s.folder_id AND fo.name = {name}"
@@ -277,7 +276,7 @@ pub async fn change(user_id: i64, feed_id: i64, retitle: Retitle<'_>, change: &C
             Retitle::Own(title) => Some(title.as_str()),
         };
         db::query!(
-            "UPDATE subscriptions SET title = {title}, updated_at = {now}
+            "UPDATE subscriptions SET title = {title}
              WHERE user_id = {user_id} AND feed_id = {feed_id}"
         )
         .update()
@@ -289,10 +288,8 @@ pub async fn change(user_id: i64, feed_id: i64, retitle: Retitle<'_>, change: &C
 }
 
 async fn file(user_id: i64, feed_id: i64, folder_id: Option<i64>) -> laravel::Result<()> {
-    let now = laravel::now().timestamp();
-
     db::query!(
-        "UPDATE subscriptions SET folder_id = {folder_id}, updated_at = {now}
+        "UPDATE subscriptions SET folder_id = {folder_id}
          WHERE user_id = {user_id} AND feed_id = {feed_id}"
     )
     .update()

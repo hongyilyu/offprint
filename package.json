@@ -3,7 +3,7 @@
     "type": "module",
     "scripts": {
         "dev": "concurrently --kill-others --names server,reader --prefix-colors blue,magenta \"npm run dev:server\" \"npm run dev:reader\"",
-        "dev:server": "nodemon --watch src --watch database/migrations --watch database/schema --watch Cargo.toml --watch Cargo.lock --watch .env --watch dist/shell --ext rs,sql,toml,lock,env,html --delay 300ms --signal SIGTERM --exec \"cargo run\"",
+        "dev:server": "nodemon --watch src --watch database/migrations --watch Cargo.toml --watch Cargo.lock --watch .env --watch dist/shell --ext rs,toml,lock,env,html --delay 300ms --signal SIGTERM --exec \"cargo run\"",
         "dev:reader": "vp build --watch",
         "build": "vp build",
         "types:check": "tsc --noEmit",

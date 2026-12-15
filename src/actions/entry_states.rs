@@ -25,23 +25,15 @@ pub async fn change(user_id: i64, entry_ids: &[i64], change: StateChange) -> lar
         return Ok(());
     }
 
-    let now = laravel::now().timestamp();
-
     db::query!(
-        "INSERT INTO entry_states (user_id, entry_id, is_read, is_starred, starred_at, updated_at)
-         SELECT user_id, id, COALESCE({change.read}::boolean, is_read), COALESCE({change.starred}::boolean, is_starred),
-                CASE WHEN {change.starred}::boolean THEN {now} END, {now}
+        "INSERT INTO entry_states (user_id, entry_id, is_read, is_starred)
+         SELECT user_id, id, COALESCE({change.read}::boolean, is_read), COALESCE({change.starred}::boolean, is_starred)
          FROM account_entries
          WHERE user_id = {user_id} AND id IN ({...entry_ids})
          ORDER BY id
          ON CONFLICT (user_id, entry_id) DO UPDATE SET
              is_read = COALESCE({change.read}::boolean, entry_states.is_read),
-             is_starred = COALESCE({change.starred}::boolean, entry_states.is_starred),
-             starred_at = CASE
-                 WHEN {change.starred}::boolean IS NULL THEN entry_states.starred_at
-                 WHEN {change.starred}::boolean THEN COALESCE(entry_states.starred_at, EXCLUDED.starred_at)
-             END,
-             updated_at = EXCLUDED.updated_at"
+             is_starred = COALESCE({change.starred}::boolean, entry_states.is_starred)"
     )
     .insert()
     .await?;
@@ -57,11 +49,10 @@ pub async fn mark_read(user_id: i64, selection: &Selection, cutoff: Timestamp) -
         Scope::Feed(feed_id) => (Some(*feed_id), None),
         Scope::Folder(name) => (None, Some(name.as_str())),
     };
-    let now = laravel::now().timestamp();
 
     db::query!(
-        "INSERT INTO entry_states (user_id, entry_id, is_read, is_starred, updated_at)
-         SELECT user_id, id, true, is_starred, {now}
+        "INSERT INTO entry_states (user_id, entry_id, is_read, is_starred)
+         SELECT user_id, id, true, is_starred
          FROM account_entries
          WHERE user_id = {user_id}
            AND NOT is_read
@@ -71,7 +62,7 @@ pub async fn mark_read(user_id: i64, selection: &Selection, cutoff: Timestamp) -
            AND ({folder}::text IS NULL OR folder = {folder})
            AND (NOT {selection.starred} OR is_starred)
          ORDER BY id
-         ON CONFLICT (user_id, entry_id) DO UPDATE SET is_read = true, updated_at = EXCLUDED.updated_at"
+         ON CONFLICT (user_id, entry_id) DO UPDATE SET is_read = true"
     )
     .insert()
     .await?;

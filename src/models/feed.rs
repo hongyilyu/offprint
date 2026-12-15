@@ -24,8 +24,6 @@ pub struct Feed {
     /// When a reader pressed "Fetch now" for a refresh that hasn't ended yet. A refresh clears it as it ends,
     /// and while it's set the next tick refreshes the feed.
     pub refresh_requested_at: Option<Timestamp>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
 }
 
 impl Feed {

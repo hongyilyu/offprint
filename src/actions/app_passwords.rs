@@ -1,6 +1,5 @@
 use laravel::db::{self, col};
 use laravel::model::create;
-use laravel::prelude::*;
 use laravel::str;
 use sha2::{Digest, Sha256};
 
@@ -46,20 +45,12 @@ pub async fn sign_in(email: &str, secret: &str) -> laravel::Result<Option<String
     Ok(found.then(|| auth_token(secret)))
 }
 
-/// Find the account an auth token belongs to, recording its app password's use at most once an hour.
 pub async fn user_for_token(token: &str) -> laravel::Result<Option<User>> {
     let token_hash = digest(token);
 
     let Some(app_password) = AppPassword::first_where(AppPassword::token_hash.eq(token_hash)).await? else {
         return Ok(None);
     };
-
-    let now = laravel::now().timestamp();
-    if app_password.last_used_at.is_none_or(|at| at < now - 1.hour()) {
-        db::query!("UPDATE app_passwords SET last_used_at = {now} WHERE id = {app_password.id}")
-            .update()
-            .await?;
-    }
 
     User::find(app_password.user_id).await
 }

@@ -164,28 +164,6 @@ async fn fetch_now_on_a_failing_feed_keeps_its_backoff(app: Application) -> lara
     Ok(())
 }
 
-#[laravel::test]
-async fn fetch_now_isnt_held_off_by_a_write_that_isnt_a_refresh(app: Application) -> laravel::Result<()> {
-    app.freeze_second();
-    let library = library().await;
-    let (now, earlier) = (laravel::now().timestamp(), laravel::now().timestamp() - 2.hours());
-    db::query!(
-        "UPDATE feeds SET last_fetched_at = {earlier}, title = 'Fixed', updated_at = {now}
-         WHERE id = {library.blog.id}"
-    )
-    .update()
-    .await?;
-    let _parser = parser();
-    let http = client::fake().with("example.org/feed.xml", rss(&[("a", "A")]));
-
-    fetch_now(&app, &library.alice, library.blog.id)
-        .await
-        .assert_redirect_back_without_errors();
-    http.assert_sent_count(1);
-
-    Ok(())
-}
-
 /// The test session takes the poller's lock as another process would. The request's own attempt runs on
 /// a connection of its own, so it finds the lock taken rather than waiting for the test's one connection.
 /// The press is admitted before anything runs, so a second press in the same minute waits.

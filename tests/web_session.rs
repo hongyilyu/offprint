@@ -13,8 +13,7 @@ const NO_MATCH: &str = "These credentials do not match our records.";
 
 #[laravel::test]
 async fn the_account_password_signs_the_browser_in_and_out(app: Application) -> laravel::Result<()> {
-    let user =
-        create!(User::factory() { name: "Alice", email: "alice@example.org", password: "browser password" }).await?;
+    let user = create!(User::factory() { email: "alice@example.org", password: "browser password" }).await?;
 
     let signed_in = browser_sign_in(&app, "  Alice@Example.org ", "browser password").await;
     signed_in.assert_authenticated_as(&user);
