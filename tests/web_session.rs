@@ -175,9 +175,10 @@ async fn a_cross_site_write_needs_the_xsrf_token_from_the_cookie(app: Applicatio
 async fn signing_in_as_another_account_signs_the_first_one_out(app: Application) -> laravel::Result<()> {
     let alice = create!(User::factory() { email: "alice@example.org", password: "alice password" }).await?;
     let bob = create!(User::factory() { email: "bob@example.org", password: "bob password" }).await?;
+    // Inertia's form sends a checked box as "on".
     let as_alice = inertia_form(
         app.post("/app/login"),
-        json!({ "email": "alice@example.org", "password": "alice password", "remember": true }),
+        json!({ "email": "alice@example.org", "password": "alice password", "remember": "on" }),
     )
     .await;
     as_alice.assert_authenticated_as(&alice);
