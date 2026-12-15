@@ -50,14 +50,10 @@ fn unwrapped(cleaned: &str, base: &Url) -> Option<String> {
     const OPEN: &str = "<iframe";
     const CLOSE: &str = "</iframe>";
     let mut unwrapped = String::new();
-    let (mut copied, mut from) = (0, 0);
-    while let Some(found) = cleaned[from..].find(OPEN) {
-        let at = from + found;
+    let mut copied = 0;
+    while let Some(found) = cleaned[copied..].find(OPEN) {
+        let at = copied + found;
         let rest = &cleaned[at..];
-        if !rest[OPEN.len()..].starts_with([' ', '>']) {
-            from = at + 1;
-            continue;
-        }
         let held = at + rest.find('>').map_or(rest.len(), |gt| gt + 1);
         let end = cleaned[held..].find(CLOSE).map_or(cleaned.len(), |end| held + end);
 
@@ -68,7 +64,6 @@ fn unwrapped(cleaned: &str, base: &Url) -> Option<String> {
         }
         unwrapped.push_str(&cleaned[held..end]);
         copied = (end + CLOSE.len()).min(cleaned.len());
-        from = copied;
     }
     if copied == 0 {
         return None;

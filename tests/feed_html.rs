@@ -191,6 +191,7 @@ fn an_entry_over_a_mebibyte_is_dropped_and_a_long_one_stays_whole() {
     let body = format!(
         r#"<rss version="2.0"><channel><title>t</title><link>https://long.example.org/</link>
         <item><guid>body</guid><title>Huge</title><description><![CDATA[<p>{huge}</p>]]></description></item>
+        <item><guid>{huge}</guid><title>Key</title></item>
         <item><guid>title</guid><title>{huge}</title></item>
         <item><guid>author</guid><title>Byline</title><author>{huge}</author></item>
         <item><guid>link</guid><title>Link</title><link>https://long.example.org/{huge}</link></item>

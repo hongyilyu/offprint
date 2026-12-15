@@ -6,14 +6,11 @@ use std::borrow::Cow;
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
 
-const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
-
 /// The body as feed-rs should read it: an XML document with its Atom xhtml constructs escaped as
-/// `escaped` says, and anything else as it came. feed-rs reads a document in the encoding it declares,
-/// else as UTF-8.
+/// `escaped` says, and anything else as it came. Like feed-rs, it takes a body for XML when a `<`
+/// comes before any `{`. feed-rs reads a document in the encoding it declares, else as UTF-8.
 pub fn body(body: &[u8]) -> Cow<'_, [u8]> {
-    let unmarked = body.strip_prefix(BYTE_ORDER_MARK).unwrap_or(body);
-    match trim_start(unmarked).first() {
+    match body.iter().find(|byte| matches!(byte, b'<' | b'{')) {
         Some(b'<') => escaped(body).map_or(Cow::Borrowed(body), Cow::Owned),
         _ => Cow::Borrowed(body),
     }
@@ -38,7 +35,8 @@ fn escaped(xml: &[u8]) -> Option<Vec<u8>> {
     config.trim_markup_names_in_closing_tags = true;
     config.allow_dangling_amp = true;
 
-    let mut edits = Edits::of(xml);
+    let mut output = Vec::new();
+    let mut copied = 0;
     let mut xhtml: Option<Xhtml> = None;
     let mut start = 0;
     loop {
@@ -47,7 +45,9 @@ fn escaped(xml: &[u8]) -> Option<Vec<u8>> {
         match event {
             Ok(Event::Text(_) | Event::GeneralRef(_) | Event::Start(_) | Event::End(_)) if xhtml.is_some() => {
                 for ampersand in (start..end).filter(|at| xml[*at] == b'&') {
-                    edits.escape(ampersand);
+                    output.extend_from_slice(&xml[copied..ampersand]);
+                    output.extend_from_slice(b"&amp;");
+                    copied = ampersand + 1;
                 }
             }
             Ok(Event::Eof) => break,
@@ -60,7 +60,10 @@ fn escaped(xml: &[u8]) -> Option<Vec<u8>> {
         start = end;
     }
 
-    edits.finish()
+    (copied > 0).then(|| {
+        output.extend_from_slice(&xml[copied..]);
+        output
+    })
 }
 
 /// The Atom text construct of `type="xhtml"` a reading is inside: its element's name, and how many
@@ -98,47 +101,4 @@ impl Xhtml {
             (None, _) => None,
         }
     }
-}
-
-/// A copy of a document, made only once something in it changes.
-struct Edits<'a> {
-    input: &'a [u8],
-    output: Vec<u8>,
-    copied: usize,
-}
-
-impl<'a> Edits<'a> {
-    fn of(input: &'a [u8]) -> Self {
-        Self {
-            input,
-            output: Vec::new(),
-            copied: 0,
-        }
-    }
-
-    /// Write `&amp;` in place of the `&` at `at`, which follows every one escaped so far.
-    fn escape(&mut self, at: usize) {
-        self.output.extend_from_slice(&self.input[self.copied..at]);
-        self.output.extend_from_slice(b"&amp;");
-        self.copied = at + 1;
-    }
-
-    /// The edited document, or `None` when nothing changed.
-    fn finish(mut self) -> Option<Vec<u8>> {
-        if self.copied == 0 {
-            return None;
-        }
-        self.output.extend_from_slice(&self.input[self.copied..]);
-
-        Some(self.output)
-    }
-}
-
-fn trim_start(bytes: &[u8]) -> &[u8] {
-    let start = bytes
-        .iter()
-        .position(|byte| !byte.is_ascii_whitespace())
-        .unwrap_or(bytes.len());
-
-    &bytes[start..]
 }

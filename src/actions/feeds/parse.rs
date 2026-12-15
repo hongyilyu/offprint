@@ -166,11 +166,10 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
     );
     let enclosures = enclosures(&entry, fetched_from, feed_type);
     // An item with no page of its own, as some podcasts' older episodes, opens its first file.
-    let url = page.clone().or_else(|| {
-        enclosures
-            .first()
-            .and_then(|enclosure| Url::parse(&enclosure.href).ok())
-    });
+    let url = page
+        .as_ref()
+        .map(Url::to_string)
+        .or_else(|| enclosures.first().map(|file| file.href.clone()));
     let content_base = page.unwrap_or_else(|| site.clone());
     let content_html = body(&entry, *rss)
         .map(|(body, is_html)| {
@@ -191,7 +190,7 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
     ParsedEntry {
         source_item_key,
         author: author(&entry, feed_type, authors),
-        url: url.map(String::from),
+        url,
         title: entry.title.map(|title| plain_text(&title, *rss)).unwrap_or_default(),
         content_html,
         published_at,
@@ -309,9 +308,11 @@ fn key(entry: &model::Entry, feed_url: &Url, rss: bool) -> String {
 /// An entry's byline: its own author's, else the feed's. Atom says an entry without an author has
 /// the feed's (RFC 4287 §4.2.1), and podcast apps read an RSS channel's `<itunes:author>` the same way.
 fn author(entry: &model::Entry, feed_type: &FeedType, feed_authors: &[Person]) -> Option<String> {
-    let named = |people: &[Person]| people.iter().find_map(|person| byline(person, feed_type));
-
-    named(&entry.authors).or_else(|| named(feed_authors))
+    entry
+        .authors
+        .iter()
+        .chain(feed_authors)
+        .find_map(|person| byline(person, feed_type))
 }
 
 /// The name to show for a person. feed-rs files an RSS `<author>` as a person named "author" whose

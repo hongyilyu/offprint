@@ -161,8 +161,8 @@ Each minute that refreshes at least one feed logs one `info` line, such as `Poll
 
 ## Known limitations
 
-- A feed encoded in UTF-16 or ISO-2022-JP fails with "the response isn't a feed", whatever its declaration says. UTF-8 reads. The encodings that keep ASCII as is, such as Shift_JIS, EUC-JP and windows-1252, read when the feed's XML declaration names them, not when only its `Content-Type` does.
-- On an IPv6-only host that reaches IPv4 through NAT64, a feed served only over IPv4 can't be fetched.
+- A feed encoded in UTF-16 or ISO-2022-JP fails with "the response isn't a feed", whatever its declaration says. UTF-8 reads. The encodings that keep ASCII as is, such as Shift_JIS, EUC-JP and windows-1252, read when the feed's XML declaration names them. When only its `Content-Type` does, the feed is read as UTF-8: it fails with "the response isn't a feed", or, when only its titles hold a non-ASCII letter, loses those titles.
+- On a host with no IPv4 address of its own, whose resolver answers for IPv4-only sites inside `64:ff9b::/96` (DNS64 with NAT64's well-known prefix), a feed served only over IPv4 can't be fetched.
 - Newsboat never marks a cached article unread again when another client does, and it doesn't show server-side stars in its flags. Starred articles appear in its Starred feed.
 - Newsboat reads only the first page of each feed (`freshrss-min-items`, 20 by default), so older unread articles may be missing there.
 - Newsboat marks a feed read up to the moment the server gets the request, so an article that arrived after Newsboat's last reload is marked read unseen. Reload before you mark a feed read.

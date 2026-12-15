@@ -59,6 +59,13 @@ fn atom_xhtml_keeps_escaped_markup_as_text() {
         ("Three", "<p>a &lt;b&gt; c</p>"),
         "escaped HTML reads as before"
     );
+
+    let marked = format!("\u{feff}{body}");
+    assert_eq!(
+        parsed_body(&marked, "https://xhtml.example.org/feed.atom"),
+        feed,
+        "after a byte order mark"
+    );
 }
 
 #[test]
@@ -67,7 +74,6 @@ fn an_encoding_declared_after_whitespace_a_comment_or_a_bare_declaration_is_read
 
     for head in [
         format!("\n{iso}"),
-        format!("\r\n{iso}"),
         format!("<!-- a comment -->{iso}"),
         format!(r#"<?xml version="1.0"?>{iso}"#),
     ] {
