@@ -63,12 +63,16 @@ export function Articles({
                     </p>
                 ) : (
                     <InfiniteScroll
-                        // The All/Unread visit keeps component state so focus stays on its control. The key
-                        // makes the list start again.
-                        key={show}
+                        // Some visits bring a new first page while the page keeps its state: the All/Unread
+                        // control, which keeps focus that way, and a dialog's refused write. `as_of` changes
+                        // with every new first page, so this key makes the list start again from it.
+                        key={as_of}
                         data="articles"
                         manual
                         preserveUrl
+                        // A refused write leaves its errors on the page. A request that kept them would count
+                        // as failed, and the list would ask for the same page again.
+                        params={{ preserveErrors: false }}
                         next={({ loading, fetch, hasMore }) =>
                             hasMore && <OlderArticles loading={loading} onClick={fetch} />
                         }
