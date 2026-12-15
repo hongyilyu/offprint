@@ -8,7 +8,11 @@ use app::models::User;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-use support::{ReaderRequest, STARRED, State, entries, inertia_form, item_refs, library, sign_in, state};
+use support::{
+    ReaderRequest, STARRED, State, assert_refused, entries, inertia_form, item_refs, library, sign_in, state,
+};
+
+const NO_STREAM: &str = "Name one stream to mark read: a feed, a folder, the starred page, or all.";
 
 #[laravel::test]
 async fn an_article_is_marked_read_and_starred_on_the_page_it_was_changed_on(app: Application) {
@@ -177,10 +181,8 @@ async fn marking_read_names_one_stream_and_its_cutoff_or_is_refused(app: Applica
     mark_read(&app, &library.alice, json!({ "feed": library.blog.id }))
         .await
         .assert_redirect_back_with_errors(&["cutoff"]);
-    mark_read(&app, &library.alice, json!({ "folder": "..", "cutoff": cutoff }))
-        .await
-        .assert_redirect_back_with_errors(&["folder"])
-        .assert_invalid_messages(&[("folder", "A folder name can't be empty")]);
+    let refused = mark_read(&app, &library.alice, json!({ "folder": "..", "cutoff": cutoff })).await;
+    assert_refused(&refused, "folder", "A folder name can't be empty");
     for body in [
         json!({ "cutoff": cutoff }),
         json!({ "feed": null, "cutoff": cutoff }),
@@ -190,13 +192,7 @@ async fn marking_read_names_one_stream_and_its_cutoff_or_is_refused(app: Applica
         json!({ "feed": library.blog.id, "starred": true, "cutoff": cutoff }),
         json!({ "folder": "Tech", "all": true, "cutoff": cutoff }),
     ] {
-        mark_read(&app, &library.alice, body)
-            .await
-            .assert_redirect_back_with_errors(&["all"])
-            .assert_invalid_messages(&[(
-                "all",
-                "Name one stream to mark read: a feed, a folder, the starred page, or all.",
-            )]);
+        assert_refused(&mark_read(&app, &library.alice, body).await, "all", NO_STREAM);
     }
     assert_eq!(state(&library.alice, &library.items[0]).await, None);
 

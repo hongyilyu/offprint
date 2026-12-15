@@ -5,9 +5,10 @@ mod support;
 use app::actions::app_passwords;
 use app::models::User;
 use laravel::model::create;
-use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use support::{browser_sign_in, inertia_form, xsrf_token};
+use support::{assert_refused, browser_sign_in, inertia_form, xsrf_token};
+
+const NO_MATCH: &str = "These credentials do not match our records.";
 
 #[laravel::test]
 async fn the_account_password_signs_the_browser_in_and_out(app: Application) -> laravel::Result<()> {
@@ -117,15 +118,15 @@ async fn sign_in_allows_five_failures_a_minute_then_says_so_on_the_form(app: App
     let attempt = async |password: &str| sign_in_on_the_form(&app, "alice@example.org", password).await;
 
     for _ in 0..4 {
-        assert_refused_with(&attempt("wrong").await, "These credentials do not match our records.");
+        assert_refused(&attempt("wrong").await, "email", NO_MATCH);
     }
     attempt("browser password").await.assert_redirect_to("/app");
     for _ in 0..5 {
-        assert_refused_with(&attempt("wrong").await, "These credentials do not match our records.");
+        assert_refused(&attempt("wrong").await, "email", NO_MATCH);
     }
 
     let limited = attempt("browser password").await;
-    assert_refused_with(&limited, "Too Many Attempts.");
+    assert_refused(&limited, "email", "Too Many Attempts.");
     limited.assert_guest();
 
     Ok(())
@@ -234,11 +235,4 @@ async fn signing_in_as_another_account_signs_the_first_one_out(app: Application)
 /// A sign-in from the sign-in page.
 fn sign_in_on_the_form(app: &Application, email: &str, password: &str) -> laravel::testing::TestRequest {
     inertia_form(app.post("/app/login"), json!({ "email": email, "password": password })).from("/app/login")
-}
-
-/// A sign-in refused on the form, with `message` under its email field.
-fn assert_refused_with(response: &TestResponse, message: &str) {
-    response
-        .assert_redirect_back_with_errors(&["email"])
-        .assert_invalid_messages(&[("email", message)]);
 }
