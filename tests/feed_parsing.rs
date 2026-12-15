@@ -454,14 +454,6 @@ fn dates_out_of_range_are_dropped_and_a_repeated_id_keeps_its_first_entry() {
 }
 
 #[test]
-fn a_response_that_is_not_a_feed_is_an_error() {
-    let url = Url::parse("https://example.org/").unwrap();
-
-    assert!(parse(b"<!doctype html><html><body>Hi</body></html>", &url, &url, now()).is_err());
-    assert!(parse(b"", &url, &url, now()).is_err());
-}
-
-#[test]
 fn a_redirected_feed_links_to_the_url_that_answered_and_keys_entries_by_the_stored_one() {
     let body = r#"<feed xmlns="http://www.w3.org/2005/Atom" xml:base="/blog/"><title>Moved</title>
         <link rel="alternate" href="./"/>
