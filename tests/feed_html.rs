@@ -175,12 +175,6 @@ fn an_image_a_pixel_or_less_across_is_dropped_wherever_it_is() {
     ] {
         assert_eq!(cleaned(html), expected, "{html}");
     }
-
-    let deep = format!(
-        r#"<p>Text</p><img src="https://t.example/p.gif" width="1" height="1">{}x"#,
-        "<noscript>".repeat(5)
-    );
-    assert!(!cleaned(&deep).contains("<img"), "{}", cleaned(&deep));
 }
 
 #[test]

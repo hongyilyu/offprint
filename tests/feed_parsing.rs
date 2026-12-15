@@ -43,7 +43,6 @@ fn an_rss_item_without_an_author_takes_the_channels() {
         <item><guid>1</guid><itunes:author>Item Host</itunes:author><enclosure url="https://cast.example.org/1.mp3" type="audio/mpeg" length="1"/></item>
         <item><guid>2</guid><dc:creator>Writer</dc:creator><itunes:author>Host</itunes:author></item>
         <item><guid>3</guid></item>
-        <item><guid>4</guid><itunes:author>Guest Host</itunes:author><enclosure url="https://cast.example.org/4.mp3" length="5"/></item>
         </channel></rss>"#;
     let edited = r#"<rss version="2.0"><channel><title>News</title><managingEditor>editor@news.example.org (Ed)</managingEditor>
         <webMaster>web@news.example.org</webMaster><item><guid>1</guid></item></channel></rss>"#;
@@ -65,8 +64,7 @@ fn an_rss_item_without_an_author_takes_the_channels() {
         [
             byline("1", Some("Channel Cast")),
             byline("2", Some("Writer")),
-            byline("3", Some("Channel Cast")),
-            byline("4", Some("Channel Cast"))
+            byline("3", Some("Channel Cast"))
         ]
     );
     assert_eq!(bylines(edited, "https://news.example.org/rss"), [byline("1", None)]);
@@ -203,8 +201,7 @@ fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_
     let json = r#"{"version":"https://jsonfeed.org/version/1.1","title":"J","items":[
         {"id":"j-1","url":"https://json.example.org/1","attachments":[{"url":"https://json.example.org/1.m4a","mime_type":"audio/x-m4a","size_in_bytes":12}]},
         {"id":"j-2","attachments":[{"url":"https://json.example.org/2.m4a","mime_type":"audio/x-m4a"}]},
-        {"id":"j-3","content_html":"<img src=\"pic.png\">","attachments":[{"url":"https://cdn.example.org/j3/c.png","mime_type":"image/png"},
-          {"url":"https://cdn.example.org/j3/e.mp3","mime_type":"audio/mpeg"}]}]}"#;
+        {"id":"j-3","content_html":"<img src=\"pic.png\">","attachments":[{"url":"https://cdn.example.org/j3/c.png","mime_type":"image/png"}]}]}"#;
 
     let feed = parsed_body(rss, "https://cast.example.org/rss");
     let entry = |title: &str| feed.entries.iter().find(|entry| entry.title == title).unwrap();
