@@ -33,7 +33,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 /// onto the name of another of its folders, is a bad request.
 pub async fn update(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let form = Form::of(&request);
-    let (Ok(Some(from)), Ok(Some(to))) = (label(form.first("s")), label(form.first("dest"))) else {
+    let (Some(from), Some(to)) = (form.first("s").and_then(label), form.first("dest").and_then(label)) else {
         return Err(laravel::abort(400));
     };
 
@@ -50,9 +50,7 @@ pub async fn update(Authenticated(user): Authenticated<User>, request: Request) 
 /// `+` or `%`: `News & Politics` decodes as `News `. So `s` must start with a literal `user/`, and it
 /// names one folder with the rest of the body, whatever that holds, and nothing in it is decoded.
 pub async fn destroy(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
-    let name = unencoded_stream(&request)
-        .and_then(|stream| label(Some(stream)).ok().flatten())
-        .or_abort(400)?;
+    let name = unencoded_stream(&request).and_then(label).or_abort(400)?;
     folders::delete(user.id, &name).await?;
 
     Ok(ok())

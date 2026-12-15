@@ -18,21 +18,9 @@ const LONG_ITEM_ID_PREFIX: &str = "tag:google.com,2005:reader/item/";
 /// The most entries one stream page holds. NetNewsWire asks for 1,000 ids at a time.
 const MAX_PAGE: usize = 1_000;
 
-/// A label stream whose name no folder can have.
-#[derive(Debug)]
-pub struct UnstorableLabel;
-
-/// The folder a label stream names: `Ok(None)` for no value or another kind of stream, and `Err` for a
-/// label whose name no folder can have (see `FolderName`).
-pub fn label(raw: Option<&str>) -> Result<Option<FolderName>, UnstorableLabel> {
-    let Some(raw) = raw else {
-        return Ok(None);
-    };
-    let Some(name) = raw.strip_prefix("user/-/label/") else {
-        return Ok(None);
-    };
-
-    FolderName::parse(name).map(Some).ok_or(UnstorableLabel)
+/// The folder a label stream names, or `None` for another kind of stream or a name no folder can have.
+pub fn label(raw: &str) -> Option<FolderName> {
+    FolderName::parse(raw.strip_prefix("user/-/label/")?)
 }
 
 /// The feed a `feed/<id>` stream names.
