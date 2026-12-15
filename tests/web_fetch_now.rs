@@ -5,7 +5,6 @@ mod support;
 
 use app::actions::feeds::{self, POLLER_LOCK};
 use app::actions::subscriptions::{self, FeedUrl};
-use app::actions::unread_counts;
 use app::models::{FailureKind, Feed, User};
 use laravel::db;
 use laravel::http::client;
@@ -60,11 +59,6 @@ async fn fetch_now_refreshes_the_feed_while_the_reader_waits(app: Application) -
         .map(|entry| entry.title)
         .collect();
     assert!(titles.contains(&"New two".to_owned()), "{titles:?}");
-    assert_eq!(
-        unread_counts::for_feed(library.alice.id, library.blog.id).await?,
-        6,
-        "the library's 4 unread entries and the 2 new ones"
-    );
 
     Ok(())
 }

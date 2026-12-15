@@ -50,12 +50,7 @@ pub async fn update(
     let title = input
         .title
         .present()
-        .map(|title| {
-            title
-                .as_deref()
-                .map(|title| subscription_title("title", title))
-                .transpose()
-        })
+        .map(|title| title.as_deref().map(subscription_title).transpose())
         .transpose()?;
     let retitle = match &title {
         Some(Some(title)) => Retitle::Own(title),
@@ -90,12 +85,12 @@ pub async fn destroy(
     Ok(redirect!(streams::index))
 }
 
-fn subscription_title(field: &str, raw: &str) -> laravel::Result<SubscriptionTitle> {
+fn subscription_title(raw: &str) -> laravel::Result<SubscriptionTitle> {
     SubscriptionTitle::parse(raw).ok_or_else(|| {
         let refused = format!(
             "A title can't be empty, and can have at most {} characters and no NUL character.",
             Subscription::MAX_TITLE_CHARS
         );
-        InvalidInput::new().with(field, refused).into()
+        InvalidInput::new().with("title", refused).into()
     })
 }
