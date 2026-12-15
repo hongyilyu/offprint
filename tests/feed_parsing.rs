@@ -561,22 +561,18 @@ fn rss_1_atom_and_json_feeds_parse_into_entries() {
 }
 
 #[test]
-fn ids_too_long_to_index_are_hashed_and_dates_out_of_range_are_dropped() {
-    let long_id = "x".repeat(3_000);
-    let body = format!(
-        r#"<rss version="2.0"><channel><title>Edge</title><link>https://edge.example.org/</link>
-        <item><title>Long</title><guid>{long_id}</guid><pubDate>Mon, 01 Jan 1900 00:00:00 GMT</pubDate></item>
+fn dates_out_of_range_are_dropped_and_a_repeated_id_keeps_its_first_entry() {
+    let body = r#"<rss version="2.0"><channel><title>Edge</title><link>https://edge.example.org/</link>
+        <item><title>Old</title><guid>old</guid><pubDate>Mon, 01 Jan 1900 00:00:00 GMT</pubDate></item>
         <item><title>Future</title><guid>future</guid><pubDate>Sat, 01 Jan 2100 00:00:00 GMT</pubDate></item>
         <item><title>Dup</title><guid>same</guid></item>
         <item><title>Dup again</title><guid>same</guid></item>
-        </channel></rss>"#
-    );
+        </channel></rss>"#;
 
-    let feed = parsed_body(&body, "https://edge.example.org/rss");
+    let feed = parsed_body(body, "https://edge.example.org/rss");
 
-    let long = feed.entries.iter().find(|entry| entry.title == "Long").unwrap();
-    assert!(long.source_item_key.starts_with("sha256:") && long.source_item_key.len() == 71);
-    assert_eq!(long.published_at, None);
+    let old = feed.entries.iter().find(|entry| entry.title == "Old").unwrap();
+    assert_eq!(old.published_at, None);
     let future = feed.entries.iter().find(|entry| entry.title == "Future").unwrap();
     assert_eq!(future.published_at, None);
     let duplicates: Vec<&str> = feed

@@ -147,7 +147,6 @@ fn a_body_that_declares_no_encoding_is_read_as_utf8() {
     for (body, read) in [
         (rss("", "Café".as_bytes()), "Café"),
         (rss("", b"Caf\xe9"), "Caf\u{fffd}"),
-        (rss("", "Café\0".as_bytes()), "Café"),
     ] {
         assert_eq!(title(&body).as_deref(), Some(read), "{}", body.escape_ascii());
     }

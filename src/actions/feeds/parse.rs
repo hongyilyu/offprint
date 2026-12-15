@@ -15,10 +15,6 @@ use super::html::{decoded, sanitize};
 use super::repair;
 use crate::models::Enclosure;
 
-/// The longest publisher id kept as is. Longer ones are hashed so they fit the unique btree index on
-/// `(feed_id, source_item_key)`, which refuses keys of more than about 2.7 KB.
-const MAX_KEY_BYTES: usize = 512;
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParsedFeed {
     pub title: Option<String>,
@@ -216,7 +212,7 @@ fn enclosures(entry: &model::Entry, base: &Url, feed_type: &FeedType) -> Vec<Enc
         .chain(links)
         .filter_map(|(href, media_type, length)| {
             let url = web_url(href, base)?;
-            let media_type = without_nul(media_type.as_deref().unwrap_or_default().trim());
+            let media_type = media_type.as_deref().unwrap_or_default().trim().to_owned();
             seen.insert(url.clone()).then(|| Enclosure {
                 media_type: if media_type.is_empty() && is_image(&url) {
                     "image".to_owned()
@@ -294,12 +290,12 @@ fn body(entry: &model::Entry, rss: bool) -> Option<(Cow<'_, str>, bool)> {
 /// Entries without an id that share a link, as a status page's updates do, are one entry: a key that
 /// also read the others would change whenever one of them came or went, storing each update twice.
 fn key(entry: &model::Entry, feed_url: &Url, rss: bool) -> String {
-    let id = without_nul(entry.id.trim());
+    let id = entry.id.trim();
     if !id.is_empty() {
-        return capped(id);
+        return id.to_owned();
     }
     if let Some(link) = page_link(&entry.links, feed_url) {
-        return capped(link.into());
+        return link.into();
     }
 
     let title = entry.title.as_ref().map_or("", |title| title.content.as_str());
@@ -320,14 +316,6 @@ fn key(entry: &model::Entry, feed_url: &Url, rss: bool) -> String {
     format!("sha256:{}", hex::encode(digest))
 }
 
-fn capped(key: String) -> String {
-    if key.len() <= MAX_KEY_BYTES {
-        return key;
-    }
-
-    format!("sha256:{}", hex::encode(Sha256::digest(&key)))
-}
-
 /// An entry's byline: its own author's, else the feed's. Atom says an entry without an author has
 /// the feed's (RFC 4287 §4.2.1), and podcast apps read an RSS channel's `<itunes:author>` the same way.
 /// Before an RSS channel's, an episode's own `<itunes:author>`: feed-rs files it as a media credit,
@@ -346,7 +334,9 @@ fn author(
             .media
             .iter()
             .flat_map(|media| &media.credits)
-            .find_map(|credit| Some(without_nul(credit.entity.trim())).filter(|name| !name.is_empty()))
+            .map(|credit| credit.entity.trim())
+            .find(|name| !name.is_empty())
+            .map(str::to_owned)
             .filter(|_| episode)
     };
     let inherited = || named(feed_authors);
@@ -372,7 +362,7 @@ fn byline(person: &Person, feed_type: &FeedType) -> Option<String> {
         (_, name, _) => name,
     };
 
-    Some(without_nul(name.trim())).filter(|name| !name.is_empty())
+    Some(name.trim().to_owned()).filter(|name| !name.is_empty())
 }
 
 /// The first link to a web page rather than to the feed itself, made absolute, if it's http or https.
@@ -454,7 +444,7 @@ fn plain_text(text: &Text, rss: bool) -> String {
         text.content.clone()
     };
 
-    without_nul(text.split_whitespace().collect::<Vec<_>>().join(" ").as_str())
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Whether text holds a character reference (`&amp;`, `&#8217;`, `&#x2019;`) or an end tag (`</b>`).
@@ -473,8 +463,4 @@ fn reads_as_html(text: &str) -> bool {
 /// It reads the type through `Display` because feed-rs doesn't export the media type it stores.
 fn is_html(media_type: &impl fmt::Display) -> bool {
     media_type.to_string().contains("html")
-}
-
-fn without_nul(text: &str) -> String {
-    text.replace('\0', "")
 }
