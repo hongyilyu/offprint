@@ -1,10 +1,13 @@
 //! The web reader's pages: the document Inertia renders each into, its built assets, and the headers on every
 //! answer. These tests need `npm run build` to have run.
 
+mod support;
+
 use app::models::{Feed, Folder, Subscription, User};
 use laravel::model::create;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
+use support::visit;
 
 const POLICY: &str = "default-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; \
      form-action 'self'; frame-ancestors 'none'";
@@ -144,14 +147,6 @@ async fn a_visit_from_an_earlier_build_reloads_the_whole_page(app: Application) 
     assert_reader_headers(&stale, "an earlier build");
 
     Ok(())
-}
-
-/// A visit as Inertia's client makes it, from a page of the build `version`.
-fn visit(app: &Application, path: &str, version: &str) -> laravel::testing::TestRequest {
-    app.get(path)
-        .header("x-inertia", "true")
-        .header("x-inertia-version", version)
-        .header("x-requested-with", "XMLHttpRequest")
 }
 
 fn assert_reader_headers(response: &TestResponse, context: &str) {

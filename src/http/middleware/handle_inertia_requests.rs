@@ -41,7 +41,7 @@ impl inertia::Middleware for HandleInertiaRequests {
         let user: Option<User> = request.user().await?;
 
         Ok(props! {
-            user => user.as_ref().map(|user| json!({ "email": user.email })),
+            user => user.as_ref().map(|user| json!({ "id": user.id, "email": user.email })),
             if let Some(user) = user {
                 library => inertia::lazy(move || library::for_user(user.id)),
             }

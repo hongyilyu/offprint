@@ -1,4 +1,5 @@
-//! Every write the reader makes is behind the browser's sign-in and its CSRF protection.
+//! Every write the reader makes is behind the browser's sign-in, its CSRF protection and the account its tab
+//! was drawn for.
 
 mod support;
 
@@ -6,7 +7,7 @@ use app::models::Feed;
 use laravel::http::client;
 use laravel::testing::TestRequest;
 use laravel::testing::prelude::*;
-use support::{Library, inertia_form, library, state};
+use support::{Library, inertia_form, library, state, visit};
 
 /// Each of the reader's writes on Alice's library, as its page sends it.
 fn writes(app: &Application, library: &Library) -> Vec<TestRequest> {
@@ -81,4 +82,44 @@ async fn a_cross_site_write_without_the_xsrf_token_is_refused(app: Application) 
     }
     http.assert_nothing_sent();
     assert_unchanged(&app, &library).await;
+}
+
+/// Bob has signed in on the browser since Alice's tab was drawn: the tab's visits and writes load `/app` afresh
+/// instead of running.
+#[laravel::test]
+async fn a_tab_drawn_for_another_account_is_sent_to_the_reader_and_nothing_changes(app: Application) {
+    let library = library().await;
+    let alice = &library.alice;
+    let http = client::fake().with("*", "");
+    let drawn_for = |request: TestRequest, account: i64| {
+        request
+            .acting_as(alice)
+            .header("x-offprint-account", account.to_string())
+    };
+
+    for write in writes(&app, &library) {
+        drawn_for(write, library.bob.id)
+            .await
+            .assert_status(409)
+            .assert_header("x-inertia-location", "/app");
+    }
+    http.assert_nothing_sent();
+    assert_unchanged(&app, &library).await;
+
+    let version = app
+        .get("/app")
+        .acting_as(alice)
+        .await
+        .assert_inertia()
+        .page()
+        .version
+        .clone();
+    drawn_for(visit(&app, "/app/starred", &version), library.bob.id)
+        .await
+        .assert_status(409)
+        .assert_header("x-inertia-location", "/app");
+    drawn_for(visit(&app, "/app/starred", &version), alice.id)
+        .await
+        .assert_inertia()
+        .component("stream");
 }
