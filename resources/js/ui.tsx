@@ -1,7 +1,6 @@
-import { Autocomplete } from '@base-ui/react/autocomplete';
 import { Dialog } from '@base-ui/react/dialog';
 import { Link } from '@inertiajs/react';
-import { type ComponentProps, type ReactNode, type RefObject, useState } from 'react';
+import { type ComponentProps, type ReactNode, type RefObject, useId } from 'react';
 
 const CONTROL =
     'inline-flex h-8 shrink-0 items-center justify-center rounded-md px-3 text-[13px] font-medium whitespace-nowrap aria-disabled:pointer-events-none aria-disabled:opacity-45';
@@ -108,40 +107,24 @@ export function FolderInput({
     onChange: (value: string) => void;
     invalid: boolean;
 }) {
-    const [open, setOpen] = useState(false);
-    const { contains } = Autocomplete.useFilter();
-    // With nothing but the typed name to suggest there is no list to show, and an open list covers the form's
-    // buttons and hides the rest of the form from assistive technology.
-    const suggests = folders.some((folder) => contains(folder, value.trim()) && folder !== value.trim());
+    const list = useId();
 
     return (
-        <Autocomplete.Root
-            items={folders}
-            value={value}
-            onValueChange={onChange}
-            open={open && suggests}
-            onOpenChange={setOpen}
-            openOnInputClick
-        >
-            <Autocomplete.Input placeholder="No folder" aria-invalid={invalid} className={FIELD} />
-            <Autocomplete.Portal>
-                <Autocomplete.Positioner sideOffset={4} className="z-10 outline-hidden">
-                    <Autocomplete.Popup className="w-(--anchor-width) rounded-md border border-rule bg-surface font-ui text-[14px] text-ink shadow-[0_8px_24px_rgb(0_0_0/0.16)]">
-                        <Autocomplete.List className="max-h-60 overflow-y-auto py-1">
-                            {(folder: string) => (
-                                <Autocomplete.Item
-                                    key={folder}
-                                    value={folder}
-                                    className="cursor-default truncate px-2.5 py-1.5 select-none data-highlighted:bg-selected"
-                                >
-                                    {folder}
-                                </Autocomplete.Item>
-                            )}
-                        </Autocomplete.List>
-                    </Autocomplete.Popup>
-                </Autocomplete.Positioner>
-            </Autocomplete.Portal>
-        </Autocomplete.Root>
+        <>
+            <input
+                list={list}
+                value={value}
+                placeholder="No folder"
+                aria-invalid={invalid}
+                onChange={(event) => onChange(event.currentTarget.value)}
+                className={FIELD}
+            />
+            <datalist id={list}>
+                {folders.map((folder) => (
+                    <option key={folder} value={folder} />
+                ))}
+            </datalist>
+        </>
     );
 }
 
