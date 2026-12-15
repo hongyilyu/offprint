@@ -28,7 +28,7 @@ docker run -d --name offprint-db --network offprint --env-file postgres.env --re
 docker exec offprint-db pg_isready -h 127.0.0.1 -U postgres   # repeat until it accepts connections
 docker run --rm --network offprint --env-file offprint.env offprint /app/offprint migrate --force
 docker run -d --name offprint --network offprint --env-file offprint.env --restart unless-stopped \
-    --stop-timeout 30 -p 127.0.0.1:8000:8000 offprint
+    -p 127.0.0.1:8000:8000 offprint
 ```
 
 Both containers start again after a reboot. `docker logs offprint` shows the server's log.
@@ -62,7 +62,7 @@ cd ~/offprint
 docker run --rm --network offprint --env-file offprint.env offprint /app/offprint migrate --force
 docker stop offprint && docker rm offprint
 docker run -d --name offprint --network offprint --env-file offprint.env --restart unless-stopped \
-    --stop-timeout 30 -p 127.0.0.1:8000:8000 offprint
+    -p 127.0.0.1:8000:8000 offprint
 ```
 
 ## Accounts
@@ -123,11 +123,10 @@ offprint reads its settings from environment variables, or from a `.env` file in
 | `APP_NAME` | The name the web reader's page titles end with, as in `Starred · offprint`. It also names the session cookie and the cache prefix, so renaming it signs out every browser not kept signed in and starts the sign-in attempt counts over. `.env.example` sets `offprint`. | `Laravel` | `offprint` |
 | `SESSION_LIFETIME` | Minutes an idle browser session lasts. "Keep me signed in" outlasts it, until the account signs out in any browser. | `120` | |
 | `LOG_LEVEL`, `LOG_FORMAT` | Log level, such as `info` or `info,app=debug`, and `text` or `json`. Logs go to standard error. | `info`, `text` | |
-| `SERVER_SHUTDOWN_TIMEOUT` | Seconds in-flight requests get to finish after `SIGTERM`. | `20` | |
 
 ## Deploying to Railway
 
-The repository's `railway.json` builds the Dockerfile, runs `/app/offprint migrate --force` before each deploy, checks `/up`, keeps one replica with App Sleeping off, and gives a replaced deployment up to 30 seconds after `SIGTERM` before Railway kills it, longer than `SERVER_SHUTDOWN_TIMEOUT`, 20 seconds by default.
+The repository's `railway.json` builds the Dockerfile, runs `/app/offprint migrate --force` before each deploy, checks `/up`, and keeps one replica with App Sleeping off.
 
 1. Create a project with a PostgreSQL service (version 15 or later) and a service deployed from this repository.
 2. On the offprint service, set `PORT` to `8080`, then generate a public domain for the service with target port 8080. offprint listens on `PORT`.
