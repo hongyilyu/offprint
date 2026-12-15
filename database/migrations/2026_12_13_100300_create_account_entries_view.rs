@@ -7,7 +7,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query(
         "CREATE VIEW account_entries AS
          SELECT s.user_id, e.id, e.feed_id, e.url, e.title, e.author, e.content_html, e.published_at,
-                e.first_seen_at, e.enclosures, COALESCE(s.title, f.title) AS feed_title, f.site_url,
+                e.first_seen_at, e.enclosures, COALESCE(s.title, f.title) AS feed_title,
                 fo.name AS folder, COALESCE(st.is_read, false) AS is_read,
                 COALESCE(st.is_starred, false) AS is_starred
          FROM subscriptions s
