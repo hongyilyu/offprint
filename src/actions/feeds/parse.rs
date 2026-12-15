@@ -26,11 +26,6 @@ const MAX_ENCLOSURES: usize = 8;
 /// The longest media type kept: RFC 6838 caps a type and its subtype at 127 characters each.
 const MAX_MEDIA_TYPE_CHARS: usize = 255;
 
-/// The most entries one refresh keeps, the newest: over four times the most a real feed on record
-/// lists, BBC In Our Time's 1,129. A feed that mints new ids on every fetch then adds at most this many
-/// rows a refresh.
-const MAX_ENTRIES: usize = 5_000;
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParsedFeed {
     pub title: Option<String>,
@@ -101,7 +96,6 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
     // Feeds list newest first, so undated entries keep that order reversed...
     entries.reverse();
     entries.sort_by_key(|entry| entry.published_at);
-    entries.drain(..entries.len().saturating_sub(MAX_ENTRIES));
 
     Ok(ParsedFeed {
         title: feed

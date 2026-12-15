@@ -631,37 +631,6 @@ fn a_site_link_longer_than_a_feed_url_may_be_is_not_kept() {
 }
 
 #[test]
-fn a_refresh_keeps_the_newest_5000_entries_in_whatever_order_a_document_lists_them() {
-    let dated = |n: u32| {
-        let at = Timestamp::UNIX_EPOCH + (1_700_000_000 + i64::from(n) * 60).seconds();
-        format!(
-            "<item><guid>{n}</guid><title>{n}</title><pubDate>{}</pubDate></item>",
-            at.strftime("%a, %d %b %Y %H:%M:%S +0000")
-        )
-    };
-    let oldest_first: String = (0..6_000).map(dated).collect();
-    let undated: String = (0..5_001)
-        .map(|n| format!("<item><guid>{n}</guid><title>{n}</title></item>"))
-        .collect();
-    let body = |items: &str| format!(r#"<rss version="2.0"><channel><title>Flood</title>{items}</channel></rss>"#);
-    let keys = |items: &str| -> Vec<String> {
-        parsed_body(&body(items), "https://flood.example.org/rss")
-            .entries
-            .into_iter()
-            .map(|entry| entry.source_item_key)
-            .collect()
-    };
-
-    let dated_keys = keys(&oldest_first);
-    let undated_keys = keys(&undated);
-
-    assert_eq!(dated_keys.len(), 5_000);
-    assert_eq!((dated_keys[0].as_str(), dated_keys[4_999].as_str()), ("1000", "5999"));
-    assert_eq!(undated_keys.len(), 5_000);
-    assert!(undated_keys.contains(&"0".to_owned()) && !undated_keys.contains(&"5000".to_owned()));
-}
-
-#[test]
 fn a_response_that_is_not_a_feed_is_an_error() {
     let url = Url::parse("https://example.org/").unwrap();
 
