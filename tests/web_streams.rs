@@ -3,7 +3,7 @@
 
 mod support;
 
-use app::models::{Entry, Folder, User};
+use app::models::{Entry, Feed, Folder, Subscription, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::{Map, Value};
@@ -68,16 +68,26 @@ async fn each_stream_lists_its_own_articles_or_only_the_unread_ones(app: Applica
     .await
     .unwrap();
     let alice = &library.alice;
+    let news = Feed::factory().create().await.unwrap();
+    create!(Subscription {
+        user: alice,
+        feed: &news
+    })
+    .await
+    .unwrap();
+    let news_items = entries(&news, 2).await;
     let blog = newest_first(&library.items);
-    let unread: Vec<i64> = blog.iter().copied().filter(|id| *id != library.items[2].id).collect();
+    let everything = newest_first(library.items.iter().chain(&news_items));
+    let unread = |ids: &[i64]| -> Vec<i64> { ids.iter().copied().filter(|id| *id != library.items[2].id).collect() };
     let starred = vec![library.items[4].id];
     let feed = format!("/app/feeds/{}", library.blog.id);
 
+    assert_eq!(listed(&app, alice, "/app").await, everything);
     assert_eq!(listed(&app, alice, &feed).await, blog);
     assert_eq!(listed(&app, alice, "/app/folders/Tech").await, blog);
     assert_eq!(listed(&app, alice, "/app/starred").await, starred);
-    assert_eq!(listed(&app, alice, "/app?show=unread").await, unread);
-    assert_eq!(listed(&app, alice, &format!("{feed}?show=unread")).await, unread);
+    assert_eq!(listed(&app, alice, "/app?show=unread").await, unread(&everything));
+    assert_eq!(listed(&app, alice, &format!("{feed}?show=unread")).await, unread(&blog));
     assert_eq!(listed(&app, alice, "/app/starred?show=unread").await, starred);
     assert_eq!(listed(&app, alice, "/app/folders/Empty").await, Vec::<i64>::new());
     assert_eq!(listed(&app, &library.bob, "/app/folders/Tech").await, Vec::<i64>::new());
