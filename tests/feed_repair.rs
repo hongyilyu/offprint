@@ -200,33 +200,3 @@ fn a_flood_of_unclosed_declarations_is_read_in_one_pass() {
     // to read once per declaration; the margin is for a loaded machine...
     assert!(many < few * 32 + Duration::from_millis(500), "{few:?}, then {many:?}");
 }
-
-#[test]
-fn a_json_feed_item_with_a_numeric_id_is_keyed_by_it_as_text() {
-    let body = r#" {"version":"https://jsonfeed.org/version/1.1","title":"Numbers","items":[
-        {"id":12345,"content_text":"integer"},{"id":1.5,"content_text":"decimal"},{"id":"text","content_text":"string"},
-        {"content_text":"none","url":"https://numbers.example.org/none"}]}"#;
-    let mismatched =
-        r#"{"version":"https://jsonfeed.org/version/1.1","title":"Numbers","items":[{"id":"1","title":7}]}"#;
-    let url = Url::parse("https://numbers.example.org/feed.json").unwrap();
-
-    let mut keys: Vec<String> = parsed_body(body, url.as_str())
-        .entries
-        .into_iter()
-        .map(|entry| entry.source_item_key)
-        .collect();
-    keys.sort_unstable();
-
-    assert_eq!(keys, ["1.5", "12345", "https://numbers.example.org/none", "text"]);
-    assert!(parse(mismatched.as_bytes(), &url, &url, now()).is_err());
-}
-
-#[test]
-fn a_json_feed_that_starts_with_a_byte_order_mark_parses() {
-    let body = "\u{feff} {\"version\":\"https://jsonfeed.org/version/1.1\",\"title\":\"Marked\",\"items\":[{\"id\":\"1\",\"content_text\":\"hi\"}]}";
-
-    let feed = parsed_body(body, "https://bom.example.org/feed.json");
-
-    assert_eq!(feed.title.as_deref(), Some("Marked"));
-    assert_eq!(feed.entries.len(), 1);
-}

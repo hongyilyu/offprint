@@ -6,17 +6,14 @@ use std::borrow::Cow;
 use encoding_rs::{Encoding, UTF_8};
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
-use serde_json::Value;
 
 const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
 
-/// The body as feed-rs should read it: a JSON Feed without a byte order mark, which serde_json
-/// refuses, and with its numeric item ids as text, and an XML document as `well_formed` reads and
-/// repairs it.
+/// The body as feed-rs should read it: an XML document as `well_formed` reads and repairs it, and
+/// anything else as it came.
 pub fn body(body: &[u8]) -> Cow<'_, [u8]> {
     let unmarked = body.strip_prefix(BYTE_ORDER_MARK).unwrap_or(body);
     match trim_start(unmarked).first() {
-        Some(b'{') => json_ids_as_text(unmarked).map_or(Cow::Borrowed(unmarked), Cow::Owned),
         Some(b'<') => well_formed(body),
         _ => Cow::Borrowed(body),
     }
@@ -169,21 +166,6 @@ pub(super) fn is_reference(rest: &[u8]) -> bool {
     let length = body.iter().take_while(|byte| valid(byte)).count();
 
     length > 0 && body.get(length) == Some(&b';')
-}
-
-/// A JSON Feed whose numeric item ids are strings, as the spec asks a reader to coerce them, or `None`
-/// when it has none. feed-rs refuses the whole feed over one.
-fn json_ids_as_text(body: &[u8]) -> Option<Vec<u8>> {
-    let mut feed: Value = serde_json::from_slice(body).ok()?;
-    let mut changed = false;
-    for item in feed.get_mut("items")?.as_array_mut()? {
-        if let Some(id) = item.get_mut("id").filter(|id| id.is_number()) {
-            *id = Value::String(id.to_string());
-            changed = true;
-        }
-    }
-
-    changed.then(|| serde_json::to_vec(&feed).expect("a JSON value serializes"))
 }
 
 /// A copy of a document, made only once something in it changes.
