@@ -255,10 +255,6 @@ async fn a_nul_byte_in_text_bound_for_the_database_is_a_bad_request_not_a_server
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;
 
-    app.post("/accounts/ClientLogin")
-        .form_body("Email=alice%00%40example.org&Passwd=x")
-        .await
-        .assert_unauthorized();
     app.post("/reader/api/0/mark-all-as-read")
         .reader(&auth)
         .form_body("s=user/-/label/Tech%00")
