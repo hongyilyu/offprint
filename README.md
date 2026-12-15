@@ -105,7 +105,6 @@ offprint reads its settings from environment variables, or from a `.env` file in
 | `DATABASE_URL` | PostgreSQL 15 or later, as `postgres://` or `postgresql://`. | required | |
 | `APP_KEY` | Encrypts the session cookies: `base64:` and 32 random bytes, as `key:generate --show` or `echo "base64:$(openssl rand -base64 32)"` prints it. Keep it stable: a new key signs every browser out. | required to serve outside `local` | |
 | `APP_URL` | The public origin. Outside `local` the server answers only requests for this host and its subdomains, and other hosts get 400. An `https` URL makes the session cookie `Secure`. | required to serve outside `local` | |
-| `PORT` | The port a platform such as Railway assigns. Used when `SERVER_PORT` is unset. | | |
 | `SERVER_PORT` | The port to listen on. | `8000` | |
 | `SERVER_HOST` | The address to listen on. | `127.0.0.1` | `0.0.0.0` |
 | `TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` to believe: `*`, or addresses and networks such as `10.0.0.0/8`. Set it when a proxy is the only way in, so the web reader's redirects keep the proxy's `https` and sign-in limits count each client, not the proxy. Behind Docker's port publishing the proxy's address isn't 127.0.0.1 (see [Reaching it from another machine](#reaching-it-from-another-machine)). Unset trusts none. | none | |
@@ -120,7 +119,7 @@ offprint reads its settings from environment variables, or from a `.env` file in
 The repository's `railway.json` builds the Dockerfile, runs `/app/offprint migrate --force` before each deploy, checks `/up`, and keeps one replica with App Sleeping off, since the server polls feeds every minute and a sleeping service stops polling.
 
 1. Create a project with a PostgreSQL service (version 15 or later) and a service deployed from this repository.
-2. On the offprint service, set `PORT` to `8080`, then generate a public domain for the service with target port 8080. offprint listens on `PORT`.
+2. On the offprint service, set `PORT` and `SERVER_PORT` to `8080`, then generate a public domain for the service with target port 8080. Railway uses `PORT`, and offprint listens on `SERVER_PORT`.
 3. Set these variables on the offprint service:
     - `DATABASE_URL` to `${{Postgres.DATABASE_URL}}`, the database's private URL.
     - `APP_KEY` to the output of `echo "base64:$(openssl rand -base64 32)"`, or of `docker run --rm offprint /app/offprint key:generate --show`.
@@ -162,7 +161,7 @@ cargo run -- db:seed demo   # optional: alice@example.org and bob@example.org, p
 npm run dev
 ```
 
-`npm run dev` runs the Rust server on `127.0.0.1`, on port `SERVER_PORT`, else `PORT`, else 8000, and rebuilds the web reader into `dist/` whenever its source changes. The server restarts on each rebuild, since the binary embeds `dist/`. Open <http://127.0.0.1:8000/app>. After a change, the next click in an open tab loads the new build.
+`npm run dev` runs the Rust server on `127.0.0.1`, on port `SERVER_PORT`, 8000 by default, and rebuilds the web reader into `dist/` whenever its source changes. The server restarts on each rebuild, since the binary embeds `dist/`. Open <http://127.0.0.1:8000/app>. After a change, the next click in an open tab loads the new build.
 
 The binary embeds the reader's production build from `dist/`, which `npm run build` writes, so run it before `cargo build` or `cargo test`.
 

@@ -8,28 +8,6 @@ use std::time::{Duration, Instant};
 
 use laravel::testing::prelude::*;
 
-fn on_a_platform_port() -> Application {
-    app::testing::configure()
-        .with_envs([("PORT", "18123"), ("SERVER_PORT", "")])
-        .create()
-}
-
-#[laravel::test(app = on_a_platform_port)]
-async fn the_server_listens_on_the_port_the_platform_injects(app: Application) {
-    assert_eq!(app.config().server.port, 18123);
-}
-
-fn on_a_platform_port_with_server_port() -> Application {
-    app::testing::configure()
-        .with_envs([("PORT", "18123"), ("SERVER_PORT", "18124")])
-        .create()
-}
-
-#[laravel::test(app = on_a_platform_port_with_server_port)]
-async fn server_port_wins_over_the_platform_port(app: Application) {
-    assert_eq!(app.config().server.port, 18124);
-}
-
 /// Start the real binary from `/`, where there's no `.env`, with only `env` besides, as production unless
 /// `env` sets `APP_ENV`, on a free port of 127.0.0.1 should it serve.
 fn offprint(arguments: &[&str], env: &[(&str, &str)]) -> Child {

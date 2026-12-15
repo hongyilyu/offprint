@@ -2,7 +2,7 @@
 """Deploy the offprint image against PostgreSQL in Docker and check what a deployment must keep (AC7).
 
   1. `key:generate --show`, then the pre-deploy `migrate --force`, from the image itself.
-  2. Serve on the `PORT` a platform injects; `/up` answers 200, also for Railway's health-check host;
+  2. Serve on the `SERVER_PORT` the README's Railway steps set; `/up` answers 200, also for Railway's health-check host;
      other hosts get 400; the sign-in page and the embedded reader's assets are served.
   3. `user:create` and `app-password:create`; sign in on the reader's sign-in form and through the Reader API;
      subscribe to a public feed, which the production server parses in its `feeds:parse` child, and check
@@ -99,7 +99,7 @@ def run():
         "APP_KEY": key,
         "APP_URL": BASE,
         "DATABASE_URL": f"postgres://postgres:{db_password}@{DB}:5432/offprint",
-        "PORT": str(CONTAINER_PORT),
+        "SERVER_PORT": str(CONTAINER_PORT),
     }
 
     step("start PostgreSQL 18 on a private network, unpublished")
