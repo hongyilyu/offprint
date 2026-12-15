@@ -47,7 +47,7 @@ fn escaped(xml: &[u8]) -> Option<Vec<u8>> {
         match event {
             Ok(Event::Text(_) | Event::GeneralRef(_) | Event::Start(_) | Event::End(_)) if xhtml.is_some() => {
                 for ampersand in (start..end).filter(|at| xml[*at] == b'&') {
-                    edits.replace(ampersand, b"&amp;");
+                    edits.escape(ampersand);
                 }
             }
             Ok(Event::Eof) => break,
@@ -116,10 +116,10 @@ impl<'a> Edits<'a> {
         }
     }
 
-    /// Write `with` in place of the byte at `at`, which follows every byte replaced so far.
-    fn replace(&mut self, at: usize, with: &[u8]) {
+    /// Write `&amp;` in place of the `&` at `at`, which follows every one escaped so far.
+    fn escape(&mut self, at: usize) {
         self.output.extend_from_slice(&self.input[self.copied..at]);
-        self.output.extend_from_slice(with);
+        self.output.extend_from_slice(b"&amp;");
         self.copied = at + 1;
     }
 

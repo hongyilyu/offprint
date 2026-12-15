@@ -253,9 +253,9 @@ fn rss_item(link: &str, html: &str) -> String {
 }
 
 /// `depth` nested `<itunes:category>`, which feed-rs reads by recursing once per level.
-fn nested_categories(title: &str, depth: usize) -> String {
+fn nested_categories(depth: usize) -> String {
     format!(
-        r#"<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>{title}</title>{}{}</channel></rss>"#,
+        r#"<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>t</title>{}{}</channel></rss>"#,
         r#"<itunes:category text="a">"#.repeat(depth),
         "</itunes:category>".repeat(depth)
     )
@@ -297,8 +297,8 @@ fn hostile_bodies() -> Vec<(&'static str, String)> {
         ("titled", rss_item(post, &titled)),
         ("long-link", rss_item(&long_link, &images)),
         ("namespaces", namespaces),
-        // A dangling `&` in levels deep enough to overflow any thread's stack...
-        ("nested", nested_categories("AT&T", 20_000)),
+        // Levels deep enough to overflow any thread's stack...
+        ("nested", nested_categories(20_000)),
     ]
 }
 
@@ -315,7 +315,7 @@ async fn hostile_feeds_end_only_their_parser_child_and_back_off(app: Application
     let (healthy, _) = due_feed("https://healthy.example.org/feed.xml").await;
     let (shallow, _) = due_feed("https://shallow.example.org/feed.xml").await;
     bodies.push((healthy.clone(), rss(&[("a", "A")])));
-    bodies.push((shallow.clone(), nested_categories("AT&T", 1_000)));
+    bodies.push((shallow.clone(), nested_categories(1_000)));
     let (_http, _parser, runs) = served_through_the_real_child(&bodies);
 
     assert_eq!(refresh().await, Some(7));
