@@ -44,7 +44,7 @@ Open the server at the host in `APP_URL`. Outside `local`, the server answers on
 
 ### Reaching it from another machine
 
-The database stays on the private `offprint` network, and the app is published on 127.0.0.1 only. To use it from another machine, open an SSH tunnel (`ssh -L 8000:127.0.0.1:8000 your-server`), or put an HTTPS reverse proxy on the same host in front of it:
+The database stays on the private `offprint` network, and the app is published on 127.0.0.1 only. The web reader needs HTTPS or a loopback address, such as an SSH tunnel's, because over plain HTTP on any other host name its pages stop changing after the first one. To use it from another machine, open an SSH tunnel (`ssh -L 8000:127.0.0.1:8000 your-server`), or put an HTTPS reverse proxy on the same host in front of it:
 
 - Have the proxy pass on the original `Host` and the client's address in `X-Forwarded-For`. Caddy's `reverse_proxy 127.0.0.1:8000` does both. In nginx, put `proxy_set_header Host $host;` and `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` beside `proxy_pass http://127.0.0.1:8000;`. A proxy that sends its upstream's host instead gets 400 for every page but `/up`.
 - In `offprint.env`, set `APP_URL` to the proxy's origin, such as `https://reader.example.org`.
@@ -156,7 +156,7 @@ Each minute that refreshes at least one feed logs one `info` line, such as `Poll
 - App passwords are 32 random characters, and offprint stores only their SHA-256 hashes. Browser passwords are hashed with bcrypt. Failed sign-ins are limited per account and client address: 10 a minute for native clients (ClientLogin) and 5 a minute in the browser.
 - Each account sees and changes only the articles of feeds it subscribes to.
 - The server fetches only public HTTP and HTTPS addresses, checked again after every redirect and DNS lookup, and it reads at most 10 MiB per feed with a 30-second limit. It never fetches private, loopback or link-local addresses, so a subscription can't reach your internal network.
-- Feed HTML is sanitized when it's stored, so native clients receive only sanitized HTML. The web reader's API sends no article HTML, only titles and links, and the reader's page may run only its own scripts.
+- Feed HTML is sanitized when it's stored, so native clients receive only sanitized HTML. The web reader's pages carry no article HTML, only titles and links, and may run only their own scripts.
 - The image runs as an unprivileged user and holds no secrets. Pass them as environment variables.
 
 ## Known limitations
