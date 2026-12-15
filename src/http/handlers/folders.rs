@@ -1,13 +1,9 @@
 use laravel::prelude::*;
 use laravel::validation::invalid;
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 
 use super::{folder_name, streams};
 use crate::actions::folders::{self, FolderName, Rename};
 use crate::models::User;
-
-/// What a URL leaves unescaped in a path segment, as `route!` does.
-const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -25,10 +21,7 @@ pub async fn update(
     let from = FolderName::parse(&name).or_abort(404)?;
 
     match folders::rename(user.id, &from, &to).await? {
-        Rename::Renamed => Ok(Redirect::to(format!(
-            "/app/folders/{}",
-            utf8_percent_encode(to.as_str(), SEGMENT)
-        ))),
+        Rename::Renamed => Ok(redirect!(streams::folders::show, to.as_str())),
         Rename::Missing => Err(laravel::abort(404)),
         Rename::Taken => invalid!(name => "You already have a folder with this name."),
     }

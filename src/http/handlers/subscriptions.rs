@@ -39,7 +39,7 @@ pub async fn store(
         invalid!(url => "That address isn't a feed. Enter the address of the site's RSS or Atom feed.");
     };
 
-    Ok(Redirect::to(format!("/app/feeds/{feed_id}")))
+    Ok(redirect!(streams::feeds::show, feed_id))
 }
 
 pub async fn update(

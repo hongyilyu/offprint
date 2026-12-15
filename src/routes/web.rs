@@ -19,10 +19,10 @@ pub fn routes(route: &mut Router) {
             .get("/app", streams::index)
             .with_head(Head::new().title("All articles"));
         route
-            .get("/app/starred", streams::show)
+            .get("/app/starred", streams::starred::index)
             .with_head(Head::new().title("Starred"));
-        route.get("/app/feeds/{feed}", streams::show);
-        route.get("/app/folders/{folder}", streams::show);
+        route.get("/app/feeds/{feed}", streams::feeds::show);
+        route.get("/app/folders/{folder}", streams::folders::show);
         route.delete("/app/session", sessions::destroy);
 
         route.post("/app/subscriptions", subscriptions::store);

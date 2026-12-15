@@ -17,7 +17,6 @@ hex = "0.4"
 ipnet = "2"
 laravel-rust = { version = "0.3", default-features = false, features = ["database-postgres", "inertia"] }
 mimalloc = "0.1"
-percent-encoding = "2"
 quick-xml = "0.41"
 # Only enables gzip decoding in laravel-rust's HTTP client, through feature unification.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "gzip"] }
@@ -30,6 +29,7 @@ tracing = "0.1"
 url = "2"
 
 [dev-dependencies]
+percent-encoding = "2"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.

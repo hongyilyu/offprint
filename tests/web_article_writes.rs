@@ -97,10 +97,15 @@ async fn a_star_in_the_browser_reaches_the_native_client(app: Application) {
     assert!(starred.contains(&entry.id.to_string()), "{starred:?}");
 }
 
+/// The moment the stream page at `path` was read, which marking it read sends as its cutoff.
+async fn as_of(app: &Application, user: &User, path: &str) -> Value {
+    app.get(path).acting_as(user).await.assert_inertia().page().props["as_of"].clone()
+}
+
 #[laravel::test]
 async fn marking_a_stream_read_stops_at_the_pages_cutoff(app: Application) {
     let library = library().await;
-    let as_of = laravel::now().timestamp();
+    let as_of = as_of(&app, &library.alice, &format!("/app/feeds/{}", library.blog.id)).await;
     app.travel(1.hours());
     let later = entries(&library.blog, 1).await;
 
@@ -123,7 +128,7 @@ async fn marking_a_stream_read_stops_at_the_pages_cutoff(app: Application) {
 #[laravel::test]
 async fn marking_all_read_leaves_a_feed_added_after_the_cutoff_unread(app: Application) -> laravel::Result<()> {
     let library = library().await;
-    let as_of = laravel::now().timestamp();
+    let as_of = as_of(&app, &library.alice, "/app").await;
     app.travel(1.hours());
     subscriptions::subscribe(library.alice.id, &FeedUrl::parse(&library.bob_feed.url).unwrap(), None).await?;
 
