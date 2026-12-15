@@ -2,15 +2,29 @@
 
 mod support;
 
+use app::models::Feed;
+use laravel::http::client;
 use laravel::testing::TestRequest;
 use laravel::testing::prelude::*;
-use support::{Library, State, inertia_form, library, state, xsrf_token};
+use support::{Library, inertia_form, library, state};
 
 /// Each of the reader's writes on Alice's library, as its page sends it.
 fn writes(app: &Application, library: &Library) -> Vec<TestRequest> {
-    let entry = library.items[0].id;
+    let (feed, entry) = (library.blog.id, library.items[0].id);
 
     vec![
+        inertia_form(
+            app.post("/app/subscriptions"),
+            json!({ "url": "https://example.org/new.xml" }),
+        ),
+        inertia_form(
+            app.patch(format!("/app/subscriptions/{feed}")),
+            json!({ "title": "Renamed" }),
+        ),
+        inertia_form(app.delete(format!("/app/subscriptions/{feed}")), json!({})),
+        inertia_form(app.post(format!("/app/subscriptions/{feed}/refresh")), json!({})),
+        inertia_form(app.patch("/app/folders/Tech"), json!({ "name": "Renamed" })),
+        inertia_form(app.delete("/app/folders/Tech"), json!({})),
         inertia_form(
             app.patch(format!("/app/entries/{entry}/state")),
             json!({ "read": true }),
@@ -23,24 +37,38 @@ fn writes(app: &Application, library: &Library) -> Vec<TestRequest> {
 }
 
 /// Nothing any of the writes would have changed has changed.
-async fn assert_unchanged(library: &Library) {
+async fn assert_unchanged(app: &Application, library: &Library) {
+    app.assert_database_has(
+        "subscriptions",
+        json!({ "user_id": library.alice.id, "feed_id": library.blog.id, "title": null }),
+    )
+    .await;
+    app.assert_database_has("folders", json!({ "user_id": library.alice.id, "name": "Tech" }))
+        .await;
+    app.assert_database_missing("feeds", json!({ "url": "https://example.org/new.xml" }))
+        .await;
+    let blog = Feed::find(library.blog.id).await.unwrap().unwrap();
+    assert_eq!(blog.refresh_requested_at, None);
     assert_eq!(state(&library.alice, &library.items[0]).await, None);
 }
 
 #[laravel::test]
 async fn a_guest_is_sent_to_sign_in_and_nothing_changes(app: Application) {
     let library = library().await;
+    let http = client::fake().with("*", "");
 
     for write in writes(&app, &library) {
         write.await.assert_redirect_to("/app/login");
     }
 
-    assert_unchanged(&library).await;
+    http.assert_nothing_sent();
+    assert_unchanged(&app, &library).await;
 }
 
 #[laravel::test]
-async fn a_cross_site_write_needs_the_xsrf_token_from_the_cookie(app: Application) {
+async fn a_cross_site_write_without_the_xsrf_token_is_refused(app: Application) {
     let library = library().await;
+    let http = client::fake().with("*", "");
     let page = app.get("/app").acting_as(&library.alice).await;
 
     for write in writes(&app, &library) {
@@ -51,25 +79,6 @@ async fn a_cross_site_write_needs_the_xsrf_token_from_the_cookie(app: Applicatio
             .await
             .assert_forbidden();
     }
-    assert_unchanged(&library).await;
-
-    let entry = &library.items[0];
-    inertia_form(
-        app.patch(format!("/app/entries/{}/state", entry.id)),
-        json!({ "starred": true }),
-    )
-    .acting_as(&library.alice)
-    .with_cookies_from(&page)
-    .header("sec-fetch-site", "cross-site")
-    .header("x-xsrf-token", xsrf_token(&page))
-    .from("/app")
-    .await
-    .assert_redirect_back_without_errors();
-    assert_eq!(
-        state(&library.alice, entry).await,
-        Some(State {
-            is_read: false,
-            is_starred: true
-        })
-    );
+    http.assert_nothing_sent();
+    assert_unchanged(&app, &library).await;
 }

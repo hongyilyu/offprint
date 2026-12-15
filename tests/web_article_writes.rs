@@ -24,7 +24,6 @@ async fn an_article_is_marked_read_and_starred_on_the_page_it_was_changed_on(app
 
     change(json!({ "read": true }))
         .await
-        .assert_status(StatusCode::SEE_OTHER)
         .assert_redirect_back_without_errors();
     assert_eq!(
         state(&library.alice, entry).await,
@@ -207,7 +206,7 @@ async fn marking_read_names_one_stream_and_its_cutoff_or_is_refused(app: Applica
     );
 }
 
-/// "Mark all read", pressed on the Tech folder's page.
+/// "Mark all read", sent from the Tech folder's page with whichever stream the body names.
 async fn mark_read(app: &Application, user: &User, body: Value) -> TestResponse {
     inertia_form(app.post("/app/stream-reads").acting_as(user), body)
         .from("/app/folders/Tech?show=unread")

@@ -9,8 +9,8 @@ use crate::models::Folder;
 pub struct FolderName(String);
 
 impl FolderName {
-    /// The name `raw` gives a folder, trimmed as the browser's input is, so both APIs name a folder
-    /// alike. A browser drops `.` and `..` from a URL path, where the reader puts a folder's name.
+    /// The name `raw` gives a folder, trimmed as the browser's input is, so the reader and the Reader API
+    /// name a folder alike. A browser drops `.` and `..` from a URL path, where the reader puts a folder's name.
     pub fn parse(raw: &str) -> Option<Self> {
         let name = sql_text(raw.trim())
             .filter(|name| !matches!(*name, "" | "." | "..") && name.chars().count() <= Folder::MAX_NAME_CHARS)?;
@@ -70,13 +70,13 @@ pub async fn rename(user_id: i64, from: &FolderName, to: &FolderName) -> laravel
     }
 }
 
-/// Delete the account's folder with this name, if it has one. Its subscriptions stay, unfiled.
-pub async fn delete(user_id: i64, name: &FolderName) -> laravel::Result<()> {
+/// Delete the account's folder with this name, saying whether it had one. Its subscriptions stay, unfiled.
+pub async fn delete(user_id: i64, name: &FolderName) -> laravel::Result<bool> {
     let name = name.as_str();
 
-    db::query!("DELETE FROM folders WHERE user_id = {user_id} AND name = {name}")
+    let deleted = db::query!("DELETE FROM folders WHERE user_id = {user_id} AND name = {name}")
         .delete()
         .await?;
 
-    Ok(())
+    Ok(deleted > 0)
 }

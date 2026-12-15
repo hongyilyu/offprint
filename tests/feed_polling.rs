@@ -11,7 +11,7 @@ use laravel::http::client::{self, Request};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use support::{
-    ReaderRequest, due_feed, entries_of, fixture, item_refs, parser, refresh, reload, rss, set_state, sign_in,
+    ReaderRequest, due_feed, entries_of, fixture, item_refs, library, parser, refresh, reload, rss, set_state, sign_in,
 };
 
 #[laravel::test]
@@ -563,6 +563,53 @@ async fn failures_back_off_and_a_success_resets_them(app: Application) -> larave
     assert_eq!((feed.failure_count, feed.last_error.as_deref()), (0, None));
     assert_eq!((feed.failure_kind, feed.failing_since), (None, None));
     assert_eq!(entries_of(&feed).await.len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_tick_runs_a_requested_refresh_without_counting_it_as_another_failure(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let library = library().await;
+    let (now, since, later) = (
+        laravel::now().timestamp(),
+        laravel::now().timestamp() - 1.hour(),
+        laravel::now().timestamp() + 30.minutes(),
+    );
+    let kind = FailureKind::Status(503);
+    db::query!(
+        "UPDATE feeds SET failure_count = 3, failure_kind = {kind}, failing_since = {since},
+             next_fetch_at = {later}, refresh_requested_at = {now}
+         WHERE id = {library.blog.id}"
+    )
+    .update()
+    .await?;
+    // A factory feed is due from when the test's transaction began, which can be before the frozen second.
+    db::query!("UPDATE feeds SET next_fetch_at = {later} WHERE id <> {library.blog.id}")
+        .update()
+        .await?;
+    let _parser = parser();
+    let failing = client::fake().with("example.org/feed.xml", client::response().status(503));
+
+    feeds::refresh_due_feeds().await?;
+
+    failing.assert_sent_count(1);
+    let feed = reload(&library.blog).await;
+    assert_eq!(
+        (feed.failure_count, feed.next_fetch_at, feed.refresh_requested_at),
+        (3, later, None)
+    );
+    drop(failing);
+
+    db::query!("UPDATE feeds SET refresh_requested_at = {now} WHERE id = {library.blog.id}")
+        .update()
+        .await?;
+    let _healthy = client::fake().with("example.org/feed.xml", rss(&[("a", "A")]));
+    feeds::refresh_due_feeds().await?;
+    let feed = reload(&library.blog).await;
+    assert_eq!((feed.last_fetched_at, feed.failure_kind), (Some(now), None));
 
     Ok(())
 }

@@ -117,13 +117,9 @@ pub async fn summaries(user_id: i64, selection: &Selection, window: &Window) -> 
     Ok(page(summaries, window, |summary: &EntrySummary| summary.id))
 }
 
-/// The entry with this id, without its body, when the account subscribes to its feed.
-pub async fn summary(user_id: i64, entry_id: i64) -> laravel::Result<Option<EntrySummary>> {
-    visible(user_id)
-        .filter(col("e.id").eq(entry_id))
-        .select(SUMMARY_COLUMNS)
-        .first()
-        .await
+/// Whether the account subscribes to the feed of the entry with this id.
+pub async fn has_entry(user_id: i64, entry_id: i64) -> laravel::Result<bool> {
+    visible(user_id).filter(col("e.id").eq(entry_id)).exists().await
 }
 
 /// The entries with these ids that the account subscribes to, newest first.

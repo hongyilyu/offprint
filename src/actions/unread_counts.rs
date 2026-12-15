@@ -66,17 +66,6 @@ pub async fn for_user(user_id: i64) -> laravel::Result<UnreadCounts> {
     Ok(UnreadCounts { feeds, folders, total })
 }
 
-/// The account's unread count for one feed it subscribes to.
-pub async fn for_feed(user_id: i64, feed_id: i64) -> laravel::Result<i64> {
-    let unread = db::query!(
-        "SELECT COUNT(id) FROM account_entries WHERE user_id = {user_id} AND feed_id = {feed_id} AND NOT is_read"
-    )
-    .scalar::<i64>()
-    .await?;
-
-    Ok(unread.unwrap_or_default())
-}
-
 impl Count {
     fn add(&mut self, other: Self) {
         self.unread += other.unread;
