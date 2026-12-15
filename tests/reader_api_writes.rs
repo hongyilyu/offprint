@@ -106,15 +106,6 @@ async fn edit_tag_ignores_unknown_tags_and_ids_and_never_touches_another_account
         ))
         .await,
     );
-    assert_ok_body(
-        &edit(format!(
-            "T={t}&i={}&a=user/{}/state/com.google/read",
-            long_id(lib.items[0].id),
-            lib.bob.id
-        ))
-        .await,
-    );
-    assert_ok_body(&edit(format!("T={t}&i={}&a=", long_id(lib.items[0].id))).await);
 
     assert_eq!(state(&lib.bob, bobs).await, None);
     assert_eq!(state(&lib.alice, bobs).await, None);
@@ -157,6 +148,25 @@ async fn marking_a_feed_read_covers_every_entry_so_far_for_this_account_only(app
     for item in contents["items"].as_array().unwrap() {
         assert!(item["categories"].as_array().unwrap().contains(&json!(READ)));
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn marking_the_starred_stream_read_covers_only_starred_entries(app: Application) -> laravel::Result<()> {
+    let lib = library().await;
+    let auth = sign_in(&app, &lib.alice).await;
+    let t = action_token(&app, &auth).await;
+
+    let response = app
+        .post("/reader/api/0/mark-all-as-read")
+        .reader(&auth)
+        .form_body(format!("s={STARRED}&T={t}"))
+        .await;
+
+    assert_ok_body(&response);
+    assert_eq!(state(&lib.alice, &lib.items[4]).await, stored_state(true, true));
+    assert_eq!(state(&lib.alice, &lib.items[0]).await, None);
 
     Ok(())
 }

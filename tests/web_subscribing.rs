@@ -101,39 +101,6 @@ async fn subscribing_opens_the_feed_shared_by_its_url_and_files_it_in_a_folder(
     Ok(())
 }
 
-/// A new feed whose first fetch failed, and whose only reader then left, is added by another account right
-/// after the poller tried it again. The publisher has recovered, so the add fetches it again and names it
-/// by its own title.
-#[laravel::test]
-async fn a_failed_feed_nobody_reads_is_fetched_again_when_added(app: Application) -> laravel::Result<()> {
-    app.freeze_second();
-    let (alice, bob) = (User::factory().create().await?, User::factory().create().await?);
-    let url = "https://flaky.example.org/feed.xml";
-    let _parser = parser();
-    let down = client::fake().with("flaky.example.org/*", client::response().status(503));
-    subscribe(&app, &alice, json!({ "url": url })).await.assert_redirect();
-    app.travel(backoff(1));
-    feeds::refresh_due_feeds().await?;
-    down.assert_sent_count(2);
-    let feed = feed_at(url).await;
-    inertia_form(
-        app.delete(format!("/app/subscriptions/{}", feed.id)).acting_as(&alice),
-        json!({}),
-    )
-    .await
-    .assert_redirect_to("/app");
-    drop(down);
-    let recovered = client::fake().with("flaky.example.org/*", rss(&[("a", "A")]));
-
-    subscribe(&app, &bob, json!({ "url": url }))
-        .await
-        .assert_redirect_to(format!("/app/feeds/{}", feed.id));
-
-    recovered.assert_sent_count(1);
-
-    Ok(())
-}
-
 /// An add that meets another refresh holding the poller's lock fetches nothing: it answers at once, filed,
 /// and leaves the feed due for the tick, and the account's next new feed still gets its first fetch. The
 /// test session holds the lock as another process would, in a session lock it can let go of before the

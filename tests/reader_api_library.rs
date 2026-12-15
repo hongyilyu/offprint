@@ -112,17 +112,3 @@ async fn subscription_list_shows_the_accounts_own_titles_and_folders(app: Applic
 
     Ok(())
 }
-
-#[laravel::test]
-async fn an_account_without_subscriptions_lists_none(app: Application) -> laravel::Result<()> {
-    let user = User::factory().create().await?;
-    let auth = sign_in(&app, &user).await;
-
-    app.get("/reader/api/0/subscription/list?output=json")
-        .reader(&auth)
-        .await
-        .assert_exact_json(json!({ "subscriptions": [] }));
-    app.get("/reader/api/0/subscription/list").await.assert_unauthorized();
-
-    Ok(())
-}

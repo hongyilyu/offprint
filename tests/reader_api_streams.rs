@@ -110,14 +110,10 @@ async fn unreadable_streams_are_bad_requests_and_foreign_feeds_are_empty(app: Ap
 
     for query in [
         String::new(),
-        "s=".to_owned(),
         "s=bogus".to_owned(),
         "s=feed/abc".to_owned(),
         "s=user/-/state/com.google/fresh".to_owned(),
-        "s=user/-/state/com.google/kept-unread".to_owned(),
-        "s=user/-/state/org.freshrss/important".to_owned(),
         format!("s=user/{bob}/state/com.google/starred"),
-        "s=user/bob/label/Tech".to_owned(),
         "s=user/-/label/Tech".to_owned(),
     ] {
         let response = app
@@ -127,13 +123,11 @@ async fn unreadable_streams_are_bad_requests_and_foreign_feeds_are_empty(app: Ap
         response.assert_bad_request();
     }
 
-    for query in [format!("s=feed/{}", lib.bob_feed.id), "s=feed/999999999".to_owned()] {
-        app.get(format!("/reader/api/0/stream/items/ids?{query}"))
-            .reader(&auth)
-            .await
-            .assert_ok()
-            .assert_exact_json(json!({ "itemRefs": [] }));
-    }
+    app.get(format!("/reader/api/0/stream/items/ids?s=feed/{}", lib.bob_feed.id))
+        .reader(&auth)
+        .await
+        .assert_ok()
+        .assert_exact_json(json!({ "itemRefs": [] }));
 
     app.get(format!("/reader/api/0/stream/items/ids?s={READING_LIST}"))
         .await

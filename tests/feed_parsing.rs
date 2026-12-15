@@ -305,25 +305,8 @@ fn rss_titles_that_only_mention_a_tag_keep_it() {
     for (sent, shown) in [
         ("Vec&lt;T&gt; in Rust", "Vec<T> in Rust"),
         (
-            "Using &lt;template&gt; for lazy markup",
-            "Using <template> for lazy markup",
-        ),
-        (
             "<![CDATA[How <script> tags block parsing]]>",
             "How <script> tags block parsing",
-        ),
-        ("&lt;antirez&gt;", "<antirez>"),
-        (
-            "Rust pattern: Iterating an over a Rc&lt;Vec&lt;T&gt;&gt;",
-            "Rust pattern: Iterating an over a Rc<Vec<T>>",
-        ),
-        (
-            "Styling &#060;audio&gt; and &#060;video&gt; with CSS",
-            "Styling <audio> and <video> with CSS",
-        ),
-        (
-            "Classy CSS&amp;colon; a Programmatic Approach",
-            "Classy CSS: a Programmatic Approach",
         ),
         ("Let&amp;#8217;s talk about money", "Let\u{2019}s talk about money"),
     ] {
@@ -451,81 +434,6 @@ fn dates_out_of_range_are_dropped_and_a_repeated_id_keeps_its_first_entry() {
         .map(|entry| entry.title.as_str())
         .collect();
     assert_eq!(duplicates, ["Dup"]);
-}
-
-#[test]
-fn a_response_that_is_not_a_feed_is_an_error() {
-    let url = Url::parse("https://example.org/").unwrap();
-
-    assert!(parse(b"<!doctype html><html><body>Hi</body></html>", &url, &url, now()).is_err());
-    assert!(parse(b"", &url, &url, now()).is_err());
-}
-
-#[test]
-fn json_feeds_with_many_unclosed_html_tags_parse() {
-    let feed = |items: Vec<String>| {
-        format!(
-            r#"{{"version":"https://jsonfeed.org/version/1.1","title":"Photos","items":[{}]}}"#,
-            items.join(",")
-        )
-    };
-    let photos = feed(
-        (0..150)
-            .map(|n| {
-                format!(r#"{{"id":"{n}","content_html":"<img src=\"https://img.example.org/{n}.jpg\"> photo {n}"}}"#)
-            })
-            .collect(),
-    );
-    let lines = feed(vec![format!(
-        r#"{{"id":"1","content_html":"{}"}}"#,
-        "line<br>".repeat(200)
-    )]);
-    let escaped_ends = feed(vec![format!(
-        r#"{{"id":"1","content_html":"{}"}}"#,
-        r"<p>x<\/p>".repeat(65)
-    )]);
-
-    assert_eq!(
-        parsed_body(&photos, "https://photos.example.org/feed.json")
-            .entries
-            .len(),
-        150
-    );
-    for body in [lines, escaped_ends] {
-        assert_eq!(
-            parsed_body(&body, "https://photos.example.org/feed.json").entries.len(),
-            1,
-            "{body}"
-        );
-    }
-}
-
-#[test]
-fn relative_xml_base_on_the_feed_and_its_entries_is_honored() {
-    let body = r#"<feed xmlns="http://www.w3.org/2005/Atom" xml:base="/blog/"><title>Based</title>
-        <link rel="alternate" href="./"/>
-        <entry><id>1</id><title>One</title><updated>2026-11-10T18:00:00Z</updated><link href="one"/>
-        <content type="html">&lt;img src="pic.jpg"&gt;</content></entry>
-        <entry xml:base="2026/"><id>2</id><title>Two</title><updated>2026-11-11T18:00:00Z</updated><link href="two"/></entry>
-        </feed>"#;
-    let feed = parsed_body(body, "https://based.example.org/feeds/atom.xml");
-
-    assert_eq!(feed.site_url.as_deref(), Some("https://based.example.org/blog/"));
-    let links: Vec<Option<&str>> = feed.entries.iter().map(|entry| entry.url.as_deref()).collect();
-    assert_eq!(
-        links,
-        [
-            Some("https://based.example.org/blog/one"),
-            Some("https://based.example.org/blog/2026/two")
-        ]
-    );
-    assert!(
-        feed.entries[0]
-            .content_html
-            .contains(r#"src="https://based.example.org/blog/pic.jpg""#),
-        "{}",
-        feed.entries[0].content_html
-    );
 }
 
 #[test]

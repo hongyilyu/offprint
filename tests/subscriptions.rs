@@ -29,6 +29,30 @@ async fn a_subscription_cannot_be_filed_in_another_accounts_folder(app: Applicat
     Ok(())
 }
 
+#[laravel::test]
+async fn a_feed_is_failing_with_a_kind_only_since_a_time(_app: Application) -> laravel::Result<()> {
+    let feed = Feed::factory().create().await?;
+
+    // Each in a savepoint of its own, since a refused statement aborts the transaction it runs in...
+    let kind_alone = db::transaction(async |_| {
+        db::query!("UPDATE feeds SET failure_kind = '\"not_a_feed\"', failing_since = NULL WHERE id = {feed.id}")
+            .update()
+            .await
+    })
+    .await;
+    let since_alone = db::transaction(async |_| {
+        db::query!("UPDATE feeds SET failure_kind = NULL, failing_since = now() WHERE id = {feed.id}")
+            .update()
+            .await
+    })
+    .await;
+
+    assert!(kind_alone.is_err_and(|error| db::is_check_violation(&error)));
+    assert!(since_alone.is_err_and(|error| db::is_check_violation(&error)));
+
+    Ok(())
+}
+
 #[test]
 fn only_public_web_urls_that_fit_the_feeds_index_may_be_subscribed_to() {
     let longest = format!("https://example.org/{}", "a".repeat(Feed::MAX_URL_BYTES - 20));

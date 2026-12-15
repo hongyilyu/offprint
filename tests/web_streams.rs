@@ -88,6 +88,10 @@ async fn each_stream_lists_its_own_articles_or_only_the_unread_ones(app: Applica
     assert_eq!(listed(&app, alice, "/app/starred").await, starred);
     assert_eq!(listed(&app, alice, "/app?show=unread").await, unread(&everything));
     assert_eq!(listed(&app, alice, &format!("{feed}?show=unread")).await, unread(&blog));
+    assert_eq!(
+        listed(&app, alice, "/app/folders/Tech?show=unread").await,
+        unread(&blog)
+    );
     assert_eq!(listed(&app, alice, "/app/starred?show=unread").await, starred);
     assert_eq!(listed(&app, alice, "/app/folders/Empty").await, Vec::<i64>::new());
     assert_eq!(listed(&app, &library.bob, "/app/folders/Tech").await, Vec::<i64>::new());

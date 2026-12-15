@@ -13,7 +13,6 @@ use laravel::time::Timestamp;
 use serde_json::Value;
 use url::Url;
 
-pub const FORM: &str = "application/x-www-form-urlencoded";
 pub const READING_LIST: &str = "user/-/state/com.google/reading-list";
 pub const READ: &str = "user/-/state/com.google/read";
 pub const STARRED: &str = "user/-/state/com.google/starred";
@@ -61,11 +60,7 @@ pub async fn sign_in(app: &Application, user: &User) -> String {
 
 /// Post a ClientLogin form body, returning the `Auth` token from the exact success body.
 pub async fn client_login(app: &Application, body: impl Into<String>) -> String {
-    let response = app
-        .post("/accounts/ClientLogin")
-        .header("content-type", FORM)
-        .body(body.into())
-        .await;
+    let response = app.post("/accounts/ClientLogin").form_body(body).await;
 
     auth_of(&response)
 }
@@ -84,17 +79,10 @@ pub fn auth_of(response: &TestResponse) -> String {
 
 /// Fetch the write token `T` for an auth token.
 pub async fn action_token(app: &Application, auth: &str) -> String {
-    let response = app
-        .get("/reader/api/0/token")
-        .header("authorization", google_login(auth))
-        .await;
+    let response = app.get("/reader/api/0/token").reader(auth).await;
     response.assert_ok();
 
     response.text().trim_end_matches('\n').to_owned()
-}
-
-pub fn google_login(auth: &str) -> String {
-    format!("GoogleLogin auth={auth}")
 }
 
 pub trait ReaderRequest: Sized {
@@ -104,11 +92,12 @@ pub trait ReaderRequest: Sized {
 
 impl ReaderRequest for TestRequest {
     fn reader(self, auth: &str) -> Self {
-        self.header("authorization", google_login(auth))
+        self.header("authorization", format!("GoogleLogin auth={auth}"))
     }
 
     fn form_body(self, body: impl Into<String>) -> Self {
-        self.header("content-type", FORM).body(body.into())
+        self.header("content-type", "application/x-www-form-urlencoded")
+            .body(body.into())
     }
 }
 
@@ -247,75 +236,6 @@ pub fn item_refs(response: &TestResponse) -> Vec<String> {
         .iter()
         .map(|item| item["id"].as_str().unwrap().to_owned())
         .collect()
-}
-
-/// A signed-in native client that sends its write token `T` with every write.
-pub struct Client<'a> {
-    app: &'a Application,
-    pub auth: String,
-    t: String,
-}
-
-impl<'a> Client<'a> {
-    pub async fn new(app: &'a Application, user: &User) -> Self {
-        let auth = sign_in(app, user).await;
-        let t = action_token(app, &auth).await;
-
-        Self { app, auth, t }
-    }
-
-    pub async fn post(&self, path: &str, body: impl AsRef<str>) -> TestResponse {
-        self.app
-            .post(format!("/reader/api/0/{path}"))
-            .reader(&self.auth)
-            .form_body(format!("T={}&{}", self.t, body.as_ref()))
-            .await
-    }
-
-    pub async fn quickadd(&self, encoded_url: &str) -> Value {
-        let response = self
-            .post("subscription/quickadd", format!("quickadd={encoded_url}"))
-            .await;
-        response.assert_ok().assert_header("content-type", "application/json");
-
-        response.json()
-    }
-
-    pub async fn subscriptions(&self) -> Value {
-        let response = self
-            .app
-            .get("/reader/api/0/subscription/list?output=json")
-            .reader(&self.auth)
-            .await;
-        response.assert_ok();
-
-        response.json()["subscriptions"].clone()
-    }
-
-    pub async fn folders(&self) -> Vec<String> {
-        let response = self
-            .app
-            .get("/reader/api/0/tag/list?output=json")
-            .reader(&self.auth)
-            .await;
-
-        response.json()["tags"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|tag| tag["id"].as_str().unwrap().to_owned())
-            .collect()
-    }
-
-    pub async fn subscription(&self, stream: &str) -> Option<Value> {
-        self.subscriptions()
-            .await
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|subscription| subscription["id"] == stream)
-            .cloned()
-    }
 }
 
 /// Fake the feed parser child with the answer it would give, worked out in this process from the

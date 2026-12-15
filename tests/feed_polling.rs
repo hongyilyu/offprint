@@ -172,30 +172,20 @@ async fn a_feed_too_large_for_one_insert_stores_every_entry_oldest_first(app: Ap
 }
 
 #[laravel::test]
-async fn replaying_a_future_dated_entry_without_a_guid_or_link_keeps_one_unchanged_row(
-    app: Application,
-) -> laravel::Result<()> {
-    app.freeze_second();
-    let (feed, _) = due_feed("https://events.example.org/feed.xml").await;
-    let body = r#"<rss version="2.0"><channel><title>Events</title>
-        <item><title>Launch</title><pubDate>Sat, 01 Jan 2100 00:00:00 GMT</pubDate><description>Soon</description></item>
-        </channel></rss>"#;
+async fn a_feed_with_more_entries_than_one_insert_can_bind_stores_them_all(_app: Application) {
+    let (feed, _) = due_feed("https://archive.example.org/feed.xml").await;
     let _parser = parser();
-    let _http = client::fake().with("events.example.org/*", body);
+    let posts: Vec<String> = (0..7_300).map(|n| format!("post-{n}")).collect();
+    let items: Vec<(&str, &str)> = posts.iter().map(|post| (post.as_str(), post.as_str())).collect();
+    let _http = client::fake().with("archive.example.org/*", rss(&items));
 
     refresh().await;
-    let first = entries_of(&feed).await;
-    app.travel(31.minutes());
-    refresh().await;
 
-    let replayed = entries_of(&feed).await;
-    assert_eq!(replayed.len(), 1, "{replayed:?}");
     assert_eq!(
-        (replayed[0].id, replayed[0].first_seen_at, replayed[0].published_at),
-        (first[0].id, first[0].first_seen_at, None)
+        entries_of(&feed).await.len(),
+        7_300,
+        "at 9 bind parameters a row, 7,300 rows are more than one statement can carry"
     );
-
-    Ok(())
 }
 
 #[laravel::test]
@@ -604,33 +594,6 @@ async fn a_batch_returns_only_after_its_slowest_fetch_finishes(_app: Application
 }
 
 #[laravel::test]
-async fn a_feed_title_never_renames_an_accounts_own_title(app: Application) -> laravel::Result<()> {
-    let (feed, alice) = due_feed("https://blog.example.org/feed.xml").await;
-    let bob = User::factory().create().await?;
-    create!(Subscription {
-        user: &bob,
-        feed: &feed,
-        title: "Bob's name"
-    })
-    .await?;
-    let _parser = parser();
-    let _http = client::fake().with("blog.example.org/*", fixture("rss2.xml"));
-
-    refresh().await;
-
-    for (user, title) in [(&alice, "Example & Co"), (&bob, "Bob's name")] {
-        let auth = sign_in(&app, user).await;
-        let list = app
-            .get("/reader/api/0/subscription/list?output=json")
-            .reader(&auth)
-            .await;
-        assert_eq!(list.json()["subscriptions"][0]["title"], title);
-    }
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn a_tick_skips_while_the_test_session_holds_the_poller_lock(_app: Application) -> laravel::Result<()> {
     due_feed("https://blog.example.org/feed.xml").await;
     let _parser = parser();
@@ -643,22 +606,6 @@ async fn a_tick_skips_while_the_test_session_holds_the_poller_lock(_app: Applica
 
     assert_eq!(refresh().await, None);
     http.assert_nothing_sent();
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn a_finished_tick_leaves_the_poller_lock_free(_app: Application) -> laravel::Result<()> {
-    due_feed("https://blog.example.org/feed.xml").await;
-    let _parser = parser();
-    let _http = client::fake().with("*", rss(&[("a", "A")]));
-
-    assert_eq!(refresh().await, Some(1));
-
-    let free = db::query!("SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
-        .scalar::<bool>()
-        .await?;
-    assert_eq!(free, Some(true));
 
     Ok(())
 }

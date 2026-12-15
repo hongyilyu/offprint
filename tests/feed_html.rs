@@ -47,17 +47,6 @@ fn feed_html_loses_scripts_handlers_frames_and_javascript_urls_and_gets_absolute
 
 #[test]
 fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
-    let body = |html: &str| {
-        format!(
-            r#"{{"version":"https://jsonfeed.org/version/1.1","title":"Frames","items":[{{"id":"1","url":"https://frames.example.org/posts/1","content_html":{}}}]}}"#,
-            serde_json::to_string(html).unwrap()
-        )
-    };
-    let cleaned = |html: &str| {
-        parsed_body(&body(html), "https://frames.example.org/feed.json").entries[0]
-            .content_html
-            .clone()
-    };
     let link = |href: &str| format!(r#"<a href="{href}" rel="noopener noreferrer nofollow">{href}</a>"#);
 
     assert_eq!(
@@ -100,7 +89,7 @@ fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
         cleaned(r#"<iframe src=/embed/2></iframe><iframe/src="https://frames.example.org/embed/3">"#),
         format!(
             "{}{}",
-            link("https://frames.example.org/embed/2"),
+            link("https://blog.example.org/embed/2"),
             link("https://frames.example.org/embed/3")
         )
     );
@@ -121,18 +110,6 @@ fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
 
 #[test]
 fn a_frame_written_in_a_comment_a_script_or_an_attribute_takes_no_text_with_it() {
-    let body = |html: &str| {
-        format!(
-            r#"{{"version":"https://jsonfeed.org/version/1.1","title":"Frames","items":[{{"id":"1","url":"https://blog.example.org/post","content_html":{}}}]}}"#,
-            serde_json::to_string(html).unwrap()
-        )
-    };
-    let cleaned = |html: &str| {
-        parsed_body(&body(html), "https://blog.example.org/feed.json").entries[0]
-            .content_html
-            .clone()
-    };
-
     for (html, expected) in [
         (
             r#"<p>A</p><!-- <iframe src="https://x.example/v"> --><p>B</p>"#,

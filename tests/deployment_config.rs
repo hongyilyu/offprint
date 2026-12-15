@@ -1,5 +1,3 @@
-mod support;
-
 use laravel::testing::prelude::*;
 
 fn failed_login(app: &Application, peer: [u8; 4], client: &str) -> laravel::testing::TestRequest {
