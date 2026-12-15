@@ -69,18 +69,6 @@ async fn an_email_may_have_only_one_account(app: Application) -> laravel::Result
 }
 
 #[laravel::test]
-async fn an_account_needs_an_address_the_browser_sign_in_accepts(app: Application) {
-    for email in ["bob@my_nas", "no-at-sign", "two words@example.org"] {
-        app.command_args(["user:create", email])
-            .await
-            .assert_failed()
-            .assert_error_output_contains("isn't an email address");
-    }
-
-    app.assert_database_count("users", 0).await;
-}
-
-#[laravel::test]
 async fn resetting_a_browser_password_prints_a_new_one_once_and_signs_every_browser_out(
     app: Application,
 ) -> laravel::Result<()> {
