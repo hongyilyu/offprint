@@ -416,3 +416,23 @@ pub fn inertia_form(request: TestRequest, body: Value) -> TestRequest {
         .header("x-requested-with", "XMLHttpRequest")
         .header("x-inertia", "true")
 }
+
+/// The `X-XSRF-TOKEN` value for the session a response belongs to: its `XSRF-TOKEN` cookie, percent-decoded,
+/// as Inertia reads it.
+pub fn xsrf_token(response: &TestResponse) -> String {
+    let raw = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find_map(|cookie| cookie.strip_prefix("XSRF-TOKEN="))
+        .expect("the response sets XSRF-TOKEN")
+        .split(';')
+        .next()
+        .unwrap();
+
+    percent_encoding::percent_decode_str(raw)
+        .decode_utf8()
+        .unwrap()
+        .into_owned()
+}

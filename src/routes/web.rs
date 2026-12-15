@@ -2,10 +2,8 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::head::Head;
 use laravel::prelude::*;
 
-use crate::http::handlers::web_api::{
-    entries, entry_states, folders, stream_reads, subscription_refreshes, subscriptions,
-};
-use crate::http::handlers::{sessions, streams};
+use crate::http::handlers::web_api::{entries, folders, subscription_refreshes, subscriptions};
+use crate::http::handlers::{entry_states, sessions, stream_reads, streams};
 
 pub fn routes(route: &mut Router) {
     route.redirect("/", "/app");
@@ -39,6 +37,9 @@ pub fn routes(route: &mut Router) {
         route.delete("/folders/{folder}", folders::destroy);
 
         route.get("/entries", entries::index);
+    });
+
+    route.prefix("/app").middleware(Authenticate).group(|route| {
         route.patch("/entries/{entry}/state", entry_states::update);
         route.post("/stream-reads", stream_reads::store);
     });

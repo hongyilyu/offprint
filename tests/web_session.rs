@@ -7,7 +7,7 @@ use app::models::User;
 use laravel::model::create;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use support::{browser_sign_in, inertia_form};
+use support::{browser_sign_in, inertia_form, xsrf_token};
 
 #[laravel::test]
 async fn the_account_password_signs_the_browser_in_and_out(app: Application) -> laravel::Result<()> {
@@ -218,24 +218,4 @@ fn assert_refused_with(response: &TestResponse, message: &str) {
     response
         .assert_redirect_back_with_errors(&["email"])
         .assert_invalid_messages(&[("email", message)]);
-}
-
-/// The `X-XSRF-TOKEN` value for the session a response belongs to: its `XSRF-TOKEN` cookie, percent-decoded,
-/// as Inertia reads it.
-pub fn xsrf_token(response: &TestResponse) -> String {
-    let raw = response
-        .headers()
-        .get_all("set-cookie")
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .find_map(|cookie| cookie.strip_prefix("XSRF-TOKEN="))
-        .expect("the response sets XSRF-TOKEN")
-        .split(';')
-        .next()
-        .unwrap();
-
-    percent_encoding::percent_decode_str(raw)
-        .decode_utf8()
-        .unwrap()
-        .into_owned()
 }
