@@ -2,8 +2,9 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::head::Head;
 use laravel::prelude::*;
 
-use crate::http::handlers::web_api::{entries, folders, subscription_refreshes, subscriptions};
-use crate::http::handlers::{entry_states, sessions, stream_reads, streams};
+use crate::http::handlers::{
+    entry_states, folders, sessions, stream_reads, streams, subscription_refreshes, subscriptions,
+};
 
 pub fn routes(route: &mut Router) {
     route.redirect("/", "/app");
@@ -25,21 +26,15 @@ pub fn routes(route: &mut Router) {
         route.delete("/app/session", sessions::destroy);
     });
 
-    route.prefix("/web-api").middleware(Authenticate).group(|route| {
-        route.get("/subscriptions", subscriptions::index);
+    route.prefix("/app").middleware(Authenticate).group(|route| {
         route.post("/subscriptions", subscriptions::store);
         route.patch("/subscriptions/{feed}", subscriptions::update);
         route.delete("/subscriptions/{feed}", subscriptions::destroy);
         route.post("/subscriptions/{feed}/refresh", subscription_refreshes::store);
 
-        route.get("/folders", folders::index);
         route.patch("/folders/{folder}", folders::update);
         route.delete("/folders/{folder}", folders::destroy);
 
-        route.get("/entries", entries::index);
-    });
-
-    route.prefix("/app").middleware(Authenticate).group(|route| {
         route.patch("/entries/{entry}/state", entry_states::update);
         route.post("/stream-reads", stream_reads::store);
     });

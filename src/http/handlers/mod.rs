@@ -1,9 +1,11 @@
 pub mod entry_states;
+pub mod folders;
 pub mod reader_api;
 pub mod sessions;
 pub mod stream_reads;
 pub mod streams;
-pub mod web_api;
+pub mod subscription_refreshes;
+pub mod subscriptions;
 
 use laravel::validation::InvalidInput;
 
