@@ -168,6 +168,12 @@ async fn reader_api_requests_need_a_live_google_login_token(app: Application) ->
     for response in [missing, bogus, bearer, in_query, empty] {
         assert_unauthorized(&response, "GET /reader/api/0/token");
     }
+    let after_a_failed_relogin = app
+        .post("/reader/api/0/token")
+        .form_body("Email=alice%40example.org&Passwd=wrong")
+        .await;
+    assert_unauthorized(&after_a_failed_relogin, "POST /reader/api/0/token");
+    app.post("/reader/api/0/token").reader(&auth).await.assert_ok();
 
     Ok(())
 }

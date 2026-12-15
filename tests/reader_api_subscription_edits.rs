@@ -392,7 +392,9 @@ async fn subscription_edit_moves_files_unfiles_and_renames(app: Application) -> 
 }
 
 #[laravel::test]
-async fn renaming_a_shared_feed_renames_only_the_accounts_own_subscription(app: Application) -> laravel::Result<()> {
+async fn renaming_and_filing_a_shared_feed_changes_only_the_accounts_own_subscription(
+    app: Application,
+) -> laravel::Result<()> {
     let lib = library().await;
     create!(Subscription {
         user: &lib.bob,
@@ -405,12 +407,18 @@ async fn renaming_a_shared_feed_renames_only_the_accounts_own_subscription(app: 
 
     assert_ok_body(
         &alice
-            .post("subscription/edit", format!("s={blog}&ac=edit&t=Mine"))
+            .post(
+                "subscription/edit",
+                format!("s={blog}&ac=edit&a=user/-/label/News&t=Mine"),
+            )
             .await,
     );
 
     assert_eq!(alice.subscription(&blog).await.unwrap()["title"], "Mine");
-    assert_eq!(bob.subscription(&blog).await.unwrap()["title"], "Example Blog");
+    assert_eq!(categories(&alice.subscription(&blog).await.unwrap()), ["News"]);
+    let bobs_listing = bob.subscription(&blog).await.unwrap();
+    assert_eq!(bobs_listing["title"], "Example Blog");
+    assert_eq!(bobs_listing["categories"], json!([]));
 
     Ok(())
 }
