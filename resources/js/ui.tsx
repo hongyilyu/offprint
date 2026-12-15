@@ -51,7 +51,7 @@ export function Segmented<Value extends string>({
                     key={option.value}
                     type="button"
                     aria-pressed={option.value === value}
-                    onClick={() => onChange(option.value)}
+                    onClick={() => option.value !== value && onChange(option.value)}
                     className={`rounded-[5px] px-2.5 text-[13px] font-medium ${
                         option.value === value
                             ? 'bg-surface text-ink shadow-[0_1px_2px_rgb(0_0_0/0.12)]'
