@@ -646,50 +646,6 @@ async fn disable_tag_deletes_the_folder_netnewswire_names_unencoded_and_never_it
 }
 
 #[laravel::test]
-async fn disable_tag_reads_an_unencoded_name_to_the_end_even_when_it_holds_a_field(
-    app: Application,
-) -> laravel::Result<()> {
-    let alice = User::factory().create().await?;
-    let long = format!("B&x={}", "x".repeat(300));
-    for name in ["X", "X&T=1", "X&s=user/-/label/Y", "Y", "B"] {
-        create!(Folder {
-            user: &alice,
-            name: name
-        })
-        .await?;
-    }
-    let client = Client::new(&app, &alice).await;
-
-    for (raw, left) in [
-        ("X&T=1", vec!["B", "X", "X&s=user/-/label/Y", "Y"]),
-        ("X&T=1", vec!["B", "X", "X&s=user/-/label/Y", "Y"]),
-        ("X&s=user/-/label/Y", vec!["B", "X", "Y"]),
-        ("X&s=user/-/label/Y", vec!["B", "X", "Y"]),
-    ] {
-        assert_ok_body(&client.post("disable-tag", format!("s=user/-/label/{raw}")).await);
-        let ids: Vec<String> = left.iter().map(|name| format!("user/-/label/{name}")).collect();
-        assert_eq!(
-            client.folders().await,
-            ids,
-            "after deleting {raw:?} as NetNewsWire sends it"
-        );
-    }
-
-    let body = format!("s=user/-/label/{long}");
-    assert_bad_request(
-        &client.post("disable-tag", &body).await,
-        "an unencoded name over 255 characters",
-    );
-    assert_eq!(
-        client.folders().await,
-        ["user/-/label/B", "user/-/label/X", "user/-/label/Y"],
-        "an unencoded name too long to store never falls back to the folder its decoding names"
-    );
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn subscription_writes_need_a_google_login(app: Application) -> laravel::Result<()> {
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;

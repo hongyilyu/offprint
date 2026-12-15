@@ -47,8 +47,8 @@ pub async fn update(Authenticated(user): Authenticated<User>, request: Request) 
 /// already gone.
 ///
 /// NetNewsWire sends `s` last and without percent-encoding it, so decoding misreads a name with `&`,
-/// `+` or `%`: `News & Politics` decodes as `News `. So `s` must start with a literal `user/`, and it
-/// names one folder with the rest of the body, whatever that holds, and nothing in it is decoded.
+/// `+` or `%`: `News & Politics` decodes as `News `. So `s` names one folder with the rest of the body,
+/// whatever that holds, and nothing in it is decoded.
 pub async fn destroy(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let name = unencoded_stream(&request).and_then(label).or_abort(400)?;
     folders::delete(user.id, &name).await?;
@@ -56,16 +56,10 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, request: Request)
     Ok(ok())
 }
 
-/// The raw rest of the body from the value of its first `s` field, when that value starts with a
-/// literal `user/`, as NetNewsWire sends it.
+/// The raw rest of the body from the value of its first `s` field.
 fn unencoded_stream(request: &Request) -> Option<&str> {
     let body = std::str::from_utf8(request.content()?).ok()?;
-    let start = if body.starts_with("s=") {
-        0
-    } else {
-        body.find("&s=")? + 1
-    };
-    let rest = &body[start + 2..];
 
-    rest.starts_with("user/").then_some(rest)
+    body.strip_prefix("s=")
+        .or_else(|| body.split_once("&s=").map(|(_, rest)| rest))
 }
