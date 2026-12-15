@@ -11,44 +11,9 @@ use crate::models::Enclosure;
 
 pub const READING_LIST: &str = "user/-/state/com.google/reading-list";
 pub const READ: &str = "user/-/state/com.google/read";
+pub const STARRED: &str = "user/-/state/com.google/starred";
 
 const LONG_ITEM_ID_PREFIX: &str = "tag:google.com,2005:reader/item/";
-
-/// A stream id the API recognizes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StreamId {
-    Feed(i64),
-    ReadingList,
-    Read,
-    Starred,
-}
-
-impl StreamId {
-    pub fn parse(raw: &str) -> Option<Self> {
-        if let Some(id) = raw.strip_prefix("feed/") {
-            return positive_decimal(id).map(Self::Feed);
-        }
-
-        match raw.strip_prefix("user/-/state/com.google/")? {
-            "reading-list" => Some(Self::ReadingList),
-            "read" => Some(Self::Read),
-            "starred" => Some(Self::Starred),
-            _ => None,
-        }
-    }
-
-    /// The entries reading the stream selects, or `None` when the id names no stream the API reads.
-    pub fn selection(self) -> Option<Selection> {
-        let all = Selection::of(Scope::All);
-
-        match self {
-            Self::Feed(feed_id) => Some(Selection::of(Scope::Feed(feed_id))),
-            Self::ReadingList => Some(all),
-            Self::Starred => Some(all.starred()),
-            Self::Read => None,
-        }
-    }
-}
 
 /// A label stream whose name no folder can have.
 #[derive(Debug)]
@@ -67,17 +32,24 @@ pub fn label(raw: Option<&str>) -> Result<Option<FolderName>, UnstorableLabel> {
     FolderName::parse(name).map(Some).ok_or(UnstorableLabel)
 }
 
+/// The feed a `feed/<id>` stream names.
+pub fn feed_id(raw: &str) -> Option<i64> {
+    raw.strip_prefix("feed/")?.parse().ok()
+}
+
 /// The entries a stream id in `s` or the path selects, or `None` when it isn't a stream the API reads.
 pub fn stream(raw: Option<&str>) -> Option<Selection> {
-    StreamId::parse(raw?)?.selection()
+    match raw? {
+        READING_LIST => Some(Selection::of(Scope::All)),
+        STARRED => Some(Selection::of(Scope::All).starred()),
+        raw => feed_id(raw).map(|feed_id| Selection::of(Scope::Feed(feed_id))),
+    }
 }
 
 /// The entries a stream request reads: its stream, without read entries when an `xt` names the read state,
 /// as NetNewsWire asks for the unread ids.
 pub fn filtered_stream(raw: Option<&str>, form: &Form) -> Option<Selection> {
-    let unread = form
-        .all("xt")
-        .any(|value| StreamId::parse(value) == Some(StreamId::Read));
+    let unread = form.all("xt").any(|value| value == READ);
 
     Some(Selection { unread, ..stream(raw)? })
 }
@@ -87,18 +59,16 @@ pub fn filtered_stream(raw: Option<&str>, form: &Form) -> Option<Selection> {
 pub fn state_change<'a>(added: impl Iterator<Item = &'a str>, removed: impl Iterator<Item = &'a str>) -> StateChange {
     let edits = added.map(|tag| (tag, true)).chain(removed.map(|tag| (tag, false)));
 
-    edits.fold(StateChange::default(), |change, (tag, added)| {
-        match (StreamId::parse(tag), added) {
-            (Some(StreamId::Read), _) => StateChange {
-                read: Some(added),
-                ..change
-            },
-            (Some(StreamId::Starred), _) => StateChange {
-                starred: Some(added),
-                ..change
-            },
-            _ => change,
-        }
+    edits.fold(StateChange::default(), |change, (tag, added)| match tag {
+        READ => StateChange {
+            read: Some(added),
+            ..change
+        },
+        STARRED => StateChange {
+            starred: Some(added),
+            ..change
+        },
+        _ => change,
     })
 }
 
@@ -193,12 +163,4 @@ impl From<EntryView> for Item {
             enclosure: entry.enclosures,
         }
     }
-}
-
-fn positive_decimal(raw: &str) -> Option<i64> {
-    if raw.starts_with('0') || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-
-    raw.parse().ok()
 }

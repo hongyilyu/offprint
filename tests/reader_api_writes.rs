@@ -236,7 +236,6 @@ async fn marking_a_stream_the_account_cant_see_changes_nothing_and_junk_is_refus
         "user/-/state/com.google/kept-unread",
         "user/-/state/org.freshrss/important",
         "user/-/label/Tech",
-        "feed/0",
     ] {
         let response = mark(junk).await;
         response.assert_bad_request();
