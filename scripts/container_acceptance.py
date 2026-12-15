@@ -134,7 +134,6 @@ def run():
     print(f"  published: {docker('port', name('app-1')).strip()}")
 
     step("create an account and an app password")
-    # Without a terminal the password prompt takes its default, so the command generates one and prints it once.
     created = app_command(env, "user:create", "alice@example.org")
     password = re.search(r"^Browser password: (\S+)$", created, re.M).group(1)
     print(indent(created.replace(password, "<generated>")))
