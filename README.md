@@ -171,5 +171,7 @@ The binary embeds the reader's production build from `dist/`, which `npm run bui
 npm run build && cargo test
 cargo fmt --check && cargo clippy --all-targets -- -D warnings
 npm run types:check && npm run check && npm test
-docker build -t offprint . && OFFPRINT_IMAGE=offprint python3 scripts/container_acceptance.py
+docker build -t offprint .
 ```
+
+CI also deploys the built image against PostgreSQL: it migrates, serves, signs a native client in, and keeps its account and token when the container is replaced.
