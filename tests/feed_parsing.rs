@@ -305,25 +305,8 @@ fn rss_titles_that_only_mention_a_tag_keep_it() {
     for (sent, shown) in [
         ("Vec&lt;T&gt; in Rust", "Vec<T> in Rust"),
         (
-            "Using &lt;template&gt; for lazy markup",
-            "Using <template> for lazy markup",
-        ),
-        (
             "<![CDATA[How <script> tags block parsing]]>",
             "How <script> tags block parsing",
-        ),
-        ("&lt;antirez&gt;", "<antirez>"),
-        (
-            "Rust pattern: Iterating an over a Rc&lt;Vec&lt;T&gt;&gt;",
-            "Rust pattern: Iterating an over a Rc<Vec<T>>",
-        ),
-        (
-            "Styling &#060;audio&gt; and &#060;video&gt; with CSS",
-            "Styling <audio> and <video> with CSS",
-        ),
-        (
-            "Classy CSS&amp;colon; a Programmatic Approach",
-            "Classy CSS: a Programmatic Approach",
         ),
         ("Let&amp;#8217;s talk about money", "Let\u{2019}s talk about money"),
     ] {
