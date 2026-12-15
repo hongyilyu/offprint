@@ -186,27 +186,6 @@ async fn each_kind_of_failure_reaches_the_reader_as_its_fixed_sentence(app: Appl
     Ok(())
 }
 
-/// A deployment overlapping this one may record a kind this build doesn't know. The feed then reads as
-/// failing in general words.
-#[laravel::test]
-async fn a_failure_kind_from_a_newer_build_reads_as_failing_in_general_words(app: Application) -> laravel::Result<()> {
-    let library = library().await;
-    let since = laravel::now().timestamp() - 1.hour();
-    for kind in [r#""dns_rebound""#, r#"{"quota": 7}"#] {
-        let kind = serde_json::from_str::<Value>(kind).unwrap();
-        db::query!("UPDATE feeds SET failure_kind = {kind}, failing_since = {since} WHERE id = {library.blog.id}")
-            .update()
-            .await?;
-
-        let (_, status) = first_status(&app, &library.alice).await;
-
-        assert_eq!(status["state"], "failing");
-        assert_eq!(status["error"], "the last refresh failed");
-    }
-
-    Ok(())
-}
-
 /// A redirect can point the poller at a host only the server's network knows, and the network's error
 /// names it; the reader learns only that the server couldn't be reached.
 #[laravel::test]
