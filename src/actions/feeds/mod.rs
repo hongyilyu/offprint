@@ -359,15 +359,7 @@ fn insert_len(entries: &[ParsedEntry]) -> usize {
     let fitting = entries
         .iter()
         .take_while(|entry| {
-            bytes += ROW_BYTES
-                + entry.source_item_key.len()
-                + entry.url.as_ref().map_or(0, String::len)
-                + entry.title.len()
-                + entry.author.as_ref().map_or(0, String::len)
-                + entry.content_html.len()
-                + serde_json::to_vec(&entry.enclosures)
-                    .expect("enclosures serialize")
-                    .len();
+            bytes += ROW_BYTES + entry.stored_bytes();
             bytes <= INSERT_BYTES
         })
         .count();

@@ -24,7 +24,8 @@ pub struct Entry {
 }
 
 /// A file an entry carries, such as a podcast episode's audio, stored in the shape the Reader API
-/// serves and both clients read: `type` is `""` and `length` is 0 when the publisher didn't say.
+/// serves and both clients read: `type` is `""` and `length` is 0 when the publisher didn't say, except
+/// that an untyped file the parser takes for a picture is typed `image`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, db::Json)]
 pub struct Enclosure {
     pub href: String,

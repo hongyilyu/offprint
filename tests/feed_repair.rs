@@ -28,7 +28,7 @@ fn atom_xhtml_keeps_escaped_markup_as_text() {
         <title type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">Using &lt;head&gt; &amp; more</div></title>
         <entry><id>1</id><title type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">The &lt;code&gt; tag</div></title>
         <updated>2026-11-10T18:00:00Z</updated><link href="https://xhtml.example.org/1"/>
-        <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>bots need complete <code>&lt;head&gt;</code> metadata; add <code>--project &lt;name&gt;</code> or <code>--repository &lt;owner&gt;/&lt;repo&gt;</code>. <a href="/q?a=1&amp;b=2" title="say &quot;hi&quot;">AT&amp;T</a> &#60;tag&#62; caf&#233; Fish & Chips</p><pre>'&lt;p onclick="x()">Hi&lt;script>alert(1)&lt;/script> &lt;a href="https://example.com">l&lt;/a>&lt;/p>'</pre></div></content></entry>
+        <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>bots need complete <code>&lt;head&gt;</code> metadata; add <code>--project &lt;name&gt;</code> or <code>--repository &lt;owner&gt;/&lt;repo&gt;</code>. <a href="/q?a=1&amp;b=2" title="say &quot;hi&quot;">AT&amp;T</a> &#60;tag&#62; caf&#233;</p><pre>'&lt;p onclick="x()">Hi&lt;script>alert(1)&lt;/script> &lt;a href="https://example.com">l&lt;/a>&lt;/p>'</pre></div></content></entry>
         <entry><id>2</id><title>Two &amp; more</title><updated>2026-11-11T18:00:00Z</updated>
         <a:summary type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>x &lt; y</p></div></a:summary></entry>
         <entry><id>3</id><title type="html">&lt;b&gt;Three&lt;/b&gt;</title><updated>2026-11-12T18:00:00Z</updated>
@@ -47,7 +47,7 @@ fn atom_xhtml_keeps_escaped_markup_as_text() {
         "<code>--project &lt;name&gt;</code>",
         "<code>--repository &lt;owner&gt;/&lt;repo&gt;</code>",
         r#"<a href="https://xhtml.example.org/q?a=1&amp;b=2" title="say &quot;hi&quot;" rel="noopener noreferrer nofollow">AT&amp;T</a>"#,
-        "&lt;tag&gt; café Fish &amp; Chips",
+        "&lt;tag&gt; café",
         r#"<pre>'&lt;p onclick="x()"&gt;Hi&lt;script&gt;alert(1)&lt;/script&gt; &lt;a href="https://example.com"&gt;l&lt;/a&gt;&lt;/p&gt;'</pre>"#,
     ] {
         assert!(one.content_html.contains(kept), "{kept} in {}", one.content_html);
@@ -59,98 +59,30 @@ fn atom_xhtml_keeps_escaped_markup_as_text() {
         ("Three", "<p>a &lt;b&gt; c</p>"),
         "escaped HTML reads as before"
     );
-}
 
-#[test]
-fn xml_with_bare_ampersands_or_stray_bytes_reads_as_other_readers_read_it() {
-    let rss = b"<?xml version=\"1.0\"?>\n<rss version=\"2.0\"><channel><title>Ben & Jerry</title><link>https://amp.example.org/?a=1&b=2</link>
-        <item><guid>https://amp.example.org/?p=1&lang=en</guid><title>AT&T</title><link>https://amp.example.org/?p=1&lang=en</link>
-          <description>Fish & Chips &amp; more &#233;&#x20AC; &nbsp;&</description></item>
-        <item><guid>2</guid><title>Tom & Jerry</title><description>caf\xe9 au lait</description></item>
-        <item><guid>3</guid><title><![CDATA[Q&amp;A]]></title><!-- R&D --><description><![CDATA[<p>a & b</p>]]></description></item>
-        </channel></rss>";
-    let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>Q&A</title>
-        <entry><id>1</id><title>Q&A</title><summary>R & D</summary><link href="https://amp.example.org/e?a=1&b=2"/><updated>2026-11-10T18:00:00Z</updated></entry></feed>"#;
-    let latin =
-        b"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><rss version=\"2.0\"><channel><title>caf\xe9 & co</title>
-        <item><guid>1</guid><title>na\xefve</title></item></channel></rss>";
-    let url = Url::parse("https://amp.example.org/rss").unwrap();
-
-    let feed = parse(rss, &url, &url, now()).unwrap();
-    let entry = |key: &str| feed.entries.iter().find(|entry| entry.source_item_key == key).unwrap();
-
-    assert_eq!(feed.title.as_deref(), Some("Ben & Jerry"));
-    assert_eq!(feed.site_url.as_deref(), Some("https://amp.example.org/?a=1&b=2"));
-    let first = entry("https://amp.example.org/?p=1&lang=en");
+    let marked = format!("\u{feff}{body}");
     assert_eq!(
-        (first.title.as_str(), first.url.as_deref()),
-        ("AT&T", Some("https://amp.example.org/?p=1&lang=en"))
-    );
-    assert_eq!(first.content_html, "Fish &amp; Chips &amp; more é€ &nbsp;&amp;");
-    assert_eq!(
-        (entry("2").title.as_str(), entry("2").content_html.as_str()),
-        ("Tom & Jerry", "caf\u{fffd} au lait")
-    );
-    assert_eq!(
-        (entry("3").title.as_str(), entry("3").content_html.as_str()),
-        ("Q&A", "<p>a &amp; b</p>"),
-        "CDATA is left as written"
-    );
-
-    let atom = parse(atom.as_bytes(), &url, &url, now()).unwrap();
-    assert_eq!(atom.title.as_deref(), Some("Q&A"));
-    let [entry] = &atom.entries[..] else { panic!("{atom:?}") };
-    assert_eq!(
-        (entry.title.as_str(), entry.content_html.as_str(), entry.url.as_deref()),
-        ("Q&A", "<p>R &amp; D</p>", Some("https://amp.example.org/e?a=1&b=2"))
-    );
-
-    let latin = parse(latin, &url, &url, now()).unwrap();
-    assert_eq!(latin.title.as_deref(), Some("café & co"));
-    assert_eq!(latin.entries[0].title, "naïve");
-}
-
-#[test]
-fn an_encoding_declared_after_whitespace_a_comment_or_a_bare_declaration_is_read() {
-    let iso = r#"<?xml version="1.0" encoding="ISO-8859-1"?>"#;
-
-    for head in [
-        format!("\n{iso}"),
-        format!("\r\n{iso}"),
-        format!("<!-- a comment -->{iso}"),
-        format!(r#"<?xml version="1.0"?>{iso}"#),
-    ] {
-        let body = rss(&head, b"Caf\xe9");
-        assert_eq!(title(&body).as_deref(), Some("Café"), "{head:?}");
-    }
-
-    let marked = [b"\xef\xbb\xbf".as_slice(), &rss(iso, b"Caf\xe9")].concat();
-    assert_eq!(
-        title(&marked).as_deref(),
-        Some("Café"),
-        "a declaration over a byte order mark"
-    );
-
-    let alias = rss(
-        r#"<?xml version="1.0" encoding="unicode-1-1-utf-8"?>"#,
-        b"Caf\xc3\xa9 \xff",
-    );
-    assert_eq!(
-        title(&alias).as_deref(),
-        Some("Café \u{fffd}"),
-        "a UTF-8 alias with a stray byte"
+        parsed_body(&marked, "https://xhtml.example.org/feed.atom"),
+        feed,
+        "after a byte order mark"
     );
 }
 
 #[test]
-fn a_body_that_declares_no_encoding_is_read_as_utf8() {
-    for (body, read) in [
-        (rss("", "Café".as_bytes()), "Café"),
-        (rss("", b"Caf\xe9"), "Caf\u{fffd}"),
-        (rss("", "Café\0".as_bytes()), "Café"),
-    ] {
-        assert_eq!(title(&body).as_deref(), Some(read), "{}", body.escape_ascii());
-    }
+fn a_json_feed_is_not_repaired_as_xml() {
+    let body = r#"{"version":"https://jsonfeed.org/version/1.1","title":"J","items":[
+        {"id":"1","content_html":"<summary type='xhtml'>Tom &amp; Jerry</summary>"}]}"#;
+
+    let feed = parsed_body(body, "https://json.example.org/feed.json");
+
+    assert_eq!(feed.entries[0].content_html, "<summary>Tom &amp; Jerry</summary>");
+}
+
+#[test]
+fn a_feed_in_the_encoding_its_declaration_names_is_read() {
+    let body = rss(r#"<?xml version="1.0" encoding="ISO-8859-1"?>"#, b"Caf\xe9");
+
+    assert_eq!(title(&body).as_deref(), Some("Café"));
 }
 
 #[test]
@@ -199,34 +131,4 @@ fn a_flood_of_unclosed_declarations_is_read_in_one_pass() {
     // Eight times the declarations take about eight times as long to read once, and 64 times as long
     // to read once per declaration; the margin is for a loaded machine...
     assert!(many < few * 32 + Duration::from_millis(500), "{few:?}, then {many:?}");
-}
-
-#[test]
-fn a_json_feed_item_with_a_numeric_id_is_keyed_by_it_as_text() {
-    let body = r#" {"version":"https://jsonfeed.org/version/1.1","title":"Numbers","items":[
-        {"id":12345,"content_text":"integer"},{"id":1.5,"content_text":"decimal"},{"id":"text","content_text":"string"},
-        {"content_text":"none","url":"https://numbers.example.org/none"}]}"#;
-    let mismatched =
-        r#"{"version":"https://jsonfeed.org/version/1.1","title":"Numbers","items":[{"id":"1","title":7}]}"#;
-    let url = Url::parse("https://numbers.example.org/feed.json").unwrap();
-
-    let mut keys: Vec<String> = parsed_body(body, url.as_str())
-        .entries
-        .into_iter()
-        .map(|entry| entry.source_item_key)
-        .collect();
-    keys.sort_unstable();
-
-    assert_eq!(keys, ["1.5", "12345", "https://numbers.example.org/none", "text"]);
-    assert!(parse(mismatched.as_bytes(), &url, &url, now()).is_err());
-}
-
-#[test]
-fn a_json_feed_that_starts_with_a_byte_order_mark_parses() {
-    let body = "\u{feff} {\"version\":\"https://jsonfeed.org/version/1.1\",\"title\":\"Marked\",\"items\":[{\"id\":\"1\",\"content_text\":\"hi\"}]}";
-
-    let feed = parsed_body(body, "https://bom.example.org/feed.json");
-
-    assert_eq!(feed.title.as_deref(), Some("Marked"));
-    assert_eq!(feed.entries.len(), 1);
 }

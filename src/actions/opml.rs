@@ -105,8 +105,8 @@ pub fn feeds(document: &[u8]) -> Option<Vec<Listed>> {
 /// An element's attribute, matched without regard to case as readers write `xmlUrl` both ways, the
 /// first one when a name repeats. A value whose references don't decode, such as one holding a bare
 /// `&`, which exports write in a URL's query, or naming an entity the document declares, reads as
-/// written in the document's encoding, or as lossy UTF-8 when its bytes aren't valid there, as feed-rs
-/// reads a feed's attributes; `FeedUrl` and `FolderName` still decide what it may name.
+/// written in the document's encoding, or as lossy UTF-8 when its bytes aren't valid there; `FeedUrl`
+/// and `FolderName` still decide what it may name.
 fn attribute(attributes: &[Attribute<'_>], name: &str, decoder: Decoder) -> Option<String> {
     let attribute = attributes.iter().find(|attribute| {
         attribute

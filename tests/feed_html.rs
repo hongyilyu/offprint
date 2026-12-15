@@ -72,24 +72,9 @@ fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
     assert_eq!(
         cleaned(r#"<div><IFRAME SRC='//player.vimeo.com/video/1'>fallback <b>text</b></IFRAME> after</div>"#),
         format!(
-            "<div><br>{}<br>fallback <b>text</b> after</div>",
+            "<div>{}fallback <b>text</b> after</div>",
             link("https://player.vimeo.com/video/1")
         )
-    );
-    assert_eq!(
-        cleaned(
-            r#"<iframe src="https://www.youtube.com/embed/x" width="560" height="315">Your browser does not support iframes.</iframe>"#
-        ),
-        format!(
-            "<br>{}<br>Your browser does not support iframes.",
-            link("https://www.youtube.com/embed/x")
-        ),
-        "what a frame holds reads apart from the link that stands for it"
-    );
-    assert_eq!(
-        cleaned(r#"<p>Watch: <iframe src="https://v.example/p">fallback</iframe> (2 min)</p>"#),
-        format!("<p>Watch: <br>{}<br>fallback (2 min)</p>", link("https://v.example/p")),
-        "the link's own line leaves the paragraph the frame sat in whole"
     );
     assert_eq!(
         cleaned(r#"<iframe title="see src=" src="https://v.example/real"></iframe>"#),
@@ -99,28 +84,10 @@ fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
     assert_eq!(
         cleaned(r#"<p>Before</p><iframe src="https://www.youtube.com/embed/abc" /><p>After one</p><p>After two</p>"#),
         format!(
-            "<p>Before</p><br>{}<br><p>After one</p><p>After two</p>",
+            "<p>Before</p>{}<p>After one</p><p>After two</p>",
             link("https://www.youtube.com/embed/abc")
         ),
         "a frame that never closes keeps what follows it"
-    );
-    assert_eq!(
-        cleaned(
-            r#"<iframe src="https://frames.example.org/one" /><p>Middle</p><iframe src="https://frames.example.org/two"></iframe><p>End <i>text</i></p>"#
-        ),
-        format!(
-            "<br>{}<br><p>Middle</p><br>{}<br><p>End <i>text</i></p>",
-            link("https://frames.example.org/one"),
-            link("https://frames.example.org/two")
-        ),
-        "a frame that a frame before it held is linked too"
-    );
-    assert_eq!(
-        cleaned(
-            r#"<iframe class="lazyload" data-src="https://frames.example.org/x"></iframe><noscript><iframe src="https://frames.example.org/x"></iframe></noscript>"#
-        ),
-        link("https://frames.example.org/x"),
-        "a frame that a noscript held is linked like any other"
     );
     assert_eq!(
         cleaned(
@@ -142,6 +109,13 @@ fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
             r#"<p>a<iframe src="javascript:alert(1)"></iframe><iframe srcdoc="<script>alert(1)</script>"></iframe><iframe data-src="https://x.example.org/" src="data:text/html,hi"></iframe>b</p>"#
         ),
         "<p>ab</p>"
+    );
+    assert_eq!(
+        cleaned(
+            r#"<iframe src="https://frames.example.org/one"><iframe src="https://frames.example.org/two"></iframe>"#
+        ),
+        link("https://frames.example.org/one"),
+        "what a frame holds is cleaned again, so a frame written inside one is never kept"
     );
 }
 
@@ -186,26 +160,6 @@ fn a_frame_written_in_a_comment_a_script_or_an_attribute_takes_no_text_with_it()
 }
 
 #[test]
-fn what_a_noscript_holds_is_read_as_markup() {
-    let body = r#"<rss version="2.0"><channel><title>Lazy</title><item><guid>1</guid><description><![CDATA[
-        <p><img class="lazyload" data-src="a.jpg"><noscript><img src="https://lazy.example.org/a.jpg" alt="A"></noscript></p>
-        <noscript><script>alert(1)</script><p onclick="x()">No script</p></noscript>]]></description></item></channel></rss>"#;
-
-    let html = &parsed_body(body, "https://lazy.example.org/feed").entries[0].content_html;
-
-    assert_eq!(
-        html.trim(),
-        r#"<p><img><img src="https://lazy.example.org/a.jpg" alt="A"></p>
-        <p>No script</p>"#
-    );
-    let deep = cleaned(&format!("{}<p>deep</p>", "<noscript>".repeat(100)));
-    assert!(
-        !deep.contains('<') && deep.ends_with("&lt;p&gt;deep&lt;/p&gt;"),
-        "a noscript nested deeper than the cleaner unwraps shows the rest as text: {deep}"
-    );
-}
-
-#[test]
 fn an_image_a_pixel_or_less_across_is_dropped_wherever_it_is() {
     for (html, expected) in [
         (
@@ -228,12 +182,6 @@ fn an_image_a_pixel_or_less_across_is_dropped_wherever_it_is() {
     ] {
         assert_eq!(cleaned(html), expected, "{html}");
     }
-
-    let deep = format!(
-        r#"<p>Text</p><img src="https://t.example/p.gif" width="1" height="1">{}x"#,
-        "<noscript>".repeat(5)
-    );
-    assert!(!cleaned(&deep).contains("<img"), "{}", cleaned(&deep));
 }
 
 #[test]
@@ -243,9 +191,11 @@ fn an_entry_over_a_mebibyte_is_dropped_and_a_long_one_stays_whole() {
     let body = format!(
         r#"<rss version="2.0"><channel><title>t</title><link>https://long.example.org/</link>
         <item><guid>body</guid><title>Huge</title><description><![CDATA[<p>{huge}</p>]]></description></item>
+        <item><guid>{huge}</guid><title>Key</title></item>
         <item><guid>title</guid><title>{huge}</title></item>
         <item><guid>author</guid><title>Byline</title><author>{huge}</author></item>
         <item><guid>link</guid><title>Link</title><link>https://long.example.org/{huge}</link></item>
+        <item><guid>file</guid><title>File</title><link>https://long.example.org/file</link><enclosure url="https://long.example.org/{huge}" type="audio/mpeg"/></item>
         <item><guid>tagged</guid><title>Tagged</title><description><![CDATA[{tagged}]]></description></item>
         </channel></rss>"#
     );

@@ -13,27 +13,11 @@ use url::Url;
 
 use super::html::{decoded, sanitize};
 use super::repair;
-use crate::models::{Enclosure, Feed, Subscription};
+use crate::models::{Enclosure, Subscription};
 
-/// The longest publisher id kept as is. Longer ones are hashed so they fit the unique btree index on
-/// `(feed_id, source_item_key)`, which refuses keys of more than about 2.7 KB.
-const MAX_KEY_BYTES: usize = 512;
-
-/// The most text an entry's link, title, author and cleaned HTML hold together, what one row costs to store
-/// and to serve: about twice the longest real entry on record, 562 KB on danluu.com. A longer entry is dropped.
+/// The most an entry stores, which is what one row costs to keep and to serve: about twice the longest real
+/// entry on record, 562 KB on danluu.com. A longer entry is dropped.
 const MAX_ENTRY_BYTES: usize = 1024 * 1024;
-
-/// The most files an entry keeps. A real episode carries one, often listed twice, as an `<enclosure>`
-/// and as Media RSS content, and clients play the first.
-const MAX_ENCLOSURES: usize = 8;
-
-/// The longest media type kept: RFC 6838 caps a type and its subtype at 127 characters each.
-const MAX_MEDIA_TYPE_CHARS: usize = 255;
-
-/// The most entries one refresh keeps, the newest: over four times the most a real feed on record
-/// lists, BBC In Our Time's 1,129. A feed that mints new ids on every fetch then adds at most this many
-/// rows a refresh.
-const MAX_ENTRIES: usize = 5_000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParsedFeed {
@@ -52,6 +36,20 @@ pub struct ParsedEntry {
     pub content_html: String,
     pub published_at: Option<Timestamp>,
     pub enclosures: Vec<Enclosure>,
+}
+
+impl ParsedEntry {
+    /// The bytes of text and files this entry stores.
+    pub(super) fn stored_bytes(&self) -> usize {
+        self.source_item_key.len()
+            + self.url.as_ref().map_or(0, String::len)
+            + self.title.len()
+            + self.author.as_ref().map_or(0, String::len)
+            + self.content_html.len()
+            + serde_json::to_vec(&self.enclosures)
+                .expect("enclosures serialize")
+                .len()
+    }
 }
 
 /// Parse a feed stored as `feed_url` and fetched from `fetched_from`, the URL that answered after
@@ -78,10 +76,7 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
         "both reads of one body hold the same entries"
     );
 
-    let site_url = match feed.feed_type {
-        FeedType::JSON => json_home_page(body, fetched_from),
-        _ => page_link(&feed.links, fetched_from),
-    };
+    let site_url = page_link(&feed.links, fetched_from);
     let site = site_url.clone().unwrap_or_else(|| fetched_from.clone());
 
     let source = Source {
@@ -101,27 +96,18 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
         .zip(feed.entries)
         .filter(|(key, _)| seen.insert(key.clone()))
         .map(|(key, entry)| self::entry(key, entry, &source))
-        .filter(|entry| {
-            entry.url.as_ref().map_or(0, String::len)
-                + entry.title.len()
-                + entry.author.as_ref().map_or(0, String::len)
-                + entry.content_html.len()
-                <= MAX_ENTRY_BYTES
-        })
+        .filter(|entry| entry.stored_bytes() <= MAX_ENTRY_BYTES)
         .collect();
     // Feeds list newest first, so undated entries keep that order reversed...
     entries.reverse();
     entries.sort_by_key(|entry| entry.published_at);
-    entries.drain(..entries.len().saturating_sub(MAX_ENTRIES));
 
     Ok(ParsedFeed {
         title: feed
             .title
             .map(|title| plain_text(&title, rss))
             .filter(|title| !title.is_empty() && title.chars().count() <= Subscription::MAX_TITLE_CHARS),
-        site_url: site_url
-            .map(String::from)
-            .filter(|url| url.len() <= Feed::MAX_URL_BYTES),
+        site_url: site_url.map(String::from),
         entries,
     })
 }
@@ -174,21 +160,13 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
         entry.links.iter().filter(|link| !is_attachment(link, feed_type)),
         fetched_from,
     );
-    let guid = rss.then(|| permalink(&entry.id)).flatten();
     let enclosures = enclosures(&entry, fetched_from, feed_type);
-    // An episode with no page of its own opens its file, as other readers do, before its guid, which
-    // may not be a page: feed-rs drops `isPermaLink="false"`... A photo or a document is no page
-    // either, so it comes after the guid.
-    let file = enclosures
-        .first()
-        .and_then(|enclosure| Url::parse(&enclosure.href).ok());
-    let episode = enclosures.first().is_some_and(plays);
+    // An item with no page of its own, as some podcasts' older episodes, opens its first file.
     let url = page
-        .clone()
-        .or_else(|| file.clone().filter(|_| episode))
-        .or_else(|| guid.clone())
-        .or(file);
-    let content_base = page.or(guid).unwrap_or_else(|| site.clone());
+        .as_ref()
+        .map(Url::to_string)
+        .or_else(|| enclosures.first().map(|file| file.href.clone()));
+    let content_base = page.unwrap_or_else(|| site.clone());
     let content_html = body(&entry, *rss)
         .map(|(body, is_html)| {
             if is_html {
@@ -207,8 +185,8 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
 
     ParsedEntry {
         source_item_key,
-        author: author(&entry, &enclosures, feed_type, authors),
-        url: url.map(String::from),
+        author: author(&entry, feed_type, authors),
+        url,
         title: entry.title.map(|title| plain_text(&title, *rss)).unwrap_or_default(),
         content_html,
         published_at,
@@ -216,10 +194,8 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
     }
 }
 
-/// The files an entry carries, each web address once, at most `MAX_ENCLOSURES`, audio and video
-/// first: RSS `<enclosure>` and Media RSS content, Atom `rel="enclosure"` links, and JSON Feed
-/// attachments, which feed-rs lists as links with a media type. A file at the feed's own address, as
-/// an empty `url` resolves to, or at one too long to be a feed's isn't one.
+/// The files an entry carries, each web address once: RSS `<enclosure>` and Media RSS content, Atom
+/// `rel="enclosure"` links, and JSON Feed attachments, which feed-rs lists as links with a media type.
 fn enclosures(entry: &model::Entry, base: &Url, feed_type: &FeedType) -> Vec<Enclosure> {
     let media = entry
         .media
@@ -239,29 +215,20 @@ fn enclosures(entry: &model::Entry, base: &Url, feed_type: &FeedType) -> Vec<Enc
         .map(|link| (link.href.as_str(), link.media_type.clone(), link.length));
 
     let mut seen = HashSet::new();
-    let mut enclosures: Vec<Enclosure> = media
+    media
         .chain(links)
         .filter_map(|(href, media_type, length)| {
-            let url = web_url(href, base).filter(|url| url != base && url.as_str().len() <= Feed::MAX_URL_BYTES)?;
-            let media_type: String = without_nul(media_type.as_deref().unwrap_or_default().trim())
-                .chars()
-                .take(MAX_MEDIA_TYPE_CHARS)
-                .collect();
+            let url = web_url(href, base)?;
             seen.insert(url.clone()).then(|| Enclosure {
-                media_type: if media_type.is_empty() && is_image(&url) {
-                    "image".to_owned()
-                } else {
-                    media_type
+                media_type: match media_type.as_deref().unwrap_or_default().trim() {
+                    "" if is_image(&url) => "image".to_owned(),
+                    media_type => media_type.to_owned(),
                 },
                 href: url.into(),
                 length: length.unwrap_or_default(),
             })
         })
-        .collect();
-    enclosures.sort_by_cached_key(|enclosure| !plays(enclosure));
-    enclosures.truncate(MAX_ENCLOSURES);
-
-    enclosures
+        .collect()
 }
 
 /// Whether a link is a JSON Feed attachment, which feed-rs lists among an item's links, as it does
@@ -270,32 +237,15 @@ fn is_attachment(link: &Link, feed_type: &FeedType) -> bool {
     matches!(feed_type, FeedType::JSON) && link.media_type.is_some()
 }
 
-/// Whether a file is audio or video, as a podcast episode's is: by its media type, or by its address's
-/// extension when it has none, as feed-rs leaves a type it can't read. Newsboat keeps only an item's
-/// first file, and its auto-enqueue skips a file whose type is set and, compared case-sensitively,
-/// neither starts `audio/` or `video/` nor is exactly `application/ogg`. The type is compared in any
-/// letter case here, so a capitalised `AUDIO/MPEG` plays here but isn't queued there.
-fn plays(enclosure: &Enclosure) -> bool {
-    let media_type = enclosure.media_type.to_ascii_lowercase();
-    if media_type.is_empty() {
-        let extensions = [".mp3", ".m4a", ".aac", ".ogg", ".opus", ".mp4", ".m4v", ".webm", ".mov"];
-        return Url::parse(&enclosure.href).is_ok_and(|url| ends_in(&url, &extensions));
-    }
-
-    media_type.starts_with("audio/") || media_type.starts_with("video/") || media_type == "application/ogg"
-}
-
-/// Whether a file's address ends in an image's extension. feed-rs keeps no Media RSS `medium`, so
-/// this is how a file without a type is still known as an image, which Newsboat would otherwise queue
-/// as a podcast.
+/// Whether a file's path ends in one of these extensions. feed-rs keeps no Media RSS `medium`, so this is
+/// how a picture without a type is still known as one, and NetNewsWire shows an article's picture only when
+/// its type says it is one.
 fn is_image(url: &Url) -> bool {
-    ends_in(url, &[".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"])
-}
-
-fn ends_in(url: &Url, extensions: &[&str]) -> bool {
     let path = url.path().to_ascii_lowercase();
 
-    extensions.iter().any(|extension| path.ends_with(extension))
+    [".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"]
+        .iter()
+        .any(|extension| path.ends_with(extension))
 }
 
 /// What an entry says: its content, else its summary, else what its first media object holds, and
@@ -325,12 +275,12 @@ fn body(entry: &model::Entry, rss: bool) -> Option<(Cow<'_, str>, bool)> {
 /// Entries without an id that share a link, as a status page's updates do, are one entry: a key that
 /// also read the others would change whenever one of them came or went, storing each update twice.
 fn key(entry: &model::Entry, feed_url: &Url, rss: bool) -> String {
-    let id = without_nul(entry.id.trim());
+    let id = entry.id.trim();
     if !id.is_empty() {
-        return capped(id);
+        return id.to_owned();
     }
     if let Some(link) = page_link(&entry.links, feed_url) {
-        return capped(link.into());
+        return link.into();
     }
 
     let title = entry.title.as_ref().map_or("", |title| title.content.as_str());
@@ -351,41 +301,14 @@ fn key(entry: &model::Entry, feed_url: &Url, rss: bool) -> String {
     format!("sha256:{}", hex::encode(digest))
 }
 
-fn capped(key: String) -> String {
-    if key.len() <= MAX_KEY_BYTES {
-        return key;
-    }
-
-    format!("sha256:{}", hex::encode(Sha256::digest(&key)))
-}
-
 /// An entry's byline: its own author's, else the feed's. Atom says an entry without an author has
 /// the feed's (RFC 4287 §4.2.1), and podcast apps read an RSS channel's `<itunes:author>` the same way.
-/// Before an RSS channel's, an episode's own `<itunes:author>`: feed-rs files it as a media credit,
-/// as it does a news photo's `<media:credit>`, so a credit counts only for an entry that carries audio
-/// or video, and in Atom only after the feed's author.
-fn author(
-    entry: &model::Entry,
-    enclosures: &[Enclosure],
-    feed_type: &FeedType,
-    feed_authors: &[Person],
-) -> Option<String> {
-    let named = |people: &[Person]| people.iter().find_map(|person| byline(person, feed_type));
-    let episode = enclosures.iter().any(plays);
-    let credited = || {
-        entry
-            .media
-            .iter()
-            .flat_map(|media| &media.credits)
-            .find_map(|credit| Some(without_nul(credit.entity.trim())).filter(|name| !name.is_empty()))
-            .filter(|_| episode)
-    };
-    let inherited = || named(feed_authors);
-
-    match feed_type {
-        FeedType::Atom => named(&entry.authors).or_else(inherited).or_else(credited),
-        _ => named(&entry.authors).or_else(credited).or_else(inherited),
-    }
+fn author(entry: &model::Entry, feed_type: &FeedType, feed_authors: &[Person]) -> Option<String> {
+    entry
+        .authors
+        .iter()
+        .chain(feed_authors)
+        .find_map(|person| byline(person, feed_type))
 }
 
 /// The name to show for a person. feed-rs files an RSS `<author>` as a person named "author" whose
@@ -403,34 +326,16 @@ fn byline(person: &Person, feed_type: &FeedType) -> Option<String> {
         (_, name, _) => name,
     };
 
-    Some(without_nul(name.trim())).filter(|name| !name.is_empty())
+    Some(name.trim().to_owned()).filter(|name| !name.is_empty())
 }
 
-/// The first link to a web page rather than to the feed itself, made absolute, if it's http or https.
+/// The first link without a rel, or with rel `alternate`, made absolute, if it's http or https. A JSON Feed
+/// lists its `feed_url` as such a link, after its `home_page_url`.
 fn page_link<'a>(links: impl IntoIterator<Item = &'a Link>, base: &Url) -> Option<Url> {
     links
         .into_iter()
         .filter(|link| link.rel.as_deref().is_none_or(|rel| rel == "alternate"))
         .find_map(|link| web_url(&link.href, base))
-}
-
-/// An RSS `<guid>` that's an absolute web address. RSS reads a guid as the item's permalink unless
-/// it says `isPermaLink="false"`, which feed-rs doesn't keep, so any such guid counts.
-fn permalink(id: &str) -> Option<Url> {
-    Url::parse(id.trim())
-        .ok()
-        .filter(|url| matches!(url.scheme(), "http" | "https"))
-}
-
-/// A JSON Feed's home page. feed-rs lists `home_page_url` and the feed's own `feed_url` as links that
-/// nothing tells apart, so it's read from the document itself.
-fn json_home_page(body: &[u8], base: &Url) -> Option<Url> {
-    #[derive(Deserialize)]
-    struct Home {
-        home_page_url: Option<String>,
-    }
-
-    web_url(&serde_json::from_slice::<Home>(body).ok()?.home_page_url?, base)
 }
 
 pub(super) fn web_url(href: &str, base: &Url) -> Option<Url> {
@@ -485,7 +390,7 @@ fn plain_text(text: &Text, rss: bool) -> String {
         text.content.clone()
     };
 
-    without_nul(text.split_whitespace().collect::<Vec<_>>().join(" ").as_str())
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Whether text holds a character reference (`&amp;`, `&#8217;`, `&#x2019;`) or an end tag (`</b>`).
@@ -497,15 +402,27 @@ fn reads_as_html(text: &str) -> bool {
     end_tag
         || text
             .match_indices('&')
-            .any(|(at, _)| repair::is_reference(&text.as_bytes()[at + 1..]))
+            .any(|(at, _)| is_reference(&text.as_bytes()[at + 1..]))
+}
+
+/// Whether the text after an `&` is the rest of a reference: a name, `#` and digits, or `#x` and hex
+/// digits, ended by `;`.
+fn is_reference(rest: &[u8]) -> bool {
+    let (body, valid): (&[u8], fn(&u8) -> bool) = match rest.strip_prefix(b"#") {
+        Some(number) => match number.strip_prefix(b"x").or_else(|| number.strip_prefix(b"X")) {
+            Some(hex) => (hex, u8::is_ascii_hexdigit),
+            None => (number, u8::is_ascii_digit),
+        },
+        None if rest.first().is_some_and(u8::is_ascii_alphabetic) => (rest, u8::is_ascii_alphanumeric),
+        None => return false,
+    };
+    let length = body.iter().take_while(|byte| valid(byte)).count();
+
+    length > 0 && body.get(length) == Some(&b';')
 }
 
 /// Whether a media type, such as `text/html` or `application/xhtml+xml`, is markup rather than text.
 /// It reads the type through `Display` because feed-rs doesn't export the media type it stores.
 fn is_html(media_type: &impl fmt::Display) -> bool {
     media_type.to_string().contains("html")
-}
-
-fn without_nul(text: &str) -> String {
-    text.replace('\0', "")
 }

@@ -6,13 +6,6 @@ use url::Url;
 
 use super::parse::web_url;
 
-/// The most times a body is unwrapped and cleaned again. Each round reads as markup what a frame or a
-/// `<noscript>` held as raw text in the round before, such as a frame a `<noscript>` held; what one
-/// still holds after the last round shows as text. Each round parses the whole body again, and
-/// html5ever's cost grows with the square of nesting depth, so the bound stays at what real feeds need:
-/// a frame in a `<noscript>`, or a frame after a frame written as if it closed itself.
-const UNWRAPS: usize = 2;
-
 /// Article markup with what a browser could run or load unasked removed: scripts, styles, event
 /// handlers, frames, `javascript:` URLs and images a pixel or less across. Relative links and images
 /// become absolute. The cleaned markup holds no NUL, which PostgreSQL refuses, since html5ever drops or
@@ -20,71 +13,57 @@ const UNWRAPS: usize = 2;
 pub(super) fn sanitize(html: &str, base: &Url) -> String {
     let mut framed = cleaner(base);
     framed
-        .add_tags(["iframe", "noscript"])
+        .add_tags(["iframe"])
         .add_tag_attributes("iframe", ["src", "width", "height"]);
 
-    let mut cleaned = framed.clean(html).to_string();
-    for _ in 0..UNWRAPS {
-        match unwrapped(&cleaned, base) {
-            Some(unwrapped) => cleaned = framed.clean(&unwrapped).to_string(),
-            None => return without_pixels(&cleaned),
-        }
-    }
+    let cleaned = framed.clean(html).to_string();
+    let cleaned = match unwrapped(&cleaned, base) {
+        Some(unwrapped) => cleaner(base).clean(&unwrapped).to_string(),
+        None => cleaned,
+    };
 
-    without_pixels(&cleaner(base).clean(&cleaned).to_string())
+    without_pixels(&cleaned)
 }
 
+/// The cleaner, which drops a `<noscript>` with what it holds, a lazily loaded image's fallback that
+/// it would otherwise show as escaped markup.
 fn cleaner(base: &Url) -> ammonia::Builder<'static> {
     let mut cleaner = ammonia::Builder::default();
     cleaner
         .link_rel(Some("noopener noreferrer nofollow"))
-        .url_relative(UrlRelative::RewriteWithBase(base.clone()));
+        .url_relative(UrlRelative::RewriteWithBase(base.clone()))
+        .add_clean_content_tags(["noscript"]);
 
     cleaner
 }
 
-/// Cleaned markup with each frame and `<noscript>` the cleaner kept replaced by the raw text it held,
-/// a frame's after a link to its `src` when that's a web address and the frame is more than a pixel
-/// across, or `None` when it kept neither. The cleaner drops both: an embedded video would vanish
-/// without a trace, a frame written as if it closed itself holds the rest of the article, and a lazily
-/// loaded image's fallback would show as escaped markup. A frame that held something links from a line
-/// of its own, so the link doesn't run into its fallback text; a line break, unlike a paragraph, doesn't
-/// split the paragraph the frame sat in. What this returns holds raw text, so it must be cleaned again.
+/// Cleaned markup with each frame the cleaner kept replaced by a link to its `src`, when that's a web
+/// address and the frame is more than a pixel across, and the raw text it held, or `None` when it kept
+/// none. The cleaner drops a frame, so an embedded video would vanish without a trace, and a frame
+/// written as if it closed itself holds the rest of the article. What this returns holds raw text, so
+/// it must be cleaned again.
 ///
 /// The cleaner writes a `<` in text and in attribute values as `&lt;` and a `"` in a value as `&quot;`,
-/// so in what it writes a `<` starts a tag, and the raw text of a frame or a `<noscript>`, which it
-/// doesn't escape, ends at the element's first end tag.
+/// so in what it writes a `<` starts a tag, and the raw text of a frame, which it doesn't escape, ends
+/// at the frame's first end tag.
 fn unwrapped(cleaned: &str, base: &Url) -> Option<String> {
+    const OPEN: &str = "<iframe";
+    const CLOSE: &str = "</iframe>";
     let mut unwrapped = String::new();
-    let (mut copied, mut from) = (0, 0);
-    while let Some(found) = cleaned[from..].find('<') {
-        let at = from + found;
+    let mut copied = 0;
+    while let Some(found) = cleaned[copied..].find(OPEN) {
+        let at = copied + found;
         let rest = &cleaned[at..];
-        let Some(name) = ["iframe", "noscript"]
-            .into_iter()
-            .find(|name| rest[1..].starts_with(name) && rest[1 + name.len()..].starts_with([' ', '>']))
-        else {
-            from = at + 1;
-            continue;
-        };
         let held = at + rest.find('>').map_or(rest.len(), |gt| gt + 1);
-        let close = format!("</{name}>");
-        let end = cleaned[held..].find(&close).map_or(cleaned.len(), |end| held + end);
-        let text = &cleaned[held..end];
+        let end = cleaned[held..].find(CLOSE).map_or(cleaned.len(), |end| held + end);
 
         unwrapped.push_str(&cleaned[copied..at]);
-        if let Some(url) = frame_link(&cleaned[at..held], base).filter(|_| name == "iframe") {
+        if let Some(url) = frame_link(&cleaned[at..held], base) {
             let href = ammonia::clean_text(url.as_str());
-            let link = format!(r#"<a href="{href}">{href}</a>"#);
-            if text.trim().is_empty() {
-                unwrapped.push_str(&link);
-            } else {
-                unwrapped.push_str(&format!("<br>{link}<br>"));
-            }
+            unwrapped.push_str(&format!(r#"<a href="{href}">{href}</a>"#));
         }
-        unwrapped.push_str(text);
-        copied = (end + close.len()).min(cleaned.len());
-        from = copied;
+        unwrapped.push_str(&cleaned[held..end]);
+        copied = (end + CLOSE.len()).min(cleaned.len());
     }
     if copied == 0 {
         return None;

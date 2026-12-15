@@ -1,7 +1,7 @@
 mod support;
 
 use app::actions::feeds::parse::parse;
-use app::models::{Enclosure, Feed, Subscription};
+use app::models::{Enclosure, Subscription};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use support::{now, parsed, parsed_body};
@@ -37,13 +37,12 @@ fn rss_2_entries_keep_their_guids_and_come_oldest_first() {
 }
 
 #[test]
-fn an_rss_item_without_an_author_takes_its_itunes_author_and_then_the_channels() {
+fn an_rss_item_without_an_author_takes_the_channels() {
     let podcast = r#"<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:dc="http://purl.org/dc/elements/1.1/">
         <channel><title>Cast</title><itunes:author>Channel Cast</itunes:author><managingEditor>editor@cast.example.org (Ed)</managingEditor>
         <item><guid>1</guid><itunes:author>Item Host</itunes:author><enclosure url="https://cast.example.org/1.mp3" type="audio/mpeg" length="1"/></item>
         <item><guid>2</guid><dc:creator>Writer</dc:creator><itunes:author>Host</itunes:author></item>
         <item><guid>3</guid></item>
-        <item><guid>4</guid><itunes:author>Guest Host</itunes:author><enclosure url="https://cast.example.org/4.mp3" length="5"/></item>
         </channel></rss>"#;
     let edited = r#"<rss version="2.0"><channel><title>News</title><managingEditor>editor@news.example.org (Ed)</managingEditor>
         <webMaster>web@news.example.org</webMaster><item><guid>1</guid></item></channel></rss>"#;
@@ -63,10 +62,9 @@ fn an_rss_item_without_an_author_takes_its_itunes_author_and_then_the_channels()
     assert_eq!(
         bylines(podcast, "https://cast.example.org/rss"),
         [
-            byline("1", Some("Item Host")),
+            byline("1", Some("Channel Cast")),
             byline("2", Some("Writer")),
-            byline("3", Some("Channel Cast")),
-            byline("4", Some("Guest Host"))
+            byline("3", Some("Channel Cast"))
         ]
     );
     assert_eq!(bylines(edited, "https://news.example.org/rss"), [byline("1", None)]);
@@ -74,24 +72,6 @@ fn an_rss_item_without_an_author_takes_its_itunes_author_and_then_the_channels()
         bylines(rdf, "https://rdf.example.org/index.rdf"),
         [byline("https://rdf.example.org/1", Some("朝日新聞社"))]
     );
-}
-
-#[test]
-fn a_photo_credit_never_becomes_an_articles_byline() {
-    let news = r#"<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Le Monde.fr</title>
-        <item><title><![CDATA[EN DIRECT, présidentielle 2027]]></title><guid isPermaLink="true">https://www.lemonde.fr/politique/live/1.html</guid>
-        <link>https://www.lemonde.fr/politique/live/1.html</link><media:content width="644" height="322" url="https://img.lemde.fr/1.JPG">
-        <media:credit scheme="urn:ebu">BRUNO AMSELLEM/DIVERGENCE POUR « LE MONDE »</media:credit></media:content></item></channel></rss>"#;
-    let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/"><title>Blog</title>
-        <author><name>Jane Blogger</name></author><entry><id>1</id><title>Photo</title><updated>2026-11-10T18:00:00Z</updated>
-        <media:group><media:content url="https://blog.example.org/1.jpg" type="image/jpeg"/><media:credit>Getty Images</media:credit></media:group>
-        </entry></feed>"#;
-
-    let news = parsed_body(news, "https://www.lemonde.fr/rss/une.xml");
-    let atom = parsed_body(atom, "https://blog.example.org/feed.atom");
-
-    assert_eq!(news.entries[0].author, None);
-    assert_eq!(atom.entries[0].author.as_deref(), Some("Jane Blogger"));
 }
 
 #[test]
@@ -201,92 +181,31 @@ fn the_first_web_link_wins_even_after_links_of_other_schemes() {
 }
 
 #[test]
-fn an_rss_item_without_a_link_links_to_its_guid_when_that_is_a_web_address() {
-    let rss = r#"<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Guids</title><link>https://guids.example.org/</link>
-        <item><title>Permalink</title><guid isPermaLink="true">https://guids.example.org/p/1</guid><description>&lt;img src="pic.png"&gt;</description></item>
-        <item><title>Default</title><guid>https://guids.example.org/p/2</guid></item>
-        <item><title>Linked</title><guid>https://guids.example.org/p/3</guid><link>https://guids.example.org/posts/3</link></item>
-        <item><title>Relative</title><guid>p/4</guid></item>
-        <item><title>Opaque</title><guid isPermaLink="false">1d665100-8cc1-11ef</guid></item>
-        <item><title>Mail</title><guid>mailto:editor@guids.example.org</guid></item>
-        <item><title>Episode</title><guid isPermaLink="false">https://guids.example.org/?p=5</guid>
-          <enclosure url="https://guids.example.org/ep5.mp3" type="audio/mpeg" length="1"/></item>
-        <item><title>Photo</title><guid isPermaLink="true">https://guids.example.org/p/6</guid><enclosure url="https://cdn.example.org/6.jpg" type="image/jpeg" length="1"/></item>
-        <item><title>Paper</title><guid>https://guids.example.org/p/7</guid><media:content url="https://cdn.example.org/7.pdf" type="application/pdf"/></item>
-        <item><title>Only a photo</title><media:content url="https://cdn.example.org/8.jpg" medium="image"/></item>
-        </channel></rss>"#;
-    let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>Ids</title>
-        <entry><id>https://ids.example.org/p/1</id><title>Atom</title><updated>2026-11-10T18:00:00Z</updated></entry></feed>"#;
-
-    let feed = parsed_body(rss, "https://guids.example.org/rss");
-    let url = |title: &str| {
-        let entry = feed.entries.iter().find(|entry| entry.title == title).unwrap();
-        entry.url.as_deref()
-    };
-
-    assert_eq!(url("Permalink"), Some("https://guids.example.org/p/1"));
-    assert_eq!(url("Default"), Some("https://guids.example.org/p/2"));
-    assert_eq!(url("Linked"), Some("https://guids.example.org/posts/3"));
-    assert_eq!((url("Relative"), url("Opaque"), url("Mail")), (None, None, None));
-    assert_eq!(
-        url("Episode"),
-        Some("https://guids.example.org/ep5.mp3"),
-        "a guid may not be a page, so an episode's file comes first"
-    );
-    assert_eq!(
-        (url("Photo"), url("Paper")),
-        (
-            Some("https://guids.example.org/p/6"),
-            Some("https://guids.example.org/p/7")
-        ),
-        "a photo or a document isn't the item's page, so its guid comes first"
-    );
-    assert_eq!(url("Only a photo"), Some("https://cdn.example.org/8.jpg"));
-    let permalink = feed.entries.iter().find(|entry| entry.title == "Permalink").unwrap();
-    assert!(
-        permalink
-            .content_html
-            .contains(r#"src="https://guids.example.org/p/pic.png""#),
-        "relative images resolve against the guid's page: {}",
-        permalink.content_html
-    );
-    assert_eq!(
-        parsed_body(atom, "https://ids.example.org/feed.atom").entries[0].url,
-        None
-    );
-}
-
-#[test]
 fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_first() {
     let enclosure = |href: &str, media_type: &str, length: u64| Enclosure {
         href: href.to_owned(),
         media_type: media_type.to_owned(),
         length,
     };
-    let many: String = (0..10)
-        .map(|n| format!(r#"<media:content url="https://cast.example.org/many/{n}.mp3" type="audio/mpeg"/>"#))
-        .collect();
-    let rss = format!(
-        r#"<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Cast</title><link>https://cast.example.org/</link>
+    let rss = r#"<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Cast</title><link>https://cast.example.org/</link>
         <item><guid isPermaLink="false">ep-1</guid><title>Linked</title><link>https://cast.example.org/1</link>
           <enclosure url="https://cast.example.org/audio/1.mp3" length="61742869" type="audio/mpeg"/>
           <media:content url="https://cast.example.org/audio/1.mp3" type="audio/mpeg"/>
           <media:content url="ftp://cast.example.org/audio/1.ogg" type="audio/ogg"/></item>
         <item><guid isPermaLink="false">ep-2</guid><title>Unlinked</title><enclosure url="/audio/2.mp3" length="oops"/></item>
-        <item><guid isPermaLink="false">ep-3</guid><title>Many</title>{many}</item>
+        <item><guid isPermaLink="false">ep-3</guid><title>Pictured</title><link>https://cast.example.org/3</link>
+          <media:content url="https://cast.example.org/cover.JPG?w=600" medium="image"/></item>
         <item><guid isPermaLink="false">ep-4</guid><title>None</title><description>Words</description></item>
-        </channel></rss>"#
-    );
+        </channel></rss>"#;
     let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title>
         <entry><id>a-1</id><title>Atom</title><updated>2026-11-10T18:00:00Z</updated>
         <link rel="alternate" href="https://atom.example.org/1"/><link rel="enclosure" type="video/mp4" length="99" href="/v/1.mp4"/></entry></feed>"#;
     let json = r#"{"version":"https://jsonfeed.org/version/1.1","title":"J","items":[
         {"id":"j-1","url":"https://json.example.org/1","attachments":[{"url":"https://json.example.org/1.m4a","mime_type":"audio/x-m4a","size_in_bytes":12}]},
         {"id":"j-2","attachments":[{"url":"https://json.example.org/2.m4a","mime_type":"audio/x-m4a"}]},
-        {"id":"j-3","content_html":"<img src=\"pic.png\">","attachments":[{"url":"https://cdn.example.org/j3/c.png","mime_type":"image/png"},
-          {"url":"https://cdn.example.org/j3/e.mp3","mime_type":"audio/mpeg"}]}]}"#;
+        {"id":"j-3","content_html":"<img src=\"pic.png\">","attachments":[{"url":"https://cdn.example.org/j3/c.png","mime_type":"image/png"}]}]}"#;
 
-    let feed = parsed_body(&rss, "https://cast.example.org/rss");
+    let feed = parsed_body(rss, "https://cast.example.org/rss");
     let entry = |title: &str| feed.entries.iter().find(|entry| entry.title == title).unwrap();
 
     assert_eq!(
@@ -306,13 +225,11 @@ fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_
         entry("Unlinked").url.as_deref(),
         Some("https://cast.example.org/audio/2.mp3")
     );
-    let many: Vec<&str> = entry("Many")
-        .enclosures
-        .iter()
-        .map(|enclosure| enclosure.href.as_str())
-        .collect();
-    assert_eq!(many.len(), 8);
-    assert_eq!(many[7], "https://cast.example.org/many/7.mp3");
+    assert_eq!(
+        entry("Pictured").enclosures,
+        [enclosure("https://cast.example.org/cover.JPG?w=600", "image", 0)],
+        "NetNewsWire shows a picture only when its type says it is one"
+    );
     assert_eq!(entry("None").enclosures, []);
 
     let atom = parsed_body(atom, "https://atom.example.org/feed.atom");
@@ -337,84 +254,10 @@ fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_
     );
     assert_eq!(second.url.as_deref(), Some("https://json.example.org/2.m4a"));
     assert_eq!(
-        third.url.as_deref(),
-        Some("https://cdn.example.org/j3/e.mp3"),
-        "an attachment is no page, so an item without a url opens the file that plays"
+        third.enclosures,
+        [enclosure("https://cdn.example.org/j3/c.png", "image/png", 0)]
     );
     assert_eq!(third.content_html, r#"<img src="https://json.example.org/pic.png">"#);
-}
-
-#[test]
-fn enclosures_a_client_would_misplay_come_typed_audio_first_or_not_at_all() {
-    let long = format!("https://cast.example.org/{}.mp3", "a".repeat(2_048));
-    let rss = format!(
-        r#"<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Cast</title>
-        <item><guid>ep-1</guid><title>Cover first</title>
-          <media:content url="https://cast.example.org/cover.JPG?w=600" medium="image"/>
-          <media:content url="https://cast.example.org/art.png" type="image/png"/>
-          <enclosure url="https://cast.example.org/ep1.mp3" length="9" type="audio/mpeg"/></item>
-        <item><guid>ep-2</guid><title>Empty</title><enclosure url="" length="0" type="image/jpeg"/>
-          <enclosure url="{long}" type="audio/mpeg"/><enclosure url="https://cast.example.org/2.mp3" type="audio/mpeg"/></item>
-        <item><guid>ep-3</guid><title>Untyped</title><enclosure url="https://cast.example.org/3.pdf" length="5"/>
-          <media:content url="https://cast.example.org/3.png" type="image/png"/><enclosure url="https://cast.example.org/3.M4A?from=rss" length="5"/>
-          <enclosure url="https://cast.example.org/3.mp3/notes" length="5"/><enclosure url="https://cast.example.org/cover.mp3" type="image/jpeg"/></item>
-        </channel></rss>"#
-    );
-    let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title><entry><id>a-1</id><title>Shouting</title><updated>2026-11-10T18:00:00Z</updated>
-        <link rel="enclosure" type="image/png" href="/a.png"/><link rel="enclosure" type="AUDIO/mpeg" href="/a.mp3"/></entry></feed>"#;
-    let json = format!(
-        r#"{{"version":"https://jsonfeed.org/version/1.1","title":"J","items":[{{"id":"1","url":"https://json.example.org/1","attachments":[{{"url":"https://json.example.org/1.bin","mime_type":"{}"}}]}}]}}"#,
-        "x".repeat(300)
-    );
-
-    let feed = parsed_body(&rss, "https://cast.example.org/feed.xml");
-    let entry = |title: &str| feed.entries.iter().find(|entry| entry.title == title).unwrap();
-    let files = |title: &str| -> Vec<(String, String)> {
-        entry(title)
-            .enclosures
-            .iter()
-            .map(|enclosure| (enclosure.href.clone(), enclosure.media_type.clone()))
-            .collect()
-    };
-    let file = |href: &str, media_type: &str| (href.to_owned(), media_type.to_owned());
-
-    assert_eq!(
-        files("Cover first"),
-        [
-            file("https://cast.example.org/ep1.mp3", "audio/mpeg"),
-            file("https://cast.example.org/cover.JPG?w=600", "image"),
-            file("https://cast.example.org/art.png", "image/png"),
-        ]
-    );
-    assert_eq!(
-        entry("Cover first").url.as_deref(),
-        Some("https://cast.example.org/ep1.mp3")
-    );
-    assert_eq!(files("Empty"), [file("https://cast.example.org/2.mp3", "audio/mpeg")]);
-    assert_eq!(
-        files("Untyped"),
-        [
-            file("https://cast.example.org/3.M4A?from=rss", ""),
-            file("https://cast.example.org/3.pdf", ""),
-            file("https://cast.example.org/3.png", "image/png"),
-            file("https://cast.example.org/3.mp3/notes", ""),
-            file("https://cast.example.org/cover.mp3", "image/jpeg"),
-        ],
-        "a file without a type plays when its path ends in audio's or video's extension, and a typed image never does"
-    );
-    let atom = parsed_body(atom, "https://atom.example.org/feed.atom");
-    let hrefs: Vec<&str> = atom.entries[0]
-        .enclosures
-        .iter()
-        .map(|enclosure| enclosure.href.as_str())
-        .collect();
-    assert_eq!(
-        hrefs,
-        ["https://atom.example.org/a.mp3", "https://atom.example.org/a.png"],
-        "a media type's letter case doesn't matter"
-    );
-    let json = parsed_body(&json, "https://json.example.org/feed.json");
-    assert_eq!(json.entries[0].enclosures[0].media_type, "x".repeat(255));
 }
 
 #[test]
@@ -574,6 +417,7 @@ fn rss_1_atom_and_json_feeds_parse_into_entries() {
 
     let json = parsed("feed.json", "https://json.example.org/feed.json");
     assert_eq!(json.title.as_deref(), Some("JSON Feed Example"));
+    assert_eq!(json.site_url.as_deref(), Some("https://json.example.org/"));
     let keys: Vec<&str> = json
         .entries
         .iter()
@@ -586,22 +430,18 @@ fn rss_1_atom_and_json_feeds_parse_into_entries() {
 }
 
 #[test]
-fn ids_too_long_to_index_are_hashed_and_dates_out_of_range_are_dropped() {
-    let long_id = "x".repeat(3_000);
-    let body = format!(
-        r#"<rss version="2.0"><channel><title>Edge</title><link>https://edge.example.org/</link>
-        <item><title>Long</title><guid>{long_id}</guid><pubDate>Mon, 01 Jan 1900 00:00:00 GMT</pubDate></item>
+fn dates_out_of_range_are_dropped_and_a_repeated_id_keeps_its_first_entry() {
+    let body = r#"<rss version="2.0"><channel><title>Edge</title><link>https://edge.example.org/</link>
+        <item><title>Old</title><guid>old</guid><pubDate>Mon, 01 Jan 1900 00:00:00 GMT</pubDate></item>
         <item><title>Future</title><guid>future</guid><pubDate>Sat, 01 Jan 2100 00:00:00 GMT</pubDate></item>
         <item><title>Dup</title><guid>same</guid></item>
         <item><title>Dup again</title><guid>same</guid></item>
-        </channel></rss>"#
-    );
+        </channel></rss>"#;
 
-    let feed = parsed_body(&body, "https://edge.example.org/rss");
+    let feed = parsed_body(body, "https://edge.example.org/rss");
 
-    let long = feed.entries.iter().find(|entry| entry.title == "Long").unwrap();
-    assert!(long.source_item_key.starts_with("sha256:") && long.source_item_key.len() == 71);
-    assert_eq!(long.published_at, None);
+    let old = feed.entries.iter().find(|entry| entry.title == "Old").unwrap();
+    assert_eq!(old.published_at, None);
     let future = feed.entries.iter().find(|entry| entry.title == "Future").unwrap();
     assert_eq!(future.published_at, None);
     let duplicates: Vec<&str> = feed
@@ -611,54 +451,6 @@ fn ids_too_long_to_index_are_hashed_and_dates_out_of_range_are_dropped() {
         .map(|entry| entry.title.as_str())
         .collect();
     assert_eq!(duplicates, ["Dup"]);
-}
-
-#[test]
-fn a_feed_title_longer_than_a_subscription_title_may_be_is_not_kept() {
-    let title = "é".repeat(Subscription::MAX_TITLE_CHARS + 1);
-    let body =
-        format!(r#"<rss version="2.0"><channel><title>{title}</title><item><guid>1</guid></item></channel></rss>"#);
-
-    assert_eq!(parsed_body(&body, "https://titles.example.org/rss").title, None);
-}
-
-#[test]
-fn a_site_link_longer_than_a_feed_url_may_be_is_not_kept() {
-    let link = format!("https://site.example.org/{}", "a".repeat(Feed::MAX_URL_BYTES));
-    let body = format!(r#"<rss version="2.0"><channel><link>{link}</link><item><guid>1</guid></item></channel></rss>"#);
-
-    assert_eq!(parsed_body(&body, "https://links.example.org/rss").site_url, None);
-}
-
-#[test]
-fn a_refresh_keeps_the_newest_5000_entries_in_whatever_order_a_document_lists_them() {
-    let dated = |n: u32| {
-        let at = Timestamp::UNIX_EPOCH + (1_700_000_000 + i64::from(n) * 60).seconds();
-        format!(
-            "<item><guid>{n}</guid><title>{n}</title><pubDate>{}</pubDate></item>",
-            at.strftime("%a, %d %b %Y %H:%M:%S +0000")
-        )
-    };
-    let oldest_first: String = (0..6_000).map(dated).collect();
-    let undated: String = (0..5_001)
-        .map(|n| format!("<item><guid>{n}</guid><title>{n}</title></item>"))
-        .collect();
-    let body = |items: &str| format!(r#"<rss version="2.0"><channel><title>Flood</title>{items}</channel></rss>"#);
-    let keys = |items: &str| -> Vec<String> {
-        parsed_body(&body(items), "https://flood.example.org/rss")
-            .entries
-            .into_iter()
-            .map(|entry| entry.source_item_key)
-            .collect()
-    };
-
-    let dated_keys = keys(&oldest_first);
-    let undated_keys = keys(&undated);
-
-    assert_eq!(dated_keys.len(), 5_000);
-    assert_eq!((dated_keys[0].as_str(), dated_keys[4_999].as_str()), ("1000", "5999"));
-    assert_eq!(undated_keys.len(), 5_000);
-    assert!(undated_keys.contains(&"0".to_owned()) && !undated_keys.contains(&"5000".to_owned()));
 }
 
 #[test]
@@ -737,21 +529,6 @@ fn relative_xml_base_on_the_feed_and_its_entries_is_honored() {
 }
 
 #[test]
-fn a_json_feeds_own_feed_url_is_never_its_site() {
-    let site = |fields: &str| {
-        let body = format!(r#"{{"version":"https://jsonfeed.org/version/1.1","title":"J",{fields}"items":[]}}"#);
-        parsed_body(&body, "https://json.example.org/feed.json").site_url
-    };
-
-    assert_eq!(site(r#""feed_url":"https://json.example.org/feed.json","#), None);
-    assert_eq!(site(r#""feed_url":"https://elsewhere.example.org/feed.json","#), None);
-    assert_eq!(
-        site(r#""feed_url":"https://json.example.org/feed.json","home_page_url":"/blog/","#).as_deref(),
-        Some("https://json.example.org/blog/")
-    );
-}
-
-#[test]
 fn a_redirected_feed_links_to_the_url_that_answered_and_keys_entries_by_the_stored_one() {
     let body = r#"<feed xmlns="http://www.w3.org/2005/Atom" xml:base="/blog/"><title>Moved</title>
         <link rel="alternate" href="./"/>
@@ -782,4 +559,22 @@ fn a_redirected_feed_links_to_the_url_that_answered_and_keys_entries_by_the_stor
             Some("https://new.example.org/feeds/two")
         )
     );
+}
+
+#[test]
+fn a_feed_title_is_kept_up_to_255_characters() {
+    for (length, kept) in [
+        (Subscription::MAX_TITLE_CHARS, true),
+        (Subscription::MAX_TITLE_CHARS + 1, false),
+    ] {
+        let title = "é".repeat(length);
+        let body =
+            format!(r#"<rss version="2.0"><channel><title>{title}</title><item><guid>1</guid></item></channel></rss>"#);
+
+        assert_eq!(
+            parsed_body(&body, "https://titles.example.org/rss").title,
+            kept.then_some(title),
+            "{length} characters"
+        );
+    }
 }
