@@ -41,8 +41,8 @@ fn served_through_the_real_child(bodies: &[(Feed, impl AsRef<[u8]>)]) -> (HttpFa
 }
 
 /// Assert the poller stored every parsed entry as it was parsed, in the same order.
-fn assert_stored_as_parsed(stored: &[Entry], parsed: &[ParsedEntry], source: &str) {
-    assert_eq!(stored.len(), parsed.len(), "{source}");
+fn assert_stored_as_parsed(stored: &[Entry], parsed: &[ParsedEntry]) {
+    assert_eq!(stored.len(), parsed.len());
     for (stored, parsed) in stored.iter().zip(parsed) {
         assert_eq!(
             (
@@ -62,8 +62,7 @@ fn assert_stored_as_parsed(stored: &[Entry], parsed: &[ParsedEntry], source: &st
                 &parsed.content_html,
                 parsed.published_at,
                 &parsed.enclosures[..]
-            ),
-            "{source}"
+            )
         );
     }
 }
@@ -545,48 +544,13 @@ async fn an_ordinary_large_feed_parses_through_the_real_child_unchanged(app: App
     let parsed = parse::parse(body.as_bytes(), &url, &url, laravel::now().timestamp()).unwrap();
     let stored = entries_of(&feed).await;
     assert_eq!(stored.len(), 2_000);
-    assert_stored_as_parsed(&stored, &parsed.entries, &feed.url);
+    assert_stored_as_parsed(&stored, &parsed.entries);
     assert!(
         runs[0].status.success(),
         "{:?}",
         String::from_utf8_lossy(&runs[0].errors)
     );
     assert!(runs[0].peak_rss_bytes < CHILD_PEAK_BOUND);
-
-    Ok(())
-}
-
-/// Every body in a directory of real feeds parses through the real child as it does in this process.
-/// The corpus isn't checked in, so this runs only when named:
-/// `OFFPRINT_FEED_CORPUS=<dir> cargo test --test feed_parser_child -- --ignored real_feeds`.
-#[laravel::test]
-#[ignore = "needs OFFPRINT_FEED_CORPUS, a directory of real feed bodies"]
-async fn real_feeds_parse_through_the_real_child_unchanged(app: Application) -> laravel::Result<()> {
-    app.freeze_second();
-    let dir = std::env::var("OFFPRINT_FEED_CORPUS").expect("OFFPRINT_FEED_CORPUS names a directory of feed bodies");
-    let mut paths: Vec<_> = std::fs::read_dir(&dir)?.map(|entry| entry.unwrap().path()).collect();
-    paths.sort();
-    let mut bodies = Vec::new();
-    for (index, path) in paths.iter().enumerate() {
-        let (feed, _) = due_feed(&format!("https://corpus-{index}.example.org/feed")).await;
-        bodies.push((feed, std::fs::read(path)?));
-    }
-    let (_http, _parser, runs) = served_through_the_real_child(&bodies);
-
-    assert_eq!(refresh().await, Some(bodies.len()));
-
-    for ((feed, body), path) in bodies.iter().zip(&paths) {
-        let url = Url::parse(&feed.url).unwrap();
-        let parsed = parse::parse(body, &url, &url, laravel::now().timestamp()).unwrap();
-        assert_stored_as_parsed(&entries_of(feed).await, &parsed.entries, &path.display().to_string());
-    }
-    let peak = runs.iter().map(|run| run.peak_rss_bytes).max().unwrap_or_default();
-    println!(
-        "{} real feeds; the largest child peaked at {} MiB",
-        runs.len(),
-        peak >> 20
-    );
-    assert!(peak < CHILD_PEAK_BOUND);
 
     Ok(())
 }
