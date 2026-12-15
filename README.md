@@ -36,7 +36,7 @@ Both containers start again after a reboot. `docker logs offprint` shows the ser
 Create an account, then open <http://127.0.0.1:8000/app>:
 
 ```shell
-docker exec -it offprint /app/offprint user:create alice@example.org
+docker exec offprint /app/offprint user:create alice@example.org
 docker exec offprint /app/offprint app-password:create alice@example.org "laptop newsboat"
 ```
 
@@ -71,8 +71,8 @@ Each account has one browser password, which signs the web reader in, and one ap
 
 | Command | What it does and prints |
 | --- | --- |
-| `user:create <email>` | Creates an account. It asks for the browser password twice, and stops without an account if the two differ; leave it blank, or run without a terminal, and it generates one and prints it once as `Browser password: …`. |
-| `user:password <email>` | Sets a new browser password, asked for twice, and signs every browser out of the account. Leave it blank, or run without a terminal, and it generates one and prints it once. App passwords keep working. |
+| `user:create <email>` | Creates an account with a generated browser password, which it prints once as `Browser password: …`. |
+| `user:password <email>` | Generates a new browser password, prints it once, and signs every browser out of the account. App passwords keep working. |
 | `app-password:create <email> <label>` | Issues an app password for one native client and prints it once, with the server URL and username to enter. |
 | `app-password:list <email>` | Lists an account's app passwords by label, with when each was created. It never shows the passwords. |
 | `app-password:revoke <email> <label>` | Revokes an app password. The client signed in with it stops syncing. |
