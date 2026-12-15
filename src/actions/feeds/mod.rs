@@ -151,20 +151,14 @@ pub async fn refresh_due_feeds() -> laravel::Result<Option<Vec<Result<(), Failur
 }
 
 /// Refresh one feed while a request waits, at most `REQUEST_REFRESH_SECONDS`: for the first subscriber of
-/// a feed, so its first sync finds the feed's entries, or for a reader's "Fetch now".
-/// When another refresh holds the poller's lock none starts, and while this one holds it a tick skips its
-/// turn. It answers the kind of failure the refresh ended with, if it ended within the wait with one.
+/// a feed, so its first sync finds the feed's entries, or for a reader's "Fetch now". It answers the kind of
+/// failure the refresh ended with, if it ended within the wait with one.
 pub async fn refresh_in_request(feed_id: i64) -> laravel::Result<Option<FailureKind>> {
     // A task of its own, so the request ending first can't cut the refresh short...
     let refresh = task::spawn(async move {
-        let Some(lock) = PollerLock::take().await? else {
-            return Ok(None);
-        };
         let feed = Feed::find(feed_id).await?.expect("feeds are never deleted");
-        let refreshed = refresh(feed).await;
-        lock.release().await?;
 
-        Ok(refreshed.err().map(|failure| failure.kind))
+        Ok(refresh(feed).await.err().map(|failure| failure.kind))
     });
 
     match task::timeout(REQUEST_REFRESH_SECONDS.seconds(), refresh).await {
@@ -233,8 +227,7 @@ fn last_error(reason: &str) -> String {
         .collect()
 }
 
-/// The poller's advisory lock, held for as long as this value lives, so one process at a time fetches
-/// and writes feeds, whether a tick or a request asked.
+/// The poller's advisory lock, held for as long as this value lives, so one process at a time runs a tick.
 ///
 /// A transaction-level lock ends with its transaction, and dropping an uncommitted transaction
 /// discards its connection, so a refresh that fails or panics can't hand a held lock back to the pool.

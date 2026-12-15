@@ -2,9 +2,7 @@
 
 mod support;
 
-use app::actions::feeds::POLLER_LOCK;
 use app::models::User;
-use laravel::db;
 use laravel::http::client;
 use laravel::testing::TestRequest;
 use laravel::testing::prelude::*;
@@ -52,45 +50,6 @@ async fn fetch_now_refreshes_the_feed_while_the_reader_waits(app: Application) -
         6,
         "the library's 4 unread entries and the 2 new ones"
     );
-
-    Ok(())
-}
-
-/// The test session takes the poller's lock as another process would. The request's own attempt runs on
-/// a connection of its own, so it finds the lock taken rather than waiting for the test's one connection.
-#[laravel::test]
-async fn fetch_now_while_another_refresh_holds_the_lock_leaves_the_feed_as_it_stood(
-    app: Application,
-) -> laravel::Result<()> {
-    app.freeze_second();
-    let library = library().await;
-    let (earlier, later) = (
-        laravel::now().timestamp() - 1.hour(),
-        laravel::now().timestamp() + 1.hour(),
-    );
-    db::query!("UPDATE feeds SET last_fetched_at = {earlier}, next_fetch_at = {later} WHERE id = {library.blog.id}")
-        .update()
-        .await?;
-    let _parser = parser();
-    let http = client::fake().with("*", rss(&[("a", "A")]));
-    let acquired = db::query!("SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
-        .scalar::<bool>()
-        .await?;
-    assert_eq!(acquired, Some(true), "the test session takes the lock first");
-
-    fetch_now(&app, &library.alice, library.blog.id)
-        .await
-        .assert_redirect_back_without_errors()
-        .assert_nothing_reported();
-
-    http.assert_nothing_sent();
-    let feed = reload(&library.blog).await;
-    assert_eq!((feed.last_fetched_at, feed.next_fetch_at), (Some(earlier), later));
-    app.get("/app")
-        .acting_as(&library.alice)
-        .await
-        .assert_inertia()
-        .equals("library.subscriptions.0.status.at", earlier);
 
     Ok(())
 }

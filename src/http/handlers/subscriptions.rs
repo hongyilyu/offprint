@@ -22,10 +22,10 @@ pub struct SubscriptionChange {
 }
 
 /// Subscribe to a feed URL and open its page, sharing the feed with every account that subscribes to it and
-/// fetching a feed no account reads yet first, during the request when it can be, so the page opens with its
-/// own title and entries. Otherwise its title is its URL until the next poll fetches it. A site's page typed
-/// in as the address, which that fetch finds isn't a feed, is refused with no subscription and no folder
-/// made.
+/// fetching a feed no account reads yet first, for at most about 10 seconds, so the page opens with its own
+/// title and entries. A slower fetch names the feed when it ends, and one that fails leaves its title its URL
+/// until a later poll fetches it. A site's page typed in as the address, which that fetch finds isn't a feed,
+/// is refused with no subscription and no folder made.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<NewSubscription>,

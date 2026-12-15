@@ -4,8 +4,8 @@ use crate::actions::feeds;
 use crate::models::{Subscription, User};
 
 /// "Fetch now": refresh one of the account's feeds while the reader waits, at most about 10 seconds, then go
-/// back to the page, whose library says how the refresh went. A refresh that outlives the wait, or meets
-/// another holding the poller's lock, leaves the library as it stood.
+/// back to the page, whose library says how the refresh went. A refresh that outlives the wait leaves the
+/// library as it stood.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Params(feed_id): Params<i64>,
