@@ -14,11 +14,6 @@ pub async fn create_user(
 ) -> laravel::Result<u8> {
     let email = normalize_email(&email);
 
-    if User::query().filter(User::email.eq(&email)).exists().await? {
-        console.error(format!("An account with the email `{email}` already exists."));
-        return Ok(1);
-    }
-
     let Some(password) = browser_password(console, "Browser password (leave blank to generate one)").await? else {
         return Ok(1);
     };

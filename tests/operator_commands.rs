@@ -58,10 +58,7 @@ async fn an_account_is_not_created_when_its_typed_password_is_mistyped(app: Appl
 async fn an_email_may_have_only_one_account(app: Application) -> laravel::Result<()> {
     create!(User::factory() { email: "alice@example.org" }).await?;
 
-    app.command("user:create alice@example.org")
-        .await
-        .assert_failed()
-        .assert_error_output_contains("already exists");
+    app.command("user:create alice@example.org").await.assert_failed();
 
     app.assert_database_count("users", 1).await;
 
@@ -191,8 +188,8 @@ async fn an_app_password_label_is_unique_per_account(app: Application) -> larave
 
     app.command("app-password:create alice@example.org phone")
         .await
-        .assert_failed()
-        .assert_error_output_contains("already has an app password labeled `phone`");
+        .assert_failed();
+    app.assert_database_count("app_passwords", 1).await;
 
     Ok(())
 }

@@ -17,18 +17,6 @@ pub async fn create_app_password(
         return Ok(1);
     };
 
-    let taken = AppPassword::query()
-        .filter(AppPassword::user_id.eq(user.id) & AppPassword::label.eq(&label))
-        .exists()
-        .await?;
-    if taken {
-        console.error(format!(
-            "`{}` already has an app password labeled `{label}`.",
-            user.email
-        ));
-        return Ok(1);
-    }
-
     let secret = app_passwords::issue(&user, &label).await?;
 
     console.success(format!(
