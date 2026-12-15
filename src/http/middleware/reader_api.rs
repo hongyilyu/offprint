@@ -13,7 +13,7 @@ pub async fn collapse_leading_slashes(request: Request, next: Next) -> Response 
 
     let mut request = request.into_http();
     *request.uri_mut() = collapsed(request.uri());
-    // `Request::path`, and so `resembles`, reads the URI as the client sent it...
+    // `Request::path` reads the URI as the client sent it...
     if let Some(OriginalUri(original)) = request.extensions_mut().get_mut::<OriginalUri>() {
         *original = collapsed(original);
     }
