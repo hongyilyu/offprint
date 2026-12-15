@@ -1,7 +1,7 @@
 mod support;
 
 use app::actions::feeds::parse::parse;
-use app::models::{Enclosure, Feed, Subscription};
+use app::models::Enclosure;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use support::{now, parsed, parsed_body};
@@ -263,20 +263,14 @@ fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_
         media_type: media_type.to_owned(),
         length,
     };
-    let many: String = (0..10)
-        .map(|n| format!(r#"<media:content url="https://cast.example.org/many/{n}.mp3" type="audio/mpeg"/>"#))
-        .collect();
-    let rss = format!(
-        r#"<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Cast</title><link>https://cast.example.org/</link>
+    let rss = r#"<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Cast</title><link>https://cast.example.org/</link>
         <item><guid isPermaLink="false">ep-1</guid><title>Linked</title><link>https://cast.example.org/1</link>
           <enclosure url="https://cast.example.org/audio/1.mp3" length="61742869" type="audio/mpeg"/>
           <media:content url="https://cast.example.org/audio/1.mp3" type="audio/mpeg"/>
           <media:content url="ftp://cast.example.org/audio/1.ogg" type="audio/ogg"/></item>
         <item><guid isPermaLink="false">ep-2</guid><title>Unlinked</title><enclosure url="/audio/2.mp3" length="oops"/></item>
-        <item><guid isPermaLink="false">ep-3</guid><title>Many</title>{many}</item>
         <item><guid isPermaLink="false">ep-4</guid><title>None</title><description>Words</description></item>
-        </channel></rss>"#
-    );
+        </channel></rss>"#;
     let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title>
         <entry><id>a-1</id><title>Atom</title><updated>2026-11-10T18:00:00Z</updated>
         <link rel="alternate" href="https://atom.example.org/1"/><link rel="enclosure" type="video/mp4" length="99" href="/v/1.mp4"/></entry></feed>"#;
@@ -286,7 +280,7 @@ fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_
         {"id":"j-3","content_html":"<img src=\"pic.png\">","attachments":[{"url":"https://cdn.example.org/j3/c.png","mime_type":"image/png"},
           {"url":"https://cdn.example.org/j3/e.mp3","mime_type":"audio/mpeg"}]}]}"#;
 
-    let feed = parsed_body(&rss, "https://cast.example.org/rss");
+    let feed = parsed_body(rss, "https://cast.example.org/rss");
     let entry = |title: &str| feed.entries.iter().find(|entry| entry.title == title).unwrap();
 
     assert_eq!(
@@ -306,13 +300,6 @@ fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_
         entry("Unlinked").url.as_deref(),
         Some("https://cast.example.org/audio/2.mp3")
     );
-    let many: Vec<&str> = entry("Many")
-        .enclosures
-        .iter()
-        .map(|enclosure| enclosure.href.as_str())
-        .collect();
-    assert_eq!(many.len(), 8);
-    assert_eq!(many[7], "https://cast.example.org/many/7.mp3");
     assert_eq!(entry("None").enclosures, []);
 
     let atom = parsed_body(atom, "https://atom.example.org/feed.atom");
@@ -346,28 +333,19 @@ fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_
 
 #[test]
 fn enclosures_a_client_would_misplay_come_typed_audio_first_or_not_at_all() {
-    let long = format!("https://cast.example.org/{}.mp3", "a".repeat(2_048));
-    let rss = format!(
-        r#"<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Cast</title>
+    let rss = r#"<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Cast</title>
         <item><guid>ep-1</guid><title>Cover first</title>
           <media:content url="https://cast.example.org/cover.JPG?w=600" medium="image"/>
           <media:content url="https://cast.example.org/art.png" type="image/png"/>
           <enclosure url="https://cast.example.org/ep1.mp3" length="9" type="audio/mpeg"/></item>
-        <item><guid>ep-2</guid><title>Empty</title><enclosure url="" length="0" type="image/jpeg"/>
-          <enclosure url="{long}" type="audio/mpeg"/><enclosure url="https://cast.example.org/2.mp3" type="audio/mpeg"/></item>
         <item><guid>ep-3</guid><title>Untyped</title><enclosure url="https://cast.example.org/3.pdf" length="5"/>
           <media:content url="https://cast.example.org/3.png" type="image/png"/><enclosure url="https://cast.example.org/3.M4A?from=rss" length="5"/>
           <enclosure url="https://cast.example.org/3.mp3/notes" length="5"/><enclosure url="https://cast.example.org/cover.mp3" type="image/jpeg"/></item>
-        </channel></rss>"#
-    );
+        </channel></rss>"#;
     let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title><entry><id>a-1</id><title>Shouting</title><updated>2026-11-10T18:00:00Z</updated>
         <link rel="enclosure" type="image/png" href="/a.png"/><link rel="enclosure" type="AUDIO/mpeg" href="/a.mp3"/></entry></feed>"#;
-    let json = format!(
-        r#"{{"version":"https://jsonfeed.org/version/1.1","title":"J","items":[{{"id":"1","url":"https://json.example.org/1","attachments":[{{"url":"https://json.example.org/1.bin","mime_type":"{}"}}]}}]}}"#,
-        "x".repeat(300)
-    );
 
-    let feed = parsed_body(&rss, "https://cast.example.org/feed.xml");
+    let feed = parsed_body(rss, "https://cast.example.org/feed.xml");
     let entry = |title: &str| feed.entries.iter().find(|entry| entry.title == title).unwrap();
     let files = |title: &str| -> Vec<(String, String)> {
         entry(title)
@@ -390,7 +368,6 @@ fn enclosures_a_client_would_misplay_come_typed_audio_first_or_not_at_all() {
         entry("Cover first").url.as_deref(),
         Some("https://cast.example.org/ep1.mp3")
     );
-    assert_eq!(files("Empty"), [file("https://cast.example.org/2.mp3", "audio/mpeg")]);
     assert_eq!(
         files("Untyped"),
         [
@@ -413,8 +390,6 @@ fn enclosures_a_client_would_misplay_come_typed_audio_first_or_not_at_all() {
         ["https://atom.example.org/a.mp3", "https://atom.example.org/a.png"],
         "a media type's letter case doesn't matter"
     );
-    let json = parsed_body(&json, "https://json.example.org/feed.json");
-    assert_eq!(json.entries[0].enclosures[0].media_type, "x".repeat(255));
 }
 
 #[test]
@@ -611,23 +586,6 @@ fn ids_too_long_to_index_are_hashed_and_dates_out_of_range_are_dropped() {
         .map(|entry| entry.title.as_str())
         .collect();
     assert_eq!(duplicates, ["Dup"]);
-}
-
-#[test]
-fn a_feed_title_longer_than_a_subscription_title_may_be_is_not_kept() {
-    let title = "é".repeat(Subscription::MAX_TITLE_CHARS + 1);
-    let body =
-        format!(r#"<rss version="2.0"><channel><title>{title}</title><item><guid>1</guid></item></channel></rss>"#);
-
-    assert_eq!(parsed_body(&body, "https://titles.example.org/rss").title, None);
-}
-
-#[test]
-fn a_site_link_longer_than_a_feed_url_may_be_is_not_kept() {
-    let link = format!("https://site.example.org/{}", "a".repeat(Feed::MAX_URL_BYTES));
-    let body = format!(r#"<rss version="2.0"><channel><link>{link}</link><item><guid>1</guid></item></channel></rss>"#);
-
-    assert_eq!(parsed_body(&body, "https://links.example.org/rss").site_url, None);
 }
 
 #[test]

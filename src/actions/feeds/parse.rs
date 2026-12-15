@@ -13,18 +13,11 @@ use url::Url;
 
 use super::html::{decoded, sanitize};
 use super::repair;
-use crate::models::{Enclosure, Feed, Subscription};
+use crate::models::Enclosure;
 
 /// The longest publisher id kept as is. Longer ones are hashed so they fit the unique btree index on
 /// `(feed_id, source_item_key)`, which refuses keys of more than about 2.7 KB.
 const MAX_KEY_BYTES: usize = 512;
-
-/// The most files an entry keeps. A real episode carries one, often listed twice, as an `<enclosure>`
-/// and as Media RSS content, and clients play the first.
-const MAX_ENCLOSURES: usize = 8;
-
-/// The longest media type kept: RFC 6838 caps a type and its subtype at 127 characters each.
-const MAX_MEDIA_TYPE_CHARS: usize = 255;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParsedFeed {
@@ -101,10 +94,8 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
         title: feed
             .title
             .map(|title| plain_text(&title, rss))
-            .filter(|title| !title.is_empty() && title.chars().count() <= Subscription::MAX_TITLE_CHARS),
-        site_url: site_url
-            .map(String::from)
-            .filter(|url| url.len() <= Feed::MAX_URL_BYTES),
+            .filter(|title| !title.is_empty()),
+        site_url: site_url.map(String::from),
         entries,
     })
 }
@@ -199,10 +190,9 @@ fn entry(source_item_key: String, entry: model::Entry, source: &Source) -> Parse
     }
 }
 
-/// The files an entry carries, each web address once, at most `MAX_ENCLOSURES`, audio and video
-/// first: RSS `<enclosure>` and Media RSS content, Atom `rel="enclosure"` links, and JSON Feed
-/// attachments, which feed-rs lists as links with a media type. A file at the feed's own address, as
-/// an empty `url` resolves to, or at one too long to be a feed's isn't one.
+/// The files an entry carries, each web address once, audio and video first: RSS `<enclosure>` and
+/// Media RSS content, Atom `rel="enclosure"` links, and JSON Feed attachments, which feed-rs lists as
+/// links with a media type.
 fn enclosures(entry: &model::Entry, base: &Url, feed_type: &FeedType) -> Vec<Enclosure> {
     let media = entry
         .media
@@ -225,11 +215,8 @@ fn enclosures(entry: &model::Entry, base: &Url, feed_type: &FeedType) -> Vec<Enc
     let mut enclosures: Vec<Enclosure> = media
         .chain(links)
         .filter_map(|(href, media_type, length)| {
-            let url = web_url(href, base).filter(|url| url != base && url.as_str().len() <= Feed::MAX_URL_BYTES)?;
-            let media_type: String = without_nul(media_type.as_deref().unwrap_or_default().trim())
-                .chars()
-                .take(MAX_MEDIA_TYPE_CHARS)
-                .collect();
+            let url = web_url(href, base)?;
+            let media_type = without_nul(media_type.as_deref().unwrap_or_default().trim());
             seen.insert(url.clone()).then(|| Enclosure {
                 media_type: if media_type.is_empty() && is_image(&url) {
                     "image".to_owned()
@@ -242,7 +229,6 @@ fn enclosures(entry: &model::Entry, base: &Url, feed_type: &FeedType) -> Vec<Enc
         })
         .collect();
     enclosures.sort_by_cached_key(|enclosure| !plays(enclosure));
-    enclosures.truncate(MAX_ENCLOSURES);
 
     enclosures
 }
