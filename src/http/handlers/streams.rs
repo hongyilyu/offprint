@@ -29,7 +29,7 @@ pub struct Filters {
 
 #[laravel::auth::page(home)]
 pub async fn index(Authenticated(user): Authenticated<User>, Query(filters): Query<Filters>) -> Page {
-    render(user.id, Stream::All, Selection::of(Scope::All), filters)
+    render(user.id, Selection::of(Scope::All), filters)
 }
 
 /// The articles the account starred, here or in a native reader.
@@ -37,11 +37,11 @@ pub mod starred {
     use super::*;
 
     pub async fn index(Authenticated(user): Authenticated<User>, Query(filters): Query<Filters>) -> Page {
-        render(user.id, Stream::Starred, Selection::of(Scope::All).starred(), filters)
+        render(user.id, Selection::of(Scope::All).starred(), filters)
     }
 }
 
-/// One of the account's feeds. Any other is not found.
+/// One of the account's feeds.
 pub mod feeds {
     use super::*;
 
@@ -53,16 +53,11 @@ pub mod feeds {
         let listing = subscriptions::find(user.id, feed_id).await?.or_abort(404)?;
         head::merge(Head::new().title(&listing.title));
 
-        Ok(render(
-            user.id,
-            Stream::Feed { feed_id },
-            Selection::of(Scope::Feed(feed_id)),
-            filters,
-        ))
+        Ok(render(user.id, Selection::of(Scope::Feed(feed_id)), filters))
     }
 }
 
-/// One of the account's folders, by name. Any other is not found.
+/// One of the account's folders, by name.
 pub mod folders {
     use super::*;
 
@@ -78,17 +73,22 @@ pub mod folders {
             .await?;
         laravel::abort_unless(owned, 404)?;
         head::merge(Head::new().title(name.as_str()));
-        let stream = Stream::Folder {
-            name: name.as_str().to_owned(),
-        };
 
-        Ok(render(user.id, stream, Selection::of(Scope::Folder(name)), filters))
+        Ok(render(user.id, Selection::of(Scope::Folder(name)), filters))
     }
 }
 
 /// The page, with `as_of`, the moment its first page of articles was read, apart from the articles so a
 /// later page leaves it as it was: marking the stream read stops there, and later arrivals stay unread.
-fn render(user_id: i64, stream: Stream, selection: Selection, filters: Filters) -> Page {
+fn render(user_id: i64, selection: Selection, filters: Filters) -> Page {
+    let stream = match &selection.scope {
+        Scope::All if selection.starred => Stream::Starred,
+        Scope::All => Stream::All,
+        Scope::Feed(feed_id) => Stream::Feed { feed_id: *feed_id },
+        Scope::Folder(name) => Stream::Folder {
+            name: name.as_str().to_owned(),
+        },
+    };
     let unread = filters.show.as_deref() == Some("unread");
     let selection = Selection { unread, ..selection };
 
