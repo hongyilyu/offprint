@@ -49,7 +49,7 @@ export function SubscribeDialog({ folders, onClose }: { folders: string[]; onClo
     }
 
     return (
-        <Modal title="Subscribe to a feed" onClose={onClose} busy={form.processing} initialFocus={address}>
+        <Modal title="Subscribe to a feed" onClose={onClose} initialFocus={address}>
             <form noValidate onSubmit={submit} className="grid gap-3">
                 <label className={LABEL}>
                     Feed address
@@ -119,12 +119,7 @@ export function FeedSettingsDialog({
     }
 
     return (
-        <Modal
-            title="Feed settings"
-            onClose={onClose}
-            busy={edits.processing || unsubscribe.processing}
-            initialFocus={name}
-        >
+        <Modal title="Feed settings" onClose={onClose} initialFocus={name}>
             <form noValidate onSubmit={save} className="grid gap-3">
                 <div className="flex flex-wrap gap-3">
                     <label className={`${LABEL} min-w-0 flex-[3] basis-56`}>
@@ -203,12 +198,7 @@ export function FolderSettingsDialog({
     }
 
     return (
-        <Modal
-            title="Folder settings"
-            onClose={onClose}
-            busy={rename.processing || remove.processing}
-            initialFocus={field}
-        >
+        <Modal title="Folder settings" onClose={onClose} initialFocus={field}>
             <form noValidate onSubmit={save} className="grid gap-3">
                 <label className={LABEL}>
                     Name

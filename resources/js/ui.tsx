@@ -65,23 +65,20 @@ export function Segmented<Value extends string>({
     );
 }
 
-/** A dialog over the page. While `busy`, it stays open: what follows its request, such as opening another
- * page, is done by the form inside it. `initialFocus` is the field to start in. */
+/** A dialog over the page. `initialFocus` is the field to start in. */
 export function Modal({
     title,
     onClose,
-    busy = false,
     initialFocus,
     children,
 }: {
     title: string;
     onClose: () => void;
-    busy?: boolean;
     initialFocus?: RefObject<HTMLElement | null>;
     children: ReactNode;
 }) {
     return (
-        <Dialog.Root open onOpenChange={(open) => !open && !busy && onClose()}>
+        <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
             <Dialog.Portal>
                 <Dialog.Backdrop className="fixed inset-0 bg-black/40" />
                 <Dialog.Popup
@@ -92,9 +89,7 @@ export function Modal({
                         <Dialog.Title className="text-[17px] leading-tight font-semibold wrap-anywhere">
                             {title}
                         </Dialog.Title>
-                        <Dialog.Close className={QUIET} aria-disabled={busy || undefined}>
-                            Close
-                        </Dialog.Close>
+                        <Dialog.Close className={QUIET}>Close</Dialog.Close>
                     </div>
                     {children}
                 </Dialog.Popup>
