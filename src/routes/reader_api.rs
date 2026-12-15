@@ -22,8 +22,8 @@ pub fn routes(route: &mut Router) {
             route.on(GET_OR_POST, "/subscription/list", subscriptions::index);
             route.post("/subscription/import", subscription_imports::store);
             route.on(GET_OR_POST, "/stream/items/ids", item_ids::index);
-            route.on(GET_OR_POST, "/stream/items/contents", item_contents::index);
-            route.on(GET_OR_POST, "/stream/contents/{*stream}", stream_contents::show);
+            route.post("/stream/items/contents", item_contents::index);
+            route.get("/stream/contents/{*stream}", stream_contents::show);
             route.post("/edit-tag", item_tags::store);
             route.post("/mark-all-as-read", stream_reads::store);
             route.post("/subscription/quickadd", subscriptions::store);

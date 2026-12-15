@@ -396,12 +396,6 @@ async fn item_contents_reads_long_ids_and_drops_ids_the_account_cannot_see(app: 
         [long_id(three.id), long_id(two.id), long_id(one.id)]
     );
 
-    let in_query = app
-        .get(format!("/reader/api/0/stream/items/contents?i={}", long_id(one.id)))
-        .reader(&auth)
-        .await;
-    assert_eq!(in_query.json()["items"][0]["id"], long_id(one.id));
-
     let foreign_only = app
         .post("/reader/api/0/stream/items/contents")
         .reader(&auth)
