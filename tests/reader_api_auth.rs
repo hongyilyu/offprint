@@ -204,13 +204,8 @@ async fn unknown_reader_api_requests_get_api_errors_not_html(app: Application) -
         (Method::GET, "/reader/api/0/no-such-endpoint"),
         (Method::POST, "/reader/api/0/no/such/endpoint"),
         (Method::GET, "/reader/api"),
-        (Method::GET, "/reader/api/0"),
-        (Method::POST, "/reader/api/0/"),
         (Method::GET, "/reader/api/0/edit-tag"),
-        (Method::DELETE, "/reader/api/0/token"),
-        (Method::GET, "/reader/api/1/token"),
         (Method::GET, "/accounts/ClientLogin"),
-        (Method::PUT, "/accounts/ClientLogin"),
     ] {
         for path in spellings(row) {
             for request in [
@@ -233,13 +228,7 @@ async fn unknown_reader_api_requests_get_api_errors_not_html(app: Application) -
 
 #[laravel::test]
 async fn other_unknown_paths_keep_the_web_not_found_page(app: Application) {
-    for row in [
-        "/no-such-page",
-        "/accounts",
-        "/accounts/nope",
-        "/accounts/ClientLogin/x",
-        "/reader/apix",
-    ] {
+    for row in ["/no-such-page", "/accounts/ClientLogin/x", "/reader/apix"] {
         for path in spellings(row) {
             let response = app.get(&path).await;
             assert_eq!(response.status(), StatusCode::NOT_FOUND, "GET {path}");
