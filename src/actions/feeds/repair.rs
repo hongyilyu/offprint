@@ -13,11 +13,11 @@ const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
 /// The body as feed-rs should read it: a JSON Feed without a byte order mark, which serde_json
 /// refuses, and with its numeric item ids as text, and an XML document as `well_formed` reads and
 /// repairs it.
-pub fn body<'a>(body: &'a [u8], charset: Option<&str>) -> Cow<'a, [u8]> {
+pub fn body(body: &[u8]) -> Cow<'_, [u8]> {
     let unmarked = body.strip_prefix(BYTE_ORDER_MARK).unwrap_or(body);
     match trim_start(unmarked).first() {
         Some(b'{') => json_ids_as_text(unmarked).map_or(Cow::Borrowed(unmarked), Cow::Owned),
-        Some(b'<') => well_formed(body, charset),
+        Some(b'<') => well_formed(body),
         _ => Cow::Borrowed(body),
     }
 }
@@ -26,21 +26,14 @@ pub fn body<'a>(body: &'a [u8], charset: Option<&str>) -> Cow<'a, [u8]> {
 /// processing instructions and the document type. feed-rs refuses a document over a bad byte or a
 /// bare `&`, or drops the text around the `&`, where other readers recover.
 ///
-/// The bytes are read as feed readers do, in the first of these that applies: the encoding the
-/// document declares, which quick-xml lets override a byte order mark; a UTF-8 byte order mark; UTF-8
-/// when the bytes are valid UTF-8; the `charset` the response named, when it is ASCII-compatible; and
-/// else UTF-8 with U+FFFD for each byte that isn't. So a UTF-16 or ISO-2022-JP feed is refused however
-/// it names its encoding. It repairs only what feed-rs would misread or refuse, so a document that
-/// declares an encoding other than UTF-8 is left for feed-rs to read.
-fn well_formed<'a>(body: &'a [u8], charset: Option<&str>) -> Cow<'a, [u8]> {
-    let named = charset
-        .and_then(|label| Encoding::for_label(label.as_bytes()))
-        .filter(|encoding| *encoding != UTF_8 && encoding.is_ascii_compatible() && !body.starts_with(BYTE_ORDER_MARK));
-    let text = match (declared_encoding(body), named) {
-        (Some(declared), _) if declared != UTF_8 => Cow::Borrowed(body),
-        (None, Some(encoding)) if std::str::from_utf8(body).is_err() => {
-            Cow::Owned(encoding.decode_without_bom_handling(body).0.into_owned().into_bytes())
-        }
+/// The bytes are read as XML says: in the encoding the document declares, which quick-xml lets
+/// override a byte order mark, and else as UTF-8, with U+FFFD for each byte that isn't. So a UTF-16 or
+/// ISO-2022-JP feed is refused however it names its encoding. It repairs only what feed-rs would
+/// misread or refuse, so a document that declares an encoding other than UTF-8 is left for feed-rs to
+/// read.
+fn well_formed(body: &[u8]) -> Cow<'_, [u8]> {
+    let text = match declared_encoding(body) {
+        Some(declared) if declared != UTF_8 => Cow::Borrowed(body),
         _ => match String::from_utf8_lossy(body) {
             Cow::Borrowed(text) => Cow::Borrowed(text.as_bytes()),
             Cow::Owned(text) => Cow::Owned(text.into_bytes()),

@@ -6,10 +6,10 @@ use app::actions::feeds::parse::parse;
 use support::{now, parsed_body};
 use url::Url;
 
-fn title(body: &[u8], charset: Option<&str>) -> Option<String> {
+fn title(body: &[u8]) -> Option<String> {
     let url = Url::parse("https://encoding.example.org/feed").unwrap();
 
-    parse(body, charset, &url, &url, now()).ok()?.title
+    parse(body, &url, &url, now()).ok()?.title
 }
 
 fn rss(head: &str, title: &[u8]) -> Vec<u8> {
@@ -76,7 +76,7 @@ fn xml_with_bare_ampersands_or_stray_bytes_reads_as_other_readers_read_it() {
         <item><guid>1</guid><title>na\xefve</title></item></channel></rss>";
     let url = Url::parse("https://amp.example.org/rss").unwrap();
 
-    let feed = parse(rss, None, &url, &url, now()).unwrap();
+    let feed = parse(rss, &url, &url, now()).unwrap();
     let entry = |key: &str| feed.entries.iter().find(|entry| entry.source_item_key == key).unwrap();
 
     assert_eq!(feed.title.as_deref(), Some("Ben & Jerry"));
@@ -97,7 +97,7 @@ fn xml_with_bare_ampersands_or_stray_bytes_reads_as_other_readers_read_it() {
         "CDATA is left as written"
     );
 
-    let atom = parse(atom.as_bytes(), None, &url, &url, now()).unwrap();
+    let atom = parse(atom.as_bytes(), &url, &url, now()).unwrap();
     assert_eq!(atom.title.as_deref(), Some("Q&A"));
     let [entry] = &atom.entries[..] else { panic!("{atom:?}") };
     assert_eq!(
@@ -105,7 +105,7 @@ fn xml_with_bare_ampersands_or_stray_bytes_reads_as_other_readers_read_it() {
         ("Q&A", "<p>R &amp; D</p>", Some("https://amp.example.org/e?a=1&b=2"))
     );
 
-    let latin = parse(latin, None, &url, &url, now()).unwrap();
+    let latin = parse(latin, &url, &url, now()).unwrap();
     assert_eq!(latin.title.as_deref(), Some("café & co"));
     assert_eq!(latin.entries[0].title, "naïve");
 }
@@ -115,24 +115,19 @@ fn an_encoding_declared_after_whitespace_a_comment_or_a_bare_declaration_is_read
     let iso = r#"<?xml version="1.0" encoding="ISO-8859-1"?>"#;
     let utf8 = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
 
-    for (head, latin, charset) in [
-        (format!("\n{iso}"), true, None),
-        (format!("\n{iso}"), true, Some("ISO-8859-1")),
-        (format!("\r\n{utf8}"), false, Some("ISO-8859-1")),
-        (format!("<!-- a comment -->{iso}"), true, None),
-        (format!(r#"<?xml version="1.0"?>{iso}"#), true, None),
+    for (head, latin) in [
+        (format!("\n{iso}"), true),
+        (format!("\r\n{utf8}"), false),
+        (format!("<!-- a comment -->{iso}"), true),
+        (format!(r#"<?xml version="1.0"?>{iso}"#), true),
     ] {
         let body = rss(&head, if latin { b"Caf\xe9" } else { "Café".as_bytes() });
-        assert_eq!(
-            title(&body, charset).as_deref(),
-            Some("Café"),
-            "{head:?} under {charset:?}"
-        );
+        assert_eq!(title(&body).as_deref(), Some("Café"), "{head:?}");
     }
 
     let marked = [b"\xef\xbb\xbf".as_slice(), &rss(iso, b"Caf\xe9")].concat();
     assert_eq!(
-        title(&marked, None).as_deref(),
+        title(&marked).as_deref(),
         Some("Café"),
         "a declaration over a byte order mark"
     );
@@ -142,29 +137,21 @@ fn an_encoding_declared_after_whitespace_a_comment_or_a_bare_declaration_is_read
         b"Caf\xc3\xa9 \xff",
     );
     assert_eq!(
-        title(&alias, None).as_deref(),
+        title(&alias).as_deref(),
         Some("Café \u{fffd}"),
         "a UTF-8 alias with a stray byte"
     );
 }
 
 #[test]
-fn a_body_that_declares_no_encoding_is_read_as_utf8_when_it_is_utf8_text_else_in_its_response_charset() {
-    let wrong: Vec<String> = [
-        (rss("", "Café".as_bytes()), "ISO-8859-1", "Café"),
-        (rss("", "Café".as_bytes()), "utf-16", "Café"),
-        (rss("", b"Caf\xe9"), "ISO-8859-1", "Café"),
-        (rss("", "Café\0".as_bytes()), "ISO-8859-1", "Café"),
-    ]
-    .into_iter()
-    .filter_map(|(body, charset, read)| {
-        let title = title(&body, Some(charset));
-        (title.as_deref() != Some(read))
-            .then(|| format!("{} bytes under {charset}: {title:?}, not {read:?}", body.len()))
-    })
-    .collect();
-
-    assert!(wrong.is_empty(), "{wrong:#?}");
+fn a_body_that_declares_no_encoding_is_read_as_utf8() {
+    for (body, read) in [
+        (rss("", "Café".as_bytes()), "Café"),
+        (rss("", b"Caf\xe9"), "Caf\u{fffd}"),
+        (rss("", "Café\0".as_bytes()), "Café"),
+    ] {
+        assert_eq!(title(&body).as_deref(), Some(read), "{}", body.escape_ascii());
+    }
 }
 
 #[test]
@@ -173,27 +160,24 @@ fn whatever_encoding_feed_rs_reads_on_its_own_the_repaired_body_reads_the_same()
     let mut wrong = Vec::new();
     for prefix in ["", "\n", "\r\n", "\u{feff}\n", "<!-- a comment -->\n"] {
         for declared in [None, Some("UTF-8"), Some("ISO-8859-1")] {
-            for charset in [None, Some("UTF-8"), Some("ISO-8859-1")] {
-                for encoding in ["UTF-8", "ISO-8859-1"] {
-                    let named: Vec<&str> = [declared, charset].into_iter().flatten().collect();
-                    let latin1_named_without_a_mark = !named.is_empty() && !prefix.starts_with('\u{feff}');
-                    let honest = named.iter().all(|name| *name == encoding)
-                        && (encoding == "UTF-8" || latin1_named_without_a_mark);
-                    if !honest {
-                        continue;
-                    }
-                    let declaration = declared.map(|name| format!(r#"<?xml version="1.0" encoding="{name}"?>"#));
-                    let text = encoding_rs::Encoding::for_label(encoding.as_bytes())
-                        .unwrap()
-                        .encode(truth)
-                        .0;
-                    let body = [prefix.as_bytes(), &rss(&declaration.unwrap_or_default(), &text)].concat();
+            for encoding in ["UTF-8", "ISO-8859-1"] {
+                let latin1_declared_without_a_mark = declared.is_some() && !prefix.starts_with('\u{feff}');
+                let honest = declared.is_none_or(|name| name == encoding)
+                    && (encoding == "UTF-8" || latin1_declared_without_a_mark);
+                if !honest {
+                    continue;
+                }
+                let declaration = declared.map(|name| format!(r#"<?xml version="1.0" encoding="{name}"?>"#));
+                let text = encoding_rs::Encoding::for_label(encoding.as_bytes())
+                    .unwrap()
+                    .encode(truth)
+                    .0;
+                let body = [prefix.as_bytes(), &rss(&declaration.unwrap_or_default(), &text)].concat();
 
-                    let alone = feed_rs::parser::parse(&body[..]).ok().and_then(|feed| feed.title);
-                    let repaired = title(&body, charset);
-                    if alone.is_some_and(|title| title.content == truth) && repaired.as_deref() != Some(truth) {
-                        wrong.push(format!("{prefix:?} {declared:?} {charset:?} {encoding}: {repaired:?}"));
-                    }
+                let alone = feed_rs::parser::parse(&body[..]).ok().and_then(|feed| feed.title);
+                let repaired = title(&body);
+                if alone.is_some_and(|title| title.content == truth) && repaired.as_deref() != Some(truth) {
+                    wrong.push(format!("{prefix:?} {declared:?} {encoding}: {repaired:?}"));
                 }
             }
         }
@@ -211,7 +195,7 @@ fn a_flood_of_unclosed_declarations_is_read_in_one_pass() {
             "<!".repeat(declarations)
         );
         let started = Instant::now();
-        assert!(parse(body.as_bytes(), None, &url, &url, now()).is_err());
+        assert!(parse(body.as_bytes(), &url, &url, now()).is_err());
         started.elapsed()
     };
 
@@ -239,7 +223,7 @@ fn a_json_feed_item_with_a_numeric_id_is_keyed_by_it_as_text() {
     keys.sort_unstable();
 
     assert_eq!(keys, ["1.5", "12345", "https://numbers.example.org/none", "text"]);
-    assert!(parse(mismatched.as_bytes(), None, &url, &url, now()).is_err());
+    assert!(parse(mismatched.as_bytes(), &url, &url, now()).is_err());
 }
 
 #[test]

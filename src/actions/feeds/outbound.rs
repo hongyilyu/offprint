@@ -37,8 +37,6 @@ pub enum Fetched {
     NotModified,
     Feed {
         body: Vec<u8>,
-        /// The `charset` its `Content-Type` named, if any.
-        charset: Option<String>,
         /// The URL that answered, after redirects, which relative links resolve against.
         fetched_from: Url,
         validators: Validators,
@@ -109,26 +107,14 @@ async fn follow(mut url: Url, validators: &Validators) -> Result<Fetched, Failur
             etag: response.header("etag").map(str::to_owned),
             last_modified: response.header("last-modified").map(str::to_owned),
         };
-        let charset = response.header("content-type").and_then(charset).map(str::to_owned);
         let body = read_capped(response).await?;
 
         return Ok(Fetched::Feed {
             body,
-            charset,
             fetched_from: url,
             validators,
         });
     }
-}
-
-/// The `charset` parameter of a `Content-Type`, such as `ISO-8859-1` in `text/xml; charset="ISO-8859-1"`.
-fn charset(content_type: &str) -> Option<&str> {
-    content_type
-        .split(';')
-        .skip(1)
-        .filter_map(|parameter| parameter.split_once('='))
-        .find(|(name, _)| name.trim().eq_ignore_ascii_case("charset"))
-        .map(|(_, value)| value.trim().trim_matches('"'))
 }
 
 async fn read_capped(response: client::StreamedResponse) -> Result<Vec<u8>, Failure> {

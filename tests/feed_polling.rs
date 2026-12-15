@@ -262,42 +262,6 @@ async fn guid_less_updates_sharing_a_link_stay_one_entry_as_they_come_and_go(app
 }
 
 #[laravel::test]
-async fn a_feed_that_declares_no_encoding_is_read_in_the_charset_its_response_names(
-    _app: Application,
-) -> laravel::Result<()> {
-    let (feed, _) = due_feed("https://latin.example.org/feed.xml").await;
-    let body = b"<rss version=\"2.0\"><channel><title>Caf\xe9</title><item><guid>1</guid><title>Na\xefve</title></item></channel></rss>";
-    let declared = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><rss version=\"2.0\"><channel><title>Caf\xc3\xa9</title></channel></rss>";
-    let _parser = parser();
-    let _http = client::fake()
-        .with(
-            "latin.example.org/feed.xml",
-            client::response()
-                .header("content-type", "text/xml; charset=\"ISO-8859-1\"")
-                .body(&body[..]),
-        )
-        .with(
-            "declared.example.org/*",
-            client::response()
-                .header("content-type", "text/xml; charset=ISO-8859-1")
-                .body(&declared[..]),
-        );
-    let (declared_feed, _) = due_feed("https://declared.example.org/feed.xml").await;
-
-    assert_eq!(refresh().await, Some(2));
-
-    assert_eq!(reload(&feed).await.title, "Café");
-    assert_eq!(entries_of(&feed).await[0].title, "Naïve");
-    assert_eq!(
-        reload(&declared_feed).await.title,
-        "Café",
-        "the document's own declaration wins"
-    );
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn an_episodes_enclosures_are_stored_and_a_moved_file_updates_them_in_place(
     app: Application,
 ) -> laravel::Result<()> {

@@ -43,7 +43,7 @@ pub const MAX_CHILDREN: usize = 2;
 static PARSING: Semaphore = Semaphore::const_new(MAX_CHILDREN);
 
 /// Parse a body fetched for the feed stored as `feed_url` from `fetched_from`, the URL that answered,
-/// with the `charset` its response named, in a child process.
+/// in a child process.
 ///
 /// The child's own environment holds no secret: it gets none of this process's environment, so not
 /// `DATABASE_URL` or `APP_KEY`, and it runs from `/`, so it reads no `.env`. That isn't isolation, since
@@ -51,19 +51,13 @@ static PARSING: Semaphore = Semaphore::const_new(MAX_CHILDREN);
 ///
 /// Its one variable turns its logging off: html5ever logs a warning for each piece of content it finds
 /// misplaced in a table, and writing those would spend the child's CPU seconds on lines the poller drops.
-pub async fn parse(
-    body: &[u8],
-    charset: Option<&str>,
-    feed_url: &Url,
-    fetched_from: &Url,
-    now: Timestamp,
-) -> Result<ParsedFeed, Failure> {
+pub async fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) -> Result<ParsedFeed, Failure> {
     let _slot = PARSING.acquire().await.expect("the parse semaphore is never closed");
     let mut child = Process::new(["/proc/self/exe", "feeds:parse"])
         .path("/")
         .without_inheriting_env()
         .env("LOG_LEVEL", "off")
-        .input(request(body, charset, feed_url, fetched_from, now))
+        .input(request(body, feed_url, fetched_from, now))
         .timeout((PARSE_SECONDS as i64).seconds())
         .quietly()
         .start()
@@ -142,23 +136,15 @@ pub fn run() -> Result<(), String> {
 pub fn answer(input: &[u8]) -> Result<Vec<u8>, String> {
     let request = read_request(input).ok_or_else(|| "the feed parser's input isn't a request".to_owned())?;
 
-    let parsed = parse::parse(
-        request.body,
-        request.charset,
-        &request.feed_url,
-        &request.fetched_from,
-        request.now,
-    );
+    let parsed = parse::parse(request.body, &request.feed_url, &request.fetched_from, request.now);
 
     Ok(serde_json::to_vec(&parsed).expect("a parsed feed serializes to JSON"))
 }
 
-/// A request as the child reads it: the stored URL, the answering URL, the time in microseconds and
-/// the response's charset or nothing, a line each, then the body. Neither a serialized URL nor a
-/// header value holds a line break.
-pub fn request(body: &[u8], charset: Option<&str>, feed_url: &Url, fetched_from: &Url, now: Timestamp) -> Vec<u8> {
-    let charset = charset.unwrap_or_default();
-    let mut request = format!("{feed_url}\n{fetched_from}\n{}\n{charset}\n", now.as_microsecond()).into_bytes();
+/// A request as the child reads it: the stored URL, the answering URL and the time in microseconds, a
+/// line each, then the body. A serialized URL holds no line break.
+pub fn request(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) -> Vec<u8> {
+    let mut request = format!("{feed_url}\n{fetched_from}\n{}\n", now.as_microsecond()).into_bytes();
     request.extend_from_slice(body);
 
     request
@@ -166,24 +152,21 @@ pub fn request(body: &[u8], charset: Option<&str>, feed_url: &Url, fetched_from:
 
 struct Request<'a> {
     body: &'a [u8],
-    charset: Option<&'a str>,
     feed_url: Url,
     fetched_from: Url,
     now: Timestamp,
 }
 
 fn read_request(input: &[u8]) -> Option<Request<'_>> {
-    let mut parts = input.splitn(5, |byte| *byte == b'\n');
+    let mut parts = input.splitn(4, |byte| *byte == b'\n');
     let mut line = || std::str::from_utf8(parts.next()?).ok();
 
     let feed_url = Url::parse(line()?).ok()?;
     let fetched_from = Url::parse(line()?).ok()?;
     let now = Timestamp::from_microsecond(line()?.parse().ok()?).ok()?;
-    let charset = Some(line()?).filter(|charset| !charset.is_empty());
 
     Some(Request {
         body: parts.next()?,
-        charset,
         feed_url,
         fetched_from,
         now,
