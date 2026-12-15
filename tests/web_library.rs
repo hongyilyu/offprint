@@ -88,7 +88,7 @@ async fn each_subscription_says_where_its_feeds_polling_stands(app: Application)
     let _parser = parser();
     assert_eq!(status().await, json!({ "state": "waiting" }));
 
-    for _ in 0..2 {
+    for failures in 1..=2 {
         app.travel_to(feed().await.next_fetch_at);
         let failing = client::fake().with("flaky.example.org/*", client::response().status(503));
         feeds::refresh_due_feeds().await?;
@@ -101,6 +101,7 @@ async fn each_subscription_says_where_its_feeds_polling_stands(app: Application)
                 "state": "failing",
                 "error": "the server answered 503",
                 "retry_at": failed.next_fetch_at,
+                "failures": failures,
             })
         );
     }
@@ -126,6 +127,7 @@ async fn each_subscription_says_where_its_feeds_polling_stands(app: Application)
             "state": "failing",
             "error": "the server couldn't be reached",
             "retry_at": feed().await.next_fetch_at,
+            "failures": 1,
         })
     );
 

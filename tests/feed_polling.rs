@@ -586,3 +586,47 @@ async fn a_tick_skips_while_the_test_session_holds_the_poller_lock(_app: Applica
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_stale_failure_increments_the_live_count_and_never_overwrites_a_newer_success(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let (feed, _) = due_feed("https://flaky.example.org/feed.xml").await;
+    let stale = reload(&feed).await;
+    let _parser = parser();
+    let _http = client::fake().with(
+        "flaky.example.org/*",
+        client::sequence()
+            .push(503)
+            .push(503)
+            .push(rss(&[("fresh", "Fresh")]))
+            .push(503),
+    );
+
+    assert_eq!(
+        feeds::refresh_in_request(feed.id).await?,
+        Some(FailureKind::Status(503))
+    );
+    assert!(feeds::refresh(stale.clone()).await.is_err());
+    assert_eq!(reload(&feed).await.failure_count, 2);
+
+    assert_eq!(feeds::refresh_in_request(feed.id).await?, None);
+    assert!(feeds::refresh(stale).await.is_err());
+
+    let feed = reload(&feed).await;
+    let now = laravel::now().timestamp();
+    assert_eq!(
+        (
+            feed.failure_count,
+            feed.failure_kind,
+            feed.last_error.as_deref(),
+            feed.last_fetched_at,
+            feed.next_fetch_at
+        ),
+        (0, None, None, Some(now), now + 30.minutes())
+    );
+    assert_eq!(entries_of(&feed).await.len(), 1);
+
+    Ok(())
+}

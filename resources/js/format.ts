@@ -13,9 +13,11 @@ function span(milliseconds: number): string {
     return plural(Math.round(milliseconds / (365 * DAY)), 'year');
 }
 
-/** "12 min ago", "3 hours ago", "5 months ago". */
+/** "just now", "12 min ago", "3 hours ago", "5 months ago". */
 export function ago(iso: string, now = Date.now()): string {
-    return `${span(Math.max(0, now - new Date(iso).getTime()))} ago`;
+    const elapsed = Math.max(0, now - new Date(iso).getTime());
+
+    return elapsed < MINUTE ? 'just now' : `${span(elapsed)} ago`;
 }
 
 /** "in 20 min", or "soon" once the time has passed. */
@@ -61,8 +63,11 @@ export function describeStatus(status: FeedStatus, now = Date.now()): string {
     switch (status.state) {
         case 'waiting':
             return 'Waiting for the first fetch.';
-        case 'failing':
-            return `${sentence(status.error)} Next try ${until(status.retry_at, now)}.`;
+        case 'failing': {
+            const next = status.failures > 1 ? `Failed ${status.failures} times; next try` : 'Next try';
+
+            return `${sentence(status.error)} ${next} ${until(status.retry_at, now)}.`;
+        }
         case 'fetched':
             return `Fetched ${ago(status.at, now)}.`;
     }

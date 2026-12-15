@@ -10,7 +10,7 @@ export type Subscription = {
 /** Where a feed's polling stands. `waiting` has never been fetched. */
 export type FeedStatus =
     | { state: 'waiting' }
-    | { state: 'failing'; error: string; retry_at: string }
+    | { state: 'failing'; error: string; retry_at: string; failures: number }
     | { state: 'fetched'; at: string };
 
 export type Folder = { name: string; unread: number };

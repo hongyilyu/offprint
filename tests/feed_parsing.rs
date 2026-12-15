@@ -1,7 +1,7 @@
 mod support;
 
 use app::actions::feeds::parse::parse;
-use app::models::{Enclosure, Subscription};
+use app::models::{Enclosure, Feed, Subscription};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use support::{now, parsed, parsed_body};
@@ -122,7 +122,7 @@ fn entries_without_guids_get_the_same_keys_every_time() {
 }
 
 #[test]
-fn fallback_keys_ignore_the_clock_the_channel_link_and_redirects() {
+fn fallback_keys_ignore_the_clock_and_the_channel_link() {
     let body = |site: &str| {
         format!(
             r#"<rss version="2.0"><channel><title>Moving</title><link>{site}</link>
@@ -132,15 +132,9 @@ fn fallback_keys_ignore_the_clock_the_channel_link_and_redirects() {
             </channel></rss>"#
         )
     };
-    let feed_url = Url::parse("https://feeds.example.org/feed.xml").unwrap();
-    let keys = |site: &str, fetched_from: &str, now: Timestamp| {
-        let parsed = parse(
-            body(site).as_bytes(),
-            &feed_url,
-            &Url::parse(fetched_from).unwrap(),
-            now,
-        )
-        .unwrap();
+    let fetched_from = Url::parse("https://feeds.example.org/feed.xml").unwrap();
+    let keys = |site: &str, now: Timestamp| {
+        let parsed = parse(body(site).as_bytes(), &fetched_from, now).unwrap();
         let keys: Vec<(String, String)> = parsed
             .entries
             .iter()
@@ -149,13 +143,9 @@ fn fallback_keys_ignore_the_clock_the_channel_link_and_redirects() {
         (keys, parsed)
     };
 
-    let (first, parsed) = keys("https://site.example.org/", "https://feeds.example.org/feed.xml", now());
-    let (moved, _) = keys("https://www.example.org/", "https://cdn.example.net/feed.xml", now());
-    let (later, _) = keys(
-        "https://site.example.org/",
-        "https://feeds.example.org/feed.xml",
-        now() + 30.minutes(),
-    );
+    let (first, parsed) = keys("https://site.example.org/", now());
+    let (moved, _) = keys("https://www.example.org/", now());
+    let (later, _) = keys("https://site.example.org/", now() + 30.minutes());
 
     assert_eq!(first.len(), 3);
     assert_eq!(moved, first);
@@ -437,18 +427,17 @@ fn dates_out_of_range_are_dropped_and_a_repeated_id_keeps_its_first_entry() {
 }
 
 #[test]
-fn a_redirected_feed_links_to_the_url_that_answered_and_keys_entries_by_the_stored_one() {
+fn a_redirected_feed_links_and_keys_entries_by_the_url_that_answered() {
     let body = r#"<feed xmlns="http://www.w3.org/2005/Atom" xml:base="/blog/"><title>Moved</title>
         <link rel="alternate" href="./"/>
         <entry><id>1</id><title>One</title><updated>2026-11-10T18:00:00Z</updated><link href="one"/>
         <content type="html">&lt;img src="pic.jpg"&gt;</content></entry>
         </feed>"#;
     let rss = r#"<rss version="2.0"><channel><title>Moved</title><item><title>Two</title><link>two</link></item></channel></rss>"#;
-    let stored = Url::parse("https://old.example.org/feeds/atom.xml").unwrap();
     let answered = Url::parse("https://new.example.org/feeds/atom.xml").unwrap();
 
-    let feed = parse(body.as_bytes(), &stored, &answered, now()).unwrap();
-    let rss = parse(rss.as_bytes(), &stored, &answered, now()).unwrap();
+    let feed = parse(body.as_bytes(), &answered, now()).unwrap();
+    let rss = parse(rss.as_bytes(), &answered, now()).unwrap();
 
     assert_eq!(feed.site_url.as_deref(), Some("https://new.example.org/blog/"));
     let entry = &feed.entries[0];
@@ -463,7 +452,7 @@ fn a_redirected_feed_links_to_the_url_that_answered_and_keys_entries_by_the_stor
     assert_eq!(
         (rss.entries[0].source_item_key.as_str(), rss.entries[0].url.as_deref()),
         (
-            "https://old.example.org/feeds/two",
+            "https://new.example.org/feeds/two",
             Some("https://new.example.org/feeds/two")
         )
     );
@@ -483,6 +472,24 @@ fn a_feed_title_is_kept_up_to_255_characters() {
             parsed_body(&body, "https://titles.example.org/rss").title,
             kept.then_some(title),
             "{length} characters"
+        );
+    }
+}
+
+#[test]
+fn a_feeds_site_url_is_kept_up_to_2048_bytes() {
+    let prefix = "https://sites.example.org/";
+    for (length, kept) in [(Feed::MAX_URL_BYTES, true), (Feed::MAX_URL_BYTES + 1, false)] {
+        let site = format!("{prefix}{}", "a".repeat(length - prefix.len()));
+        assert_eq!(site.len(), length);
+        let body = format!(
+            r#"<rss version="2.0"><channel><title>S</title><link>{site}</link><item><guid>1</guid></item></channel></rss>"#
+        );
+
+        assert_eq!(
+            parsed_body(&body, "https://sites.example.org/rss").site_url,
+            kept.then_some(site),
+            "{length} bytes"
         );
     }
 }

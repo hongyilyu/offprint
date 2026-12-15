@@ -51,7 +51,11 @@ pub enum Status {
     Waiting,
     /// The last refresh failed, for a reason in words fit to show any subscriber. The poller tries again
     /// from `retry_at`.
-    Failing { error: String, retry_at: Timestamp },
+    Failing {
+        error: String,
+        retry_at: Timestamp,
+        failures: i32,
+    },
     /// The last refresh succeeded.
     Fetched { at: Timestamp },
 }
@@ -62,6 +66,7 @@ impl Status {
             (Some(kind), _) => Self::Failing {
                 error: sentence(kind),
                 retry_at: listing.next_fetch_at,
+                failures: listing.failure_count,
             },
             (None, None) => Self::Waiting,
             (None, Some(at)) => Self::Fetched { at },
@@ -177,7 +182,7 @@ pub async fn refresh_in_request(feed_id: i64) -> laravel::Result<Option<FailureK
 
 /// Fetch one feed and store what changed, or back it off, record why it couldn't be and log a warning
 /// saying so. A failure is its answer, not an error, so one feed can't end the batch it's in.
-async fn refresh(feed: Feed) -> Result<(), Failure> {
+pub async fn refresh(feed: Feed) -> Result<(), Failure> {
     let result = fetch_and_store(&feed).await.map_err(|failure| Failure {
         reason: last_error(&failure.reason),
         ..failure
@@ -211,7 +216,7 @@ async fn fetch_and_store(feed: &Feed) -> Result<(), Failure> {
             fetched_from,
             validators,
         } => (
-            child::parse(&body, &feed_url, &fetched_from, laravel::now().timestamp()).await?,
+            child::parse(&body, &fetched_from, laravel::now().timestamp()).await?,
             validators,
         ),
     };
@@ -333,21 +338,44 @@ async fn insert(tx: &mut Transaction<'_>, rows: &[EntryRow<'_>]) -> laravel::Res
     Ok(())
 }
 
-/// Record a feed's failure and back it off.
+#[derive(db::FromRow)]
+struct FailureState {
+    failure_count: i32,
+    last_fetched_at: Option<Timestamp>,
+}
+
+/// Record a feed's failure and back it off, unless another refresh has succeeded since this one started.
 async fn failed(feed: &Feed, failure: &Failure) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
-    let failures = feed.failure_count.saturating_add(1);
-    let next_fetch_at = now + backoff(failures);
 
-    db::query!(
-        "UPDATE feeds SET failure_count = {failures}, next_fetch_at = {next_fetch_at}, last_error = {failure.reason},
-             failure_kind = {failure.kind}
-         WHERE id = {feed.id}"
-    )
-    .update()
-    .await?;
+    db::transaction(async |tx| {
+        let current: Option<FailureState> = db::query!(
+            tx,
+            "SELECT failure_count, last_fetched_at FROM feeds WHERE id = {feed.id} FOR UPDATE"
+        )
+        .select_one_as()
+        .await?;
+        let Some(current) = current else {
+            return Ok(());
+        };
+        if current.last_fetched_at != feed.last_fetched_at {
+            return Ok(());
+        }
+        let failures = current.failure_count.saturating_add(1);
+        let next_fetch_at = now + backoff(failures);
 
-    Ok(())
+        db::query!(
+            tx,
+            "UPDATE feeds SET failure_count = {failures}, next_fetch_at = {next_fetch_at}, last_error = {failure.reason},
+                 failure_kind = {failure.kind}
+             WHERE id = {feed.id}"
+        )
+        .update()
+        .await?;
+
+        Ok(())
+    })
+    .await
 }
 
 /// How long a feed that answered waits for its next fetch.

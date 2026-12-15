@@ -13,7 +13,7 @@ use url::Url;
 
 use super::html::{decoded, sanitize};
 use super::repair;
-use crate::models::{Enclosure, Subscription};
+use crate::models::{Enclosure, Feed, Subscription};
 
 /// The most an entry stores, which is what one row costs to keep and to serve: about twice the longest real
 /// entry on record, 562 KB on danluu.com. A longer entry is dropped.
@@ -52,31 +52,16 @@ impl ParsedEntry {
     }
 }
 
-/// Parse a feed stored as `feed_url` and fetched from `fetched_from`, the URL that answered after
-/// redirects, keying each entry by its publisher's id, its link, or a hash of what it says, and
-/// sanitizing its HTML. A body can make this take any amount of memory and time, so the poller runs it
-/// only in a parser child (`child::parse`), which the operating system bounds.
-pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) -> Result<ParsedFeed, NotAFeed> {
+/// Parse a feed fetched from `fetched_from`, the URL that answered after redirects, keying each entry
+/// by its publisher's id, its link, or a hash of what it says, and sanitizing its HTML. A body can make
+/// this take any amount of memory and time, so the poller runs it only in a parser child (`child::parse`),
+/// which the operating system bounds.
+pub fn parse(body: &[u8], fetched_from: &Url, now: Timestamp) -> Result<ParsedFeed, NotAFeed> {
     let body = &repair::body(body)[..];
-    // feed-rs resolves every XML link against the base it's given, and keeps no raw href. Keys come
-    // from a read against the stored URL, which a redirect never changes, so they stay put; what's
-    // shown comes from a read against the URL that answered, which relative links are relative to.
-    let keyed = read(body, feed_url)?;
-    let rss = is_rss(&keyed.feed_type);
-    let keys: Vec<String> = keyed.entries.iter().map(|entry| key(entry, feed_url, rss)).collect();
-    let feed = if fetched_from == feed_url {
-        keyed
-    } else {
-        read(body, fetched_from)?
-    };
-    // feed-rs uses the base only to resolve links, never to decide what's an entry...
-    assert_eq!(
-        feed.entries.len(),
-        keys.len(),
-        "both reads of one body hold the same entries"
-    );
+    let feed = read(body, fetched_from)?;
+    let rss = is_rss(&feed.feed_type);
 
-    let site_url = page_link(&feed.links, fetched_from);
+    let site_url = page_link(&feed.links, fetched_from).filter(|url| url.as_str().len() <= Feed::MAX_URL_BYTES);
     let site = site_url.clone().unwrap_or_else(|| fetched_from.clone());
 
     let source = Source {
@@ -91,9 +76,10 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
     // One multi-row upsert can't touch the same row twice, so a feed that repeats an id would fail
     // every refresh; the first entry with a key wins.
     let mut seen = HashSet::new();
-    let mut entries: Vec<ParsedEntry> = keys
+    let mut entries: Vec<ParsedEntry> = feed
+        .entries
         .into_iter()
-        .zip(feed.entries)
+        .map(|entry| (key(&entry, fetched_from, rss), entry))
         .filter(|(key, _)| seen.insert(key.clone()))
         .map(|(key, entry)| self::entry(key, entry, &source))
         .filter(|entry| entry.stored_bytes() <= MAX_ENTRY_BYTES)
@@ -269,17 +255,18 @@ fn body(entry: &model::Entry, rss: bool) -> Option<(Cow<'_, str>, bool)> {
         .or_else(|| media_body(&entry.media).map(|html| (Cow::Owned(html), true)))
 }
 
-/// The publisher's id, or else the entry's link against the stored URL, or else a hash of what the
-/// publisher sent: the raw title, date and body, before any cleaning. Never random, and never from the
-/// clock or the URL that answered, so the same entry gets the same key every time it's fetched.
-/// Entries without an id that share a link, as a status page's updates do, are one entry: a key that
-/// also read the others would change whenever one of them came or went, storing each update twice.
-fn key(entry: &model::Entry, feed_url: &Url, rss: bool) -> String {
+/// The publisher's id, or else the entry's link against the URL that answered, or else a hash of what
+/// the publisher sent: the raw title, date and body, before any cleaning. Never random and never from
+/// the clock, so the same entry keeps its key as long as the answering URL doesn't move (an entry
+/// without an id and with a relative link re-keys if the redirect target changes). Entries without an
+/// id that share a link, as a status page's updates do, are one entry: a key that also read the others
+/// would change whenever one of them came or went, storing each update twice.
+fn key(entry: &model::Entry, fetched_from: &Url, rss: bool) -> String {
     let id = entry.id.trim();
     if !id.is_empty() {
         return id.to_owned();
     }
-    if let Some(link) = page_link(&entry.links, feed_url) {
+    if let Some(link) = page_link(&entry.links, fetched_from) {
         return link.into();
     }
 

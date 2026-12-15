@@ -58,7 +58,7 @@ async fn marking_read_keeps_a_star(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
-async fn newsboat_bodies_with_kept_unread_tags_and_a_trailing_newline_work(app: Application) -> laravel::Result<()> {
+async fn newsboat_bodies_with_kept_unread_tags_work(app: Application) -> laravel::Result<()> {
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;
     let t = app.get("/reader/api/0/token").reader(&auth).await.text();

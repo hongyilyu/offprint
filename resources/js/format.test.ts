@@ -7,7 +7,8 @@ const NOW = Date.parse('2026-12-13T12:00:00Z');
 const back = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
 
 test('an age reads in the largest unit that fits', () => {
-    expect([0.01, 0.2, 3, 47, 72, 24 * 59, 24 * 90, 24 * 800].map((hours) => ago(back(hours), NOW))).toEqual([
+    expect([0.01, 1 / 60, 0.2, 3, 47, 72, 24 * 59, 24 * 90, 24 * 800].map((hours) => ago(back(hours), NOW))).toEqual([
+        'just now',
         '1 min ago',
         '12 min ago',
         '3 hours ago',
@@ -24,14 +25,19 @@ test('a time that has passed is "soon"', () => {
     expect(until(back(1), NOW)).toBe('soon');
 });
 
-test('a failing feed says why and when it is tried again', () => {
+test('a failing feed says why, how many times it failed, and when it is tried again', () => {
     const status = {
         state: 'failing',
         error: 'the address answered 404 Not Found',
         retry_at: back(-2),
     } as const;
 
-    expect(describeStatus(status, NOW)).toBe('The address answered 404 Not Found. Next try in 2 hours.');
+    expect(describeStatus({ ...status, failures: 1 }, NOW)).toBe(
+        'The address answered 404 Not Found. Next try in 2 hours.',
+    );
+    expect(describeStatus({ ...status, failures: 4 }, NOW)).toBe(
+        'The address answered 404 Not Found. Failed 4 times; next try in 2 hours.',
+    );
 });
 
 test('articles group into runs that share a day, in the order given', () => {
