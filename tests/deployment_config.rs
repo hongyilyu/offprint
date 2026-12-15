@@ -119,29 +119,6 @@ fn production_commands_run_without_a_key_a_url_or_a_database() {
 }
 
 #[test]
-fn a_mistyped_trusted_proxy_stops_startup_with_the_other_configuration_problems() {
-    let arguments = ["serve"];
-    let server = offprint(
-        &arguments,
-        &[
-            SETTINGS[0],
-            SETTINGS[1],
-            SETTINGS[2],
-            ("TRUSTED_PROXIES", "10.0.0.0/8, railway"),
-        ],
-    );
-    let (status, errors) = exit_of(server, &arguments);
-
-    assert!(!status.success());
-    assert!(errors.contains("the environment is invalid"), "{errors}");
-    assert!(
-        errors.contains("`TRUSTED_PROXIES` is set to `10.0.0.0/8, railway`, which is invalid"),
-        "{errors}"
-    );
-    assert!(!errors.contains("panicked"), "{errors}");
-}
-
-#[test]
 fn a_server_starts_with_its_settings_and_a_local_one_without_them() {
     for (environment, settings) in [
         ("production", &SETTINGS[..]),

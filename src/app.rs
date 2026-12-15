@@ -6,7 +6,7 @@ use laravel::{Application, inertia, model};
 
 use crate::actions::feeds;
 use crate::config::app::is_deployed_server;
-use crate::config::proxies::{Proxies, TrustedProxies};
+use crate::config::proxies::Proxies;
 use crate::http::middleware::{HandleInertiaRequests, api_json, collapse_leading_slashes, reader_headers};
 use crate::http::reader_api::MAX_FORM_FIELDS;
 use crate::models::User;
@@ -60,8 +60,7 @@ pub fn configure() -> ApplicationBuilder {
                         .append(inertia::middleware(HandleInertiaRequests));
                 });
 
-            let TrustedProxies(proxies) = &config.section::<Proxies>().trusted;
-            middleware.trust_proxies(proxies);
+            middleware.trust_proxies(&config.section::<Proxies>().trusted);
         })
 }
 
