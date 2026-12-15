@@ -1,12 +1,12 @@
 //! The Google Reader protocol pieces that the Reader API's routes, middleware and handlers share.
 
-use laravel::http::header;
 use laravel::prelude::*;
 
-/// The most item IDs one request may name. NetNewsWire sends at most 1,000.
+/// The most item IDs one edit-tag request may name. NetNewsWire sends at most 1,000.
 pub const MAX_ITEM_IDS: usize = 1_000;
 
-/// The form fields a request may send, leaving room for control fields beside the item IDs.
+/// The form fields a request may send, leaving room for control fields beside the item IDs. The framework
+/// refuses a form body that holds more; [`Form::of`] reads no more from any other body or from the query.
 pub const MAX_FORM_FIELDS: usize = 2 * MAX_ITEM_IDS;
 
 /// The request's form fields in the order sent, body first, with repeated keys kept.
@@ -17,6 +17,7 @@ impl Form {
         let query = request.uri().query().unwrap_or_default().as_bytes();
         let mut form = Self::body(request);
         form.0.extend(pairs(query));
+        form.0.truncate(MAX_FORM_FIELDS);
 
         form
     }
@@ -26,9 +27,8 @@ impl Form {
         Self(pairs(request.content().map_or(&[][..], |body| body.as_ref())).collect())
     }
 
-    /// The first value of a single-valued field, trimmed, since Newsboat ends its last field with `\n`.
     pub fn first<'a>(&'a self, key: &'a str) -> Option<&'a str> {
-        self.all(key).next().map(str::trim)
+        self.all(key).next()
     }
 
     pub fn all<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> {
@@ -43,15 +43,6 @@ fn pairs(form: &[u8]) -> impl Iterator<Item = (String, String)> + '_ {
     url::form_urlencoded::parse(form).map(|(key, value)| (key.into_owned(), value.into_owned()))
 }
 
-pub fn text(status: StatusCode, body: impl Into<String>) -> Response {
-    (
-        status,
-        [(header::CONTENT_TYPE, "text/plain; charset=UTF-8")],
-        body.into(),
-    )
-        .into_response()
-}
-
 pub fn ok() -> Response {
-    text(StatusCode::OK, "OK")
+    "OK".into_response()
 }

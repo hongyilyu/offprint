@@ -189,14 +189,15 @@ async fn a_second_account_on_the_same_feed_keeps_its_own_unread_count_and_stars(
     let bob = sign_in(&app, &lib.bob).await;
     let alice_t = support::action_token(&app, &alice).await;
     let unread = async |auth: &str| {
-        app.get("/reader/api/0/unread-count").reader(auth).await.json()["unreadcounts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["id"] == format!("feed/{}", lib.blog.id))
-            .unwrap()["count"]
-            .as_i64()
-            .unwrap()
+        item_refs(
+            &app.get(format!(
+                "/reader/api/0/stream/items/ids?s=feed/{}&xt={READ}",
+                lib.blog.id
+            ))
+            .reader(auth)
+            .await,
+        )
+        .len()
     };
     let starred = async |auth: &str| {
         item_refs(

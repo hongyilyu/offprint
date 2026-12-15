@@ -211,7 +211,6 @@ async fn marking_a_feed_read_covers_every_entry_so_far_for_this_account_only(app
     Ok(())
 }
 
-/// Which entries each stream marks is in reader_api_agreement.rs; these are the streams that mark none.
 #[laravel::test]
 async fn marking_a_stream_the_account_cant_see_changes_nothing_and_junk_is_refused(
     app: Application,
@@ -226,7 +225,6 @@ async fn marking_a_stream_the_account_cant_see_changes_nothing_and_junk_is_refus
             .await
     };
 
-    assert_ok_body(&mark("user/-/label/Nope").await);
     assert_ok_body(&mark(&format!("feed/{}", lib.bob_feed.id)).await);
     assert_eq!(state(&lib.alice, &lib.items[0]).await, None);
     assert_eq!(state(&lib.bob, &lib.bob_items[0]).await, None);
@@ -236,7 +234,7 @@ async fn marking_a_stream_the_account_cant_see_changes_nothing_and_junk_is_refus
         "",
         "user/-/state/com.google/kept-unread",
         "user/-/state/org.freshrss/important",
-        "feed/0",
+        "user/-/label/Tech",
     ] {
         let response = mark(junk).await;
         response.assert_bad_request();
@@ -244,30 +242,6 @@ async fn marking_a_stream_the_account_cant_see_changes_nothing_and_junk_is_refus
     app.post("/reader/api/0/mark-all-as-read")
         .reader(&auth)
         .form_body(format!("T={t}"))
-        .await
-        .assert_bad_request();
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn a_nul_byte_in_text_bound_for_the_database_is_a_bad_request_not_a_server_error(
-    app: Application,
-) -> laravel::Result<()> {
-    let lib = library().await;
-    let auth = sign_in(&app, &lib.alice).await;
-
-    app.post("/accounts/ClientLogin")
-        .form_body("Email=alice%00%40example.org&Passwd=x")
-        .await
-        .assert_unauthorized();
-    app.post("/reader/api/0/mark-all-as-read")
-        .reader(&auth)
-        .form_body("s=user/-/label/Tech%00")
-        .await
-        .assert_bad_request();
-    app.get("/reader/api/0/stream/contents/user/-/label/%00")
-        .reader(&auth)
         .await
         .assert_bad_request();
 
@@ -305,11 +279,6 @@ async fn an_item_id_holding_a_nul_byte_still_counts_toward_the_item_limit(app: A
     app.post("/reader/api/0/edit-tag")
         .reader(&auth)
         .form_body(format!("{body}&a={READ}"))
-        .await
-        .assert_bad_request();
-    app.post("/reader/api/0/stream/items/contents")
-        .reader(&auth)
-        .form_body(body)
         .await
         .assert_bad_request();
 

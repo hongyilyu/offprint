@@ -6,8 +6,6 @@ use crate::actions::streams;
 use crate::http::reader_api::Form;
 use crate::models::User;
 
-const MAX_IDS: usize = 10_000;
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemRefs {
@@ -25,7 +23,7 @@ pub struct ItemRef {
 pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Json<ItemRefs>> {
     let form = Form::of(&request);
     let selection = wire::filtered_stream(form.first("s"), &form).or_abort(400)?;
-    let page = streams::ids(user.id, &selection, &wire::window(&form, MAX_IDS)).await?;
+    let page = streams::ids(user.id, &selection, &wire::window(&form)).await?;
 
     Ok(Json(ItemRefs {
         item_refs: page.items.iter().map(|id| ItemRef { id: id.to_string() }).collect(),

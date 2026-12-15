@@ -11,5 +11,4 @@ pub mod subscription_imports;
 pub mod subscriptions;
 pub mod tags;
 pub mod tokens;
-pub mod unread_counts;
 pub mod wire;

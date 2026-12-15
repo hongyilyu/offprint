@@ -1,23 +1,14 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use laravel::db;
-use laravel::time::Timestamp;
 
 use crate::models::Folder;
 
-/// How many entries are unread, and when the newest of them arrived.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, db::FromRow)]
-pub struct Count {
-    pub unread: i64,
-    pub newest: Option<Timestamp>,
-}
-
-/// The account's unread counts per subscribed feed, per folder (empty ones included) and overall.
+/// The account's unread counts per subscribed feed and per folder, empty ones included.
 #[derive(Debug)]
 pub struct UnreadCounts {
-    pub feeds: Vec<(i64, Count)>,
-    pub folders: BTreeMap<String, Count>,
-    pub total: Count,
+    pub feeds: HashMap<i64, i64>,
+    pub folders: BTreeMap<String, i64>,
 }
 
 #[derive(db::FromRow)]
@@ -25,50 +16,35 @@ struct FeedCount {
     feed_id: i64,
     folder: Option<String>,
     unread: i64,
-    newest: Option<Timestamp>,
 }
 
 pub async fn for_user(user_id: i64) -> laravel::Result<UnreadCounts> {
     let rows: Vec<FeedCount> = db::query!(
-        "SELECT s.feed_id, fo.name AS folder, COUNT(e.id) AS unread, MAX(e.first_seen_at) AS newest
+        "SELECT s.feed_id, fo.name AS folder, COUNT(e.id) AS unread
          FROM subscriptions s
          LEFT JOIN folders fo ON fo.id = s.folder_id
          LEFT JOIN account_entries e ON e.user_id = s.user_id AND e.feed_id = s.feed_id AND NOT e.is_read
          WHERE s.user_id = {user_id}
-         GROUP BY s.feed_id, fo.name
-         ORDER BY s.feed_id"
+         GROUP BY s.feed_id, fo.name"
     )
     .select_as()
     .await?;
 
-    let mut folders: BTreeMap<String, Count> = Folder::query()
+    let mut folders: BTreeMap<String, i64> = Folder::query()
         .filter(Folder::user_id.eq(user_id))
         .pluck(Folder::name)
         .await?
         .into_iter()
-        .map(|name| (name, Count::default()))
+        .map(|name| (name, 0))
         .collect();
-    let mut total = Count::default();
-    let mut feeds = Vec::with_capacity(rows.len());
+    let mut feeds = HashMap::with_capacity(rows.len());
 
     for row in rows {
-        let count = Count {
-            unread: row.unread,
-            newest: row.newest,
-        };
         if let Some(folder) = row.folder {
-            folders.entry(folder).or_default().add(count);
+            *folders.entry(folder).or_default() += row.unread;
         }
-        total.add(count);
-        feeds.push((row.feed_id, count));
+        feeds.insert(row.feed_id, row.unread);
     }
 
-    Ok(UnreadCounts { feeds, folders, total })
-}
-
-impl Count {
-    fn add(&mut self, other: Self) {
-        self.unread += other.unread;
-        self.newest = self.newest.max(other.newest);
-    }
+    Ok(UnreadCounts { feeds, folders })
 }

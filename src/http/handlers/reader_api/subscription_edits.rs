@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use super::wire::{StreamId, label};
+use super::wire::{self, label};
 use crate::actions::subscriptions::{self, Change, Filing, Retitle, SubscriptionTitle};
 use crate::http::reader_api::{Form, ok};
 use crate::models::User;
@@ -10,9 +10,7 @@ use crate::models::User;
 /// to answers `OK`, which spares NetNewsWire an error when another device removed it first.
 pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let form = Form::of(&request);
-    let Some(StreamId::Feed(feed_id)) = form.first("s").and_then(StreamId::parse) else {
-        return Err(laravel::abort(400));
-    };
+    let feed_id = form.first("s").and_then(wire::feed_id).or_abort(400)?;
 
     match form.first("ac") {
         Some("edit") => edit(&user, feed_id, &form).await,

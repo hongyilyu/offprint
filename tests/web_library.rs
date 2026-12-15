@@ -5,9 +5,10 @@ mod support;
 
 use app::actions::feeds;
 use app::actions::subscriptions::{self, FeedUrl};
-use app::models::{FailureKind, Feed, User};
+use app::models::{FailureKind, Feed, Subscription, User};
 use laravel::db;
 use laravel::http::client;
+use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 use support::{library, parser};
@@ -53,6 +54,27 @@ async fn the_library_lists_the_accounts_own_feeds_with_folders_and_unread_counts
         .equals("library.subscriptions.0.unread", 3)
         .equals("library.subscriptions.0.folder", json!(null))
         .equals("library.folders", json!([]));
+}
+
+#[laravel::test]
+async fn a_shared_feed_counts_only_the_accounts_own_unread_articles(app: Application) {
+    let library = library().await;
+    create!(Subscription {
+        user: &library.bob,
+        feed: &library.blog
+    })
+    .await
+    .unwrap();
+
+    app.get("/app")
+        .acting_as(&library.alice)
+        .await
+        .assert_inertia()
+        .equals("library.subscriptions.0.unread", 4)
+        .equals(
+            "library.folders",
+            json!([{ "name": "Empty", "unread": 0 }, { "name": "Tech", "unread": 4 }]),
+        );
 }
 
 #[laravel::test]

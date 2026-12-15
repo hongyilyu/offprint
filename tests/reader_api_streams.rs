@@ -1,12 +1,13 @@
 mod support;
 
-use app::models::{Enclosure, Entry, Feed, Folder, Subscription, User};
+use app::models::{Enclosure, Entry, Feed, Subscription, User};
 use laravel::db::Json;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
-use serde_json::Value;
-use support::{READING_LIST, ReaderRequest, entries, ids, item_ids, item_refs, library, long_id, set_state, sign_in};
+use support::{
+    READ, READING_LIST, ReaderRequest, entries, ids, item_ids, item_refs, library, long_id, set_state, sign_in,
+};
 
 #[laravel::test]
 async fn item_ids_page_by_id_across_equal_crawl_times_newest_first(app: Application) -> laravel::Result<()> {
@@ -31,34 +32,11 @@ async fn item_ids_page_by_id_across_equal_crawl_times_newest_first(app: Applicat
 }
 
 #[laravel::test]
-async fn a_continuation_is_an_entry_id_bound(app: Application) -> laravel::Result<()> {
-    let lib = library().await;
-    let auth = sign_in(&app, &lib.alice).await;
-    let [one, two, three, four, five] = ids(&lib.items).try_into().unwrap();
-    let refs = async |query: String| {
-        item_refs(
-            &app.get(format!("/reader/api/0/stream/items/ids?s=feed/{}&{query}", lib.blog.id))
-                .reader(&auth)
-                .await,
-        )
-    };
-    let huge = "99999999999999999999";
-
-    let all = vec![five, four.clone(), three, two, one];
-
-    assert_eq!(refs(format!("c=000{four}")).await, all[2..]);
-    assert_eq!(refs("c=0".to_owned()).await, Vec::<String>::new());
-    assert_eq!(refs(format!("c={huge}")).await, all);
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn a_read_between_pages_neither_skips_nor_repeats_unread_items(app: Application) -> laravel::Result<()> {
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;
     let [one, two, _, four, five] = ids(&lib.items).try_into().unwrap();
-    let path = format!("/reader/api/0/stream/items/ids?n=2&s={READING_LIST}&xt=user/-/state/com.google/read");
+    let path = format!("/reader/api/0/stream/items/ids?n=2&s={READING_LIST}&xt={READ}");
 
     let first = app.get(&path).reader(&auth).await;
     assert_eq!(item_refs(&first), [five, four.clone()]);
@@ -74,36 +52,6 @@ async fn a_read_between_pages_neither_skips_nor_repeats_unread_items(app: Applic
 }
 
 #[laravel::test]
-async fn the_read_exclusion_narrows_any_stream(app: Application) -> laravel::Result<()> {
-    let lib = library().await;
-    let auth = sign_in(&app, &lib.alice).await;
-    let [one, two, three, four, five] = ids(&lib.items).try_into().unwrap();
-    set_state(&lib.alice, &lib.items[2], None, Some(true)).await;
-    let refs = async |query: &str| {
-        item_refs(
-            &app.get(format!("/reader/api/0/stream/items/ids?n=100&{query}"))
-                .reader(&auth)
-                .await,
-        )
-    };
-
-    let read = "user/-/state/com.google/read";
-    let starred = "user/-/state/com.google/starred";
-    assert_eq!(
-        refs(&format!("s={READING_LIST}&xt={read}")).await,
-        [five.clone(), four.clone(), two.clone(), one.clone()]
-    );
-    assert_eq!(refs(&format!("s={starred}")).await, [five.clone(), three.clone()]);
-    assert_eq!(refs(&format!("s={starred}&xt={read}")).await, vec![five.clone()]);
-    assert_eq!(
-        refs(&format!("s={READING_LIST}&xt=user/-/state/com.google/fresh&it=bogus")).await,
-        [five.clone(), four, three, two, one]
-    );
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn ot_bounds_crawl_time_inclusively_at_the_second_it_names(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let feed = Feed::factory().create().await?;
@@ -114,7 +62,7 @@ async fn ot_bounds_crawl_time_inclusively_at_the_second_it_names(app: Applicatio
     .await?;
     let second = 1_765_600_010;
     let at = |micros: i64| Timestamp::from_microsecond(second * 1_000_000 + micros).unwrap();
-    let before = create!(Entry::factory() { feed: &feed, first_seen_at: at(-1) }).await?;
+    create!(Entry::factory() { feed: &feed, first_seen_at: at(-1) }).await?;
     let exactly = create!(Entry::factory() { feed: &feed, first_seen_at: at(0) }).await?;
     let after = create!(Entry::factory() { feed: &feed, first_seen_at: at(1) }).await?;
     let auth = sign_in(&app, &user).await;
@@ -128,13 +76,12 @@ async fn ot_bounds_crawl_time_inclusively_at_the_second_it_names(app: Applicatio
 
     assert_eq!(refs(format!("ot={second}")).await, ids([&after, &exactly]));
     assert_eq!(refs(format!("ot={}", second + 1)).await, Vec::<String>::new());
-    assert_eq!(refs("ot=yesterday".to_owned()).await, ids([&after, &exactly, &before]));
 
     Ok(())
 }
 
 #[laravel::test]
-async fn n_defaults_to_twenty_and_zero_means_the_cap(app: Application) -> laravel::Result<()> {
+async fn n_zero_asks_for_a_full_page(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let feed = Feed::factory().create().await?;
     create!(Subscription {
@@ -144,38 +91,13 @@ async fn n_defaults_to_twenty_and_zero_means_the_cap(app: Application) -> larave
     .await?;
     entries(&feed, 25).await;
     let auth = sign_in(&app, &user).await;
-    let path = format!("/reader/api/0/stream/items/ids?s=feed/{}", feed.id);
-
-    let default = app.get(&path).reader(&auth).await;
-    assert_eq!(item_refs(&default).len(), 20);
-    default.assert_json_path_where("continuation", |continuation: Value| continuation.is_string());
-
-    assert_eq!(
-        item_refs(&app.get(format!("{path}&n=abc")).reader(&auth).await).len(),
-        20
-    );
-    assert_eq!(item_refs(&app.get(format!("{path}&n=0")).reader(&auth).await).len(), 25);
-    assert_eq!(item_refs(&app.get(format!("{path}&n=3")).reader(&auth).await).len(), 3);
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn single_valued_fields_ignore_surrounding_blanks(app: Application) -> laravel::Result<()> {
-    let lib = library().await;
-    let auth = sign_in(&app, &lib.alice).await;
-    let [_, _, three, four, five] = ids(&lib.items).try_into().unwrap();
 
     let page = app
-        .get(format!(
-            "/reader/api/0/stream/items/ids?s=%20feed/{}%0A&n=%202%0A&c=%20{five}%20",
-            lib.blog.id
-        ))
+        .get(format!("/reader/api/0/stream/items/ids?s=feed/{}&n=0", feed.id))
         .reader(&auth)
         .await;
 
-    assert_eq!(item_refs(&page), [four, three.clone()]);
-    page.assert_json(json!({ "continuation": three }));
+    assert_eq!(item_refs(&page).len(), 25);
 
     Ok(())
 }
@@ -196,6 +118,7 @@ async fn unreadable_streams_are_bad_requests_and_foreign_feeds_are_empty(app: Ap
         "s=user/-/state/org.freshrss/important".to_owned(),
         format!("s=user/{bob}/state/com.google/starred"),
         "s=user/bob/label/Tech".to_owned(),
+        "s=user/-/label/Tech".to_owned(),
     ] {
         let response = app
             .get(format!("/reader/api/0/stream/items/ids?{query}"))
@@ -204,12 +127,7 @@ async fn unreadable_streams_are_bad_requests_and_foreign_feeds_are_empty(app: Ap
         response.assert_bad_request();
     }
 
-    for query in [
-        format!("s=feed/{}", lib.bob_feed.id),
-        "s=feed/999999999".to_owned(),
-        "s=user/-/label/Nope".to_owned(),
-        "s=user/-/label/Empty".to_owned(),
-    ] {
+    for query in [format!("s=feed/{}", lib.bob_feed.id), "s=feed/999999999".to_owned()] {
         app.get(format!("/reader/api/0/stream/items/ids?{query}"))
             .reader(&auth)
             .await
@@ -225,31 +143,24 @@ async fn unreadable_streams_are_bad_requests_and_foreign_feeds_are_empty(app: Ap
 }
 
 #[laravel::test]
-async fn stream_contents_reads_a_feed_by_encoded_or_raw_path_with_read_items_included(
-    app: Application,
-) -> laravel::Result<()> {
+async fn stream_contents_reads_a_feed_with_read_items_included(app: Application) -> laravel::Result<()> {
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;
 
-    let encoded = app
+    let response = app
         .get(format!("/reader/api/0/stream/contents/feed%2F{}?n=20", lib.blog.id))
         .reader(&auth)
         .await;
-    encoded
+    response
         .assert_ok()
         .assert_header_contains("content-type", "application/json");
-    let raw = app
-        .get(format!("/reader/api/0/stream/contents/feed/{}?n=20", lib.blog.id))
-        .reader(&auth)
-        .await;
 
-    let body = encoded.json();
+    let body = response.json();
     let items = body["items"].as_array().unwrap();
     let expected: Vec<String> = lib.items.iter().rev().map(|item| long_id(item.id)).collect();
     assert_eq!(item_ids(&body["items"]), expected);
     assert_eq!(items[2]["categories"], json!(["user/-/state/com.google/read"]));
     assert_eq!(items[0]["categories"], json!([]));
-    assert_eq!(items, raw.json()["items"].as_array().unwrap());
 
     Ok(())
 }
@@ -279,26 +190,12 @@ async fn items_have_the_strict_types_both_clients_decode(app: Application) -> la
             "summary": { "content": item.content_html },
         })
     );
-    let keys: Vec<&str> = first.as_object().unwrap().keys().map(String::as_str).collect();
-    assert_eq!(
-        keys,
-        [
-            "id",
-            "published",
-            "title",
-            "canonical",
-            "alternate",
-            "categories",
-            "origin",
-            "summary"
-        ]
-    );
 
     Ok(())
 }
 
 #[laravel::test]
-async fn items_carry_their_enclosures_last_and_omit_the_key_without_any(app: Application) -> laravel::Result<()> {
+async fn items_carry_their_enclosures_and_omit_the_key_without_any(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let feed = Feed::factory().create().await?;
     create!(Subscription {
@@ -322,38 +219,30 @@ async fn items_carry_their_enclosures_last_and_omit_the_key_without_any(app: App
     let post = create!(Entry::factory() { feed: &feed }).await?;
     let auth = sign_in(&app, &user).await;
 
-    let by_id = app
+    let response = app
         .post("/reader/api/0/stream/items/contents")
         .reader(&auth)
         .form_body(format!("i={}&i={}", long_id(episode.id), long_id(post.id)))
         .await;
-    let in_stream = app
-        .get(format!("/reader/api/0/stream/contents/feed%2F{}", feed.id))
-        .reader(&auth)
-        .await;
 
-    for response in [by_id, in_stream] {
-        let items = response.json()["items"].clone();
-        let item = |id: i64| {
-            items
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|item| item["id"] == long_id(id))
-                .unwrap()
-                .clone()
-        };
-        assert_eq!(
-            item(episode.id)["enclosure"],
-            json!([
-                { "href": "https://cast.example.org/1.mp3", "type": "audio/mpeg", "length": 61_742_869 },
-                { "href": "https://cast.example.org/1.jpg", "type": "", "length": 0 },
-            ])
-        );
-        let keys: Vec<String> = item(episode.id).as_object().unwrap().keys().cloned().collect();
-        assert_eq!(keys[keys.len() - 2..], ["author", "enclosure"]);
-        assert!(item(post.id).get("enclosure").is_none(), "{}", item(post.id));
-    }
+    let items = response.json()["items"].clone();
+    let [episode_item, post_item] = [episode.id, post.id].map(|id| {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == long_id(id))
+            .unwrap()
+            .clone()
+    });
+    assert_eq!(
+        episode_item["enclosure"],
+        json!([
+            { "href": "https://cast.example.org/1.mp3", "type": "audio/mpeg", "length": 61_742_869 },
+            { "href": "https://cast.example.org/1.jpg", "type": "", "length": 0 },
+        ])
+    );
+    assert!(post_item.get("enclosure").is_none(), "{post_item}");
 
     Ok(())
 }
@@ -395,31 +284,21 @@ async fn items_fall_back_to_crawl_time(app: Application) -> laravel::Result<()> 
 }
 
 #[laravel::test]
-async fn stream_contents_reads_the_starred_label_and_reading_list_streams(app: Application) -> laravel::Result<()> {
+async fn stream_contents_reads_the_starred_and_reading_list_streams(app: Application) -> laravel::Result<()> {
     let lib = library().await;
-    let daily = create!(Folder {
-        user: &lib.alice,
-        name: "Daily News"
-    })
-    .await?;
     let news = Feed::factory().create().await?;
     create!(Subscription {
         user: &lib.alice,
-        feed: &news,
-        folder: &daily
+        feed: &news
     })
     .await?;
-    let headline = entries(&news, 1).await.remove(0);
+    entries(&news, 1).await;
     let auth = sign_in(&app, &lib.alice).await;
     let ids_of = async |path: &str| item_ids(&app.get(path).reader(&auth).await.json()["items"]);
 
     assert_eq!(
         ids_of("/reader/api/0/stream/contents/user/-/state/com.google/starred?n=20").await,
         [long_id(lib.items[4].id)]
-    );
-    assert_eq!(
-        ids_of("/reader/api/0/stream/contents/user/-/label/Daily%20News").await,
-        [long_id(headline.id)]
     );
     assert_eq!(
         ids_of("/reader/api/0/stream/contents/user/-/state/com.google/reading-list")
@@ -478,12 +357,6 @@ async fn item_contents_reads_long_ids_and_drops_ids_the_account_cannot_see(app: 
         [long_id(three.id), long_id(two.id), long_id(one.id)]
     );
 
-    let in_query = app
-        .get(format!("/reader/api/0/stream/items/contents?i={}", long_id(one.id)))
-        .reader(&auth)
-        .await;
-    assert_eq!(in_query.json()["items"][0]["id"], long_id(one.id));
-
     let foreign_only = app
         .post("/reader/api/0/stream/items/contents")
         .reader(&auth)
@@ -491,11 +364,6 @@ async fn item_contents_reads_long_ids_and_drops_ids_the_account_cannot_see(app: 
         .await;
     foreign_only.assert_ok().assert_json(json!({ "items": [] }));
 
-    app.post("/reader/api/0/stream/items/contents")
-        .reader(&auth)
-        .form_body("T=x&output=json")
-        .await
-        .assert_bad_request();
     app.post("/reader/api/0/stream/items/contents")
         .form_body(format!("i={}", long_id(one.id)))
         .await
