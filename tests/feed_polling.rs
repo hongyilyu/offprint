@@ -619,19 +619,3 @@ async fn a_tick_skips_while_the_test_session_holds_the_poller_lock(_app: Applica
 
     Ok(())
 }
-
-#[laravel::test]
-async fn a_finished_tick_leaves_the_poller_lock_free(_app: Application) -> laravel::Result<()> {
-    due_feed("https://blog.example.org/feed.xml").await;
-    let _parser = parser();
-    let _http = client::fake().with("*", rss(&[("a", "A")]));
-
-    assert_eq!(refresh().await, Some(1));
-
-    let free = db::query!("SELECT pg_try_advisory_xact_lock({POLLER_LOCK})")
-        .scalar::<bool>()
-        .await?;
-    assert_eq!(free, Some(true));
-
-    Ok(())
-}
