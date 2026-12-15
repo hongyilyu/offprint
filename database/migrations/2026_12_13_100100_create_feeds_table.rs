@@ -17,7 +17,6 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.timestamp("failing_since").nullable();
             table.timestamp("last_refresh_at").nullable();
             table.timestamp("refresh_requested_at").nullable();
-            table.timestamps();
 
             table.index(["next_fetch_at"]);
         })

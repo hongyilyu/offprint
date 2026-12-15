@@ -352,8 +352,7 @@ async fn store(feed_id: i64, parsed: &ParsedFeed, validators: &Validators) -> la
             "UPDATE feeds SET title = COALESCE({parsed.title}, title), site_url = COALESCE({parsed.site_url}, site_url),
                  etag = {validators.etag}, last_modified = {validators.last_modified},
                  last_fetched_at = {now}, next_fetch_at = {next_fetch_at}, failure_count = 0, last_error = NULL,
-                 failure_kind = NULL, failing_since = NULL, last_refresh_at = {now}, refresh_requested_at = NULL,
-                 updated_at = {now}
+                 failure_kind = NULL, failing_since = NULL, last_refresh_at = {now}, refresh_requested_at = NULL
              WHERE id = {feed_id}"
         )
         .update()
@@ -462,7 +461,7 @@ async fn failed(feed_id: i64, step: &Backoff, failure: &Failure) -> laravel::Res
     db::query!(
         "UPDATE feeds SET failure_count = {failures}, next_fetch_at = {next_fetch_at}, last_error = {failure.reason},
              failure_kind = {failure.kind}, failing_since = COALESCE(failing_since, {now}), last_refresh_at = {now},
-             refresh_requested_at = NULL, updated_at = {now}
+             refresh_requested_at = NULL
          WHERE id = {feed_id}"
     )
     .update()

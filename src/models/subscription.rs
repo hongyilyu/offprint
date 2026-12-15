@@ -11,7 +11,6 @@ pub struct Subscription {
     pub folder_id: Option<i64>,
     pub title: Option<String>,
     pub created_at: Timestamp,
-    pub updated_at: Timestamp,
 
     #[belongs_to]
     pub user: BelongsTo<User>,

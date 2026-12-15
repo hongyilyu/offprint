@@ -6,7 +6,6 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.id();
             table.foreign_id("user_id").constrained().cascade_on_delete();
             table.text("name");
-            table.timestamps();
 
             table.unique(["user_id", "name"]);
             table.unique(["id", "user_id"]);
@@ -20,7 +19,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.foreign_id("feed_id").constrained().cascade_on_delete();
             table.foreign_id("folder_id").nullable();
             table.text("title").nullable();
-            table.timestamps();
+            table.timestamp("created_at").use_current();
 
             table.unique(["user_id", "feed_id"]);
             table.index(["feed_id"]);

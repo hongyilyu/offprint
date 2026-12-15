@@ -27,12 +27,11 @@ impl FolderName {
 /// row whichever way it goes and locks it until the caller's transaction ends, so a rename or delete
 /// committing meanwhile can't leave the caller filing into a folder that's gone.
 pub async fn find_or_create(user_id: i64, name: &FolderName) -> laravel::Result<i64> {
-    let now = laravel::now().timestamp();
     let name = name.as_str();
 
     let folder_id = db::query!(
-        "INSERT INTO folders (user_id, name, created_at, updated_at)
-         VALUES ({user_id}, {name}, {now}, {now})
+        "INSERT INTO folders (user_id, name)
+         VALUES ({user_id}, {name})
          ON CONFLICT (user_id, name) DO UPDATE SET name = EXCLUDED.name
          RETURNING id"
     )
@@ -54,13 +53,11 @@ pub enum Rename {
 
 /// Rename one of the account's folders, changing nothing unless it can.
 pub async fn rename(user_id: i64, from: &FolderName, to: &FolderName) -> laravel::Result<Rename> {
-    let now = laravel::now().timestamp();
     let (from, to) = (from.as_str(), to.as_str());
 
-    let renamed =
-        db::query!("UPDATE folders SET name = {to}, updated_at = {now} WHERE user_id = {user_id} AND name = {from}")
-            .update()
-            .await;
+    let renamed = db::query!("UPDATE folders SET name = {to} WHERE user_id = {user_id} AND name = {from}")
+        .update()
+        .await;
 
     match renamed {
         Ok(0) => Ok(Rename::Missing),
