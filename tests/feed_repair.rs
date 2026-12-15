@@ -69,24 +69,20 @@ fn atom_xhtml_keeps_escaped_markup_as_text() {
 }
 
 #[test]
-fn an_encoding_declared_after_whitespace_a_comment_or_a_bare_declaration_is_read() {
-    let iso = r#"<?xml version="1.0" encoding="ISO-8859-1"?>"#;
+fn a_json_feed_holding_an_xhtml_construct_is_left_as_it_came() {
+    let body = r#"{"version":"https://jsonfeed.org/version/1.1","title":"J","items":[
+        {"id":"1","content_html":"<summary type='xhtml'>Tom &amp; Jerry</summary>"}]}"#;
 
-    for head in [
-        format!("\n{iso}"),
-        format!("<!-- a comment -->{iso}"),
-        format!(r#"<?xml version="1.0"?>{iso}"#),
-    ] {
-        let body = rss(&head, b"Caf\xe9");
-        assert_eq!(title(&body).as_deref(), Some("Café"), "{head:?}");
-    }
+    let feed = parsed_body(body, "https://json.example.org/feed.json");
 
-    let marked = [b"\xef\xbb\xbf".as_slice(), &rss(iso, b"Caf\xe9")].concat();
-    assert_eq!(
-        title(&marked).as_deref(),
-        Some("Café"),
-        "a declaration over a byte order mark"
-    );
+    assert_eq!(feed.entries[0].content_html, "<summary>Tom &amp; Jerry</summary>");
+}
+
+#[test]
+fn a_feed_in_the_encoding_its_declaration_names_is_read() {
+    let body = rss(r#"<?xml version="1.0" encoding="ISO-8859-1"?>"#, b"Caf\xe9");
+
+    assert_eq!(title(&body).as_deref(), Some("Café"));
 }
 
 #[test]

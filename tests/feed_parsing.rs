@@ -558,7 +558,7 @@ fn a_redirected_feed_links_to_the_url_that_answered_and_keys_entries_by_the_stor
 }
 
 #[test]
-fn a_feed_title_longer_than_255_characters_is_not_kept() {
+fn a_feed_title_is_kept_up_to_255_characters() {
     for (length, kept) in [(255, true), (256, false)] {
         let title = "é".repeat(length);
         let body =
