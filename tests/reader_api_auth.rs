@@ -4,6 +4,7 @@ use app::actions::app_passwords;
 use app::models::User;
 use laravel::http::Method;
 use laravel::model::create;
+use laravel::task;
 use laravel::testing::prelude::*;
 use support::{ReaderRequest, auth_of, client_login, sign_in};
 
@@ -90,15 +91,13 @@ async fn client_login_allows_ten_failures_a_minute_for_an_email_and_address(app:
 }
 
 #[laravel::test]
-async fn client_logins_sent_at_once_are_limited_like_ones_sent_in_a_row(app: Application) -> laravel::Result<()> {
-    let alice = create!(User::factory() { email: "alice@example.org" }).await?;
-    app_passwords::issue(&alice, "phone").await?;
+async fn client_logins_sent_at_once_are_limited_like_ones_sent_in_a_row(app: Application) {
     let attempts: Vec<_> = (0..30)
         .map(|_| {
             let attempt = app
                 .post("/accounts/ClientLogin")
                 .form_body("Email=alice%40example.org&Passwd=wrong");
-            laravel::task::spawn(attempt.into_future())
+            task::spawn(attempt.into_future())
         })
         .collect();
 
@@ -108,8 +107,6 @@ async fn client_logins_sent_at_once_are_limited_like_ones_sent_in_a_row(app: App
     }
 
     assert_eq!(tested, 10, "of 30 wrong secrets sent at once, ten are tested");
-
-    Ok(())
 }
 
 #[laravel::test]

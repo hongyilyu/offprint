@@ -15,11 +15,13 @@ export default function StreamPage({
     stream,
     show,
     articles,
+    as_of,
     library,
 }: {
     stream: Stream;
     show: Show;
     articles: { data: Entry[] };
+    as_of: string;
     library: Library;
 }) {
     const [settingsOpen, setSettingsOpen] = useState(false);
@@ -47,7 +49,7 @@ export default function StreamPage({
 
             {view.failing.length > 0 && <FailingFeeds feeds={view.failing} show={show} />}
 
-            <Articles stream={stream} show={show} articles={articles.data} view={view} />
+            <Articles stream={stream} show={show} articles={articles.data} as_of={as_of} view={view} />
 
             {settingsOpen && view.settings?.kind === 'feed' && (
                 <FeedSettingsDialog feed={view.settings.feed} folders={folders} onClose={closeSettings} />

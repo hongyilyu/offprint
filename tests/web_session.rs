@@ -5,6 +5,7 @@ mod support;
 use app::actions::app_passwords;
 use app::models::User;
 use laravel::model::create;
+use laravel::task;
 use laravel::testing::prelude::*;
 use support::{assert_refused, browser_sign_in, inertia_form, xsrf_token};
 
@@ -106,7 +107,7 @@ async fn a_wrong_password_or_an_app_password_is_refused_on_the_form(app: Applica
             .await
             .assert_inertia()
             .component("login")
-            .equals("errors.email", "These credentials do not match our records.");
+            .equals("errors.email", NO_MATCH);
     }
 
     Ok(())
@@ -133,16 +134,15 @@ async fn sign_in_allows_five_failures_a_minute_then_says_so_on_the_form(app: App
 }
 
 #[laravel::test]
-async fn sign_ins_sent_at_once_are_limited_like_ones_sent_in_a_row(app: Application) -> laravel::Result<()> {
-    create!(User::factory() { email: "alice@example.org", password: "browser password" }).await?;
+async fn sign_ins_sent_at_once_are_limited_like_ones_sent_in_a_row(app: Application) {
     let attempts: Vec<_> = (0..20)
         .map(|_| {
             let attempt = sign_in_on_the_form(&app, "alice@example.org", "wrong");
-            laravel::task::spawn(attempt.into_future())
+            task::spawn(attempt.into_future())
         })
         .collect();
 
-    let credentials_refused = json!(["These credentials do not match our records."]);
+    let credentials_refused = json!([NO_MATCH]);
     let mut tested = 0;
     for attempt in attempts {
         let refused = attempt.await.unwrap();
@@ -151,8 +151,6 @@ async fn sign_ins_sent_at_once_are_limited_like_ones_sent_in_a_row(app: Applicat
     }
 
     assert_eq!(tested, 5, "of 20 wrong passwords sent at once, five are tested");
-
-    Ok(())
 }
 
 #[laravel::test]

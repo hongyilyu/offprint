@@ -24,8 +24,11 @@ export function useFetchNow(feedId: number) {
 
     return {
         fetching: form.processing,
-        refused: form.processing ? undefined : form.errors.refresh,
-        fetch: () => form.post(`/app/subscriptions/${feedId}/refresh`, { only: ['library'], preserveScroll: true }),
+        refused: form.errors.refresh,
+        fetch: () => {
+            form.clearErrors();
+            form.post(`/app/subscriptions/${feedId}/refresh`, { only: ['library'], preserveScroll: true });
+        },
     };
 }
 

@@ -15,7 +15,8 @@ declare module '@inertiajs/core' {
 applyStoredAccent();
 
 // A browser's tabs share one session, so each request names the account its tab is showing. A visit that
-// replaces the history entry fires success but not navigate, so both events record it.
+// replaces the history entry fires success but not navigate, and a tab's first page, the reload after a 409 and
+// Back fire navigate but not success, so both events record it.
 let account: string | undefined;
 for (const drawn of ['navigate', 'success'] as const) {
     router.on(drawn, (event) => {

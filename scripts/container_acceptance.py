@@ -179,9 +179,10 @@ def run():
     status, location = browser.visit("PATCH", f"/app/entries/{second}/state", {"starred": True})
     check(status == 303 and location == BASE + f"/app/feeds/{feed}",
           f"the browser stars {second} and goes back to the feed's page: {status} {location}")
-    starred = entry_state(second)
-    check(starred == (False, True), f"Alice's account has {second} starred and unread: {starred}")
-    check(entry_state(first) == (True, True), f"Alice's account has {first} read and starred")
+    state = entry_state(second)
+    check(state == (False, True), f"Alice's account has {second} starred and unread: {state}")
+    state = entry_state(first)
+    check(state == (True, True), f"Alice's account has {first} read and starred: {state}")
     check(set(native.item_ids(STARRED)) == {first, second}, "the native client sees both stars")
     before = database_counts()
     print(f"  database: {before}")

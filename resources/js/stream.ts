@@ -25,3 +25,16 @@ export function streamHref(stream: Stream, show: Show): string {
             return `/app/folders/${encodeURIComponent(stream.name)}${query}`;
     }
 }
+
+export function streamToMark(stream: Stream) {
+    switch (stream.kind) {
+        case 'all':
+            return { all: true };
+        case 'starred':
+            return { starred: true };
+        case 'feed':
+            return { feed: stream.feed_id };
+        case 'folder':
+            return { folder: stream.name };
+    }
+}

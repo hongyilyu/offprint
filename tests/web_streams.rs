@@ -157,6 +157,7 @@ async fn older_articles_follow_the_first_page_without_a_gap_or_a_repeat(app: App
 
     second.missing("as_of").missing("library").missing("stream");
     assert_eq!(second.page().metadata.merge_props, ["articles.data"]);
+    assert_eq!(second.page().metadata.match_props_on, ["articles.data.id"]);
     assert_eq!(second.page().metadata.scroll_props["articles"].metadata.next_page, None);
     assert_eq!([first_ids, article_ids(&second.page().props)].concat(), all);
 }
