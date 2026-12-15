@@ -1,8 +1,7 @@
-//! The web reader's pages. Vite builds the reader into `dist/`, which the binary embeds: its scripts, styles
-//! and icon from `dist/reader/`, and the HTML shell that loads them from `dist/shell/`, kept apart so the shell
+//! The web reader's pages, each rendered into the HTML shell Vite builds into `dist/shell/`. The binary embeds
+//! the shell apart from the scripts, styles and icon it loads (`dist/reader/`, served as assets), so the shell
 //! is only ever served as a page.
 
-use laravel::embed::Embedded;
 use laravel::inertia::{self, Props, RootPage, props};
 use laravel::prelude::*;
 use laravel::view::Html;
@@ -12,11 +11,6 @@ use sha2::{Digest, Sha256};
 use crate::models::User;
 
 pub struct HandleInertiaRequests;
-
-/// The reader's scripts, styles and icon, served under `/vendor/reader/`.
-pub fn assets() -> Embedded {
-    laravel::embed!("dist/reader")
-}
 
 /// Vite's document for the reader, whose asset names carry their contents' hashes.
 fn shell() -> laravel::Result<&'static str> {
@@ -46,7 +40,7 @@ impl inertia::Middleware for HandleInertiaRequests {
         let user: Option<User> = request.user().await?;
 
         Ok(props! {
-            user => user.map(|user| json!({ "id": user.id, "email": user.email })),
+            user => user.map(|user| json!({ "email": user.email })),
         })
     }
 

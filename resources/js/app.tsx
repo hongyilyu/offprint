@@ -8,7 +8,7 @@ import { applyStoredAccent } from './accent';
 
 declare module '@inertiajs/core' {
     export interface InertiaConfig {
-        sharedPageProps: { user: { id: number; email: string } | null };
+        sharedPageProps: { user: { email: string } | null };
     }
 }
 

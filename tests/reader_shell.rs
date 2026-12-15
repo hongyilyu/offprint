@@ -42,6 +42,10 @@ async fn a_guest_is_sent_to_sign_in_under_the_same_headers(app: Application) {
         assert_reader_headers(&guest, path);
     }
 
+    let sign_out = app.delete("/app/session").header("x-inertia", "true").await;
+    sign_out.assert_redirect_to("/app/login");
+    assert_reader_headers(&sign_out, "DELETE /app/session");
+
     let sign_in = app.get("/app/login").await;
     sign_in.assert_ok().assert_inertia().component("login");
     sign_in.assert_head().title("Sign in · offprint");

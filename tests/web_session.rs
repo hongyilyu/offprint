@@ -21,7 +21,7 @@ async fn the_account_password_signs_the_browser_in_and_out(app: Application) -> 
     reader
         .assert_inertia()
         .component("stream")
-        .equals("user", json!({ "id": user.id, "email": "alice@example.org" }));
+        .equals("user", json!({ "email": "alice@example.org" }));
 
     let signed_out = app
         .delete("/app/session")

@@ -7,7 +7,7 @@ use laravel::{Application, inertia, model};
 use crate::actions::feeds;
 use crate::config::app::is_deployed_server;
 use crate::config::proxies::{Proxies, TrustedProxies};
-use crate::http::middleware::{HandleInertiaRequests, api_json, assets, collapse_leading_slashes, reader_headers};
+use crate::http::middleware::{HandleInertiaRequests, api_json, collapse_leading_slashes, reader_headers};
 use crate::http::reader_api::MAX_FORM_FIELDS;
 use crate::models::User;
 use crate::routes;
@@ -29,7 +29,7 @@ pub fn configure() -> ApplicationBuilder {
                 .web(routes::web::routes)
                 .api(routes::reader_api::routes)
                 .api_prefix("")
-                .assets("reader", assets())
+                .assets("reader", laravel::embed!("dist/reader"))
                 .health("/up");
         })
         .booted(async |_| {
