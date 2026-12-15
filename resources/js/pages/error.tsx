@@ -1,5 +1,6 @@
 import { Link } from '@inertiajs/react';
 
+import { ReaderLayout } from '../reader-layout';
 import { BUTTON, NotFound, PageMessage } from '../ui';
 
 export default function Error({ error }: { error: { status: number; message: string } }) {
@@ -20,3 +21,7 @@ export default function Error({ error }: { error: { status: number; message: str
         </PageMessage>
     );
 }
+
+// A signed-in account keeps its sidebar around the error. A guest, or a failure that took the library with it,
+// gets the page alone.
+Error.layout = (props: { library?: unknown }) => (props.library ? ReaderLayout : null);

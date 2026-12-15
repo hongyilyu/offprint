@@ -1,20 +1,66 @@
-import { Link, usePage } from '@inertiajs/react';
+import { Link } from '@inertiajs/react';
 
-import { Wordmark } from '../marks';
-import { BUTTON } from '../ui';
+import { Articles } from '../articles';
+import { describeStatus } from '../format';
+import { type Library, streamView } from '../library';
+import { ReaderLayout } from '../reader-layout';
+import { type Show, type Stream, streamHref } from '../stream';
+import type { Entry, Subscription } from '../types';
+import { NotFound } from '../ui';
 
-export default function Stream() {
-    const { user } = usePage().props;
+export default function StreamPage({
+    stream,
+    show,
+    articles,
+    library,
+}: {
+    stream: Stream;
+    show: Show;
+    articles: { data: Entry[] };
+    library: Library;
+}) {
+    const view = streamView(library, stream);
+    if (!view) return <NotFound />;
 
     return (
-        <main className="flex min-h-screen items-start justify-between gap-4 bg-bg p-5 font-ui text-[14px] text-ink">
-            <Wordmark className="text-[1.6rem]" />
-            <div className="flex items-center gap-3">
-                <span className="text-muted">{user?.email}</span>
-                <Link href="/app/session" method="delete" as="button" className={BUTTON}>
-                    Sign out
-                </Link>
+        <div className="mx-auto max-w-[46rem] px-5 pt-8 pb-24">
+            <div className="flex flex-wrap items-start gap-x-2 gap-y-3">
+                <div className="min-w-0 flex-1 basis-64">
+                    <h1 className="text-[24px] leading-tight font-semibold tracking-[-0.015em] wrap-anywhere">
+                        {view.title}
+                    </h1>
+                    <p className={`mt-1 ${view.problem ? 'text-alert' : 'text-muted'}`}>{view.summary}</p>
+                </div>
             </div>
-        </main>
+
+            {view.failing.length > 0 && <FailingFeeds feeds={view.failing} show={show} />}
+
+            <Articles stream={stream} show={show} articles={articles.data} view={view} />
+        </div>
+    );
+}
+
+StreamPage.layout = ReaderLayout;
+
+function FailingFeeds({ feeds, show }: { feeds: Subscription[]; show: Show }) {
+    return (
+        <section aria-label="Failing feeds" className="mt-5 rounded-lg border border-alert/25 bg-alert-wash px-4 py-3">
+            <h2 className="font-semibold text-alert">
+                {feeds.length === 1 ? '1 feed is failing' : `${feeds.length} feeds are failing`}
+            </h2>
+            <ul className="mt-1">
+                {feeds.map((feed) => (
+                    <li key={feed.feed_id} className="py-1">
+                        <Link
+                            href={streamHref({ kind: 'feed', feed_id: feed.feed_id }, show)}
+                            className="font-medium wrap-anywhere underline"
+                        >
+                            {feed.title}
+                        </Link>{' '}
+                        <span className="text-[13px]">{describeStatus(feed.status)}</span>
+                    </li>
+                ))}
+            </ul>
+        </section>
     );
 }
