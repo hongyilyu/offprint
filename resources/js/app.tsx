@@ -5,11 +5,10 @@ import { createInertiaApp } from '@inertiajs/react';
 import type { ComponentType } from 'react';
 
 import { applyStoredAccent } from './accent';
-import type { Library } from './library';
 
 declare module '@inertiajs/core' {
     export interface InertiaConfig {
-        sharedPageProps: { user: { email: string } | null; library?: Library };
+        sharedPageProps: { user: { email: string } | null };
     }
 }
 
