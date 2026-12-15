@@ -17,7 +17,6 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(migrations())
-        .with_schema(laravel::db::schema!("database/schema"))
         .with_config(|config, _| {
             config.server.max_input_vars = config.server.max_input_vars.max(MAX_FORM_FIELDS);
         })
