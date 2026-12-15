@@ -4,18 +4,6 @@ import type { Stream } from './stream';
 
 export type Library = { subscriptions: Subscription[]; folders: Folder[] };
 
-/** The account's folders, plus any folder a feed names that the folder list doesn't hold yet, as happens
- * between filing a feed in a new folder and the next read of the folders. */
-function foldersOf(library: Library): Folder[] {
-    const known = new Set(library.folders.map((folder) => folder.name));
-    const named = new Set(library.subscriptions.map((feed) => feed.folder).filter((name) => name !== null));
-    const pending = [...named]
-        .filter((name) => !known.has(name))
-        .map((name) => ({ name, unread: unreadOf(feedsIn(library, name)) }));
-
-    return [...library.folders, ...pending];
-}
-
 function feedsIn(library: Library, folder: string | null): Subscription[] {
     return library.subscriptions.filter((feed) => feed.folder === folder);
 }
@@ -27,7 +15,7 @@ function unreadOf(feeds: Subscription[]): number {
 /** The feeds with no folder first, then each folder with its feeds. An empty folder is kept. */
 export function feedGroups(library: Library): { folder: Folder | null; feeds: Subscription[] }[] {
     const unfiled = feedsIn(library, null);
-    const filed = foldersOf(library).map((folder) => ({ folder, feeds: feedsIn(library, folder.name) }));
+    const filed = library.folders.map((folder) => ({ folder, feeds: feedsIn(library, folder.name) }));
 
     return unfiled.length > 0 ? [{ folder: null, feeds: unfiled }, ...filed] : filed;
 }
@@ -65,12 +53,12 @@ export type StreamView = {
     namesFeeds: boolean;
     /** What the page says when the stream holds no articles at all. */
     empty: string;
-    settings: { kind: 'feed'; feed: Subscription } | { kind: 'folder'; name: string; feedCount: number } | null;
     /** The failing feeds the page calls out: all of them on the front page, none elsewhere. */
     failing: Subscription[];
 };
 
-/** A stream as the library has it, or null for a feed or folder the account doesn't have. */
+/** A stream as the library has it, or null for a feed or folder the library no longer has, as after the feed
+ * was dropped in a native reader while its page was open. */
 export function streamView(library: Library, stream: Extract<Stream, { kind: 'all' | 'starred' }>): StreamView;
 export function streamView(library: Library, stream: Stream): StreamView | null;
 export function streamView(library: Library, stream: Stream): StreamView | null {
@@ -78,7 +66,7 @@ export function streamView(library: Library, stream: Stream): StreamView | null 
         library.subscriptions.length === 0
             ? 'You don\'t follow any feeds yet. Choose "Subscribe to a feed" to add one.'
             : 'Nothing has arrived here yet. New articles appear after the next fetch.';
-    const list = { problem: false, namesFeeds: true, empty: nothingYet, settings: null, failing: [] };
+    const list = { problem: false, namesFeeds: true, empty: nothingYet, failing: [] };
 
     switch (stream.kind) {
         case 'all': {
@@ -100,7 +88,7 @@ export function streamView(library: Library, stream: Stream): StreamView | null 
                 empty: 'Nothing is starred. Star an article here or in your reader to keep it.',
             };
         case 'feed': {
-            const feed = library.subscriptions.find((other) => other.feed_id === stream.feedId);
+            const feed = library.subscriptions.find((other) => other.feed_id === stream.feed_id);
             if (!feed) return null;
             return {
                 ...list,
@@ -109,11 +97,10 @@ export function streamView(library: Library, stream: Stream): StreamView | null 
                 problem: isFailing(feed),
                 unread: feed.unread,
                 namesFeeds: false,
-                settings: { kind: 'feed', feed },
             };
         }
         case 'folder': {
-            const folder = foldersOf(library).find((other) => other.name === stream.name);
+            const folder = library.folders.find((other) => other.name === stream.name);
             if (!folder) return null;
             const feedCount = feedsIn(library, folder.name).length;
             return {
@@ -121,7 +108,6 @@ export function streamView(library: Library, stream: Stream): StreamView | null 
                 title: folder.name,
                 summary: `${plural(feedCount, 'feed')}, ${folder.unread} unread`,
                 unread: folder.unread,
-                settings: { kind: 'folder', name: folder.name, feedCount },
             };
         }
     }
