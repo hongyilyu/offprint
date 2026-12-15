@@ -29,8 +29,8 @@ export function AccentPicker() {
                     aria-pressed={id === accent}
                     onClick={() => {
                         document.documentElement.dataset.theme = id;
-                        window.localStorage.setItem(STORAGE_KEY, id);
                         setAccent(id);
+                        window.localStorage.setItem(STORAGE_KEY, id);
                     }}
                     className={`grid size-6 place-items-center rounded-full ${
                         id === accent ? 'ring-[1.5px] ring-ink ring-inset' : 'hover:bg-wash'

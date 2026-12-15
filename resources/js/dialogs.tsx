@@ -1,4 +1,4 @@
-import { router, useForm } from '@inertiajs/react';
+import { useForm } from '@inertiajs/react';
 import { type FormEvent, useRef } from 'react';
 import { flushSync } from 'react-dom';
 
@@ -87,6 +87,7 @@ export function FeedSettingsDialog({
     // The server answers a fetch once it is done, or after about 10 seconds, and the library then says where the
     // feed stands.
     const fetchNow = useForm({});
+    const unsubscribe = useForm({});
     const name = useRef<HTMLInputElement>(null);
     const address = `/app/subscriptions/${feed.feed_id}`;
 
@@ -97,10 +98,11 @@ export function FeedSettingsDialog({
     // An emptied name gives the feed its publisher's title back.
     if (edits.data.title !== null && title.trim() !== feed.title) changes.title = title.trim() || null;
     if (edits.data.folder !== null && chosenFolder !== feed.folder) changes.folder = chosenFolder;
-    const savable = Object.keys(changes).length > 0 && !edits.processing;
+    const savable = Object.keys(changes).length > 0 && !edits.processing && !unsubscribe.processing;
 
     function save(event: FormEvent) {
         event.preventDefault();
+        if (!savable) return;
         edits.transform(() => changes);
         edits.patch(address, { only: ['library'], preserveScroll: true, onSuccess: onClose });
     }
@@ -134,24 +136,24 @@ export function FeedSettingsDialog({
                     Address
                     <span className="text-[14px] font-normal break-all text-ink select-all">{feed.url}</span>
                 </div>
-                <p role="status" className={isFailing(feed) ? 'text-alert' : 'text-muted'}>
+                <p role="status" className={!fetchNow.processing && isFailing(feed) ? 'text-alert' : 'text-muted'}>
                     {fetchNow.processing ? FETCHING : describeStatus(feed.status)}
                 </p>
                 <FormError>{edits.processing ? null : (edits.errors.title ?? edits.errors.folder)}</FormError>
 
                 <div className="flex flex-wrap items-center gap-2 border-t border-rule pt-4">
-                    <button
-                        type="button"
+                    <Button
                         className={DANGER}
+                        unavailable={unsubscribe.processing}
                         onClick={() =>
-                            window.confirm('Unsubscribe from this feed?') && router.delete(address, ELSEWHERE)
+                            window.confirm('Unsubscribe from this feed?') && unsubscribe.delete(address, ELSEWHERE)
                         }
                     >
                         Unsubscribe
-                    </button>
+                    </Button>
                     <Button
                         className={`${BUTTON} ml-auto`}
-                        unavailable={fetchNow.processing}
+                        unavailable={fetchNow.processing || unsubscribe.processing}
                         onClick={() => fetchNow.post(`${address}/refresh`, { only: ['library'], preserveScroll: true })}
                     >
                         Fetch now
@@ -175,13 +177,16 @@ export function FolderSettingsDialog({
     onClose: () => void;
 }) {
     const rename = useForm({ name });
+    const remove = useForm({});
     const field = useRef<HTMLInputElement>(null);
     const address = `/app/folders/${encodeURIComponent(name)}`;
     const kept = feedCount === 1 ? 'Its feed stays' : `Its ${feedCount} feeds stay`;
     const question = feedCount === 0 ? 'Remove this empty folder?' : `Remove this folder? ${kept}, without a folder.`;
+    const renamable = !rename.processing && !remove.processing && rename.data.name.trim() !== name;
 
     function save(event: FormEvent) {
         event.preventDefault();
+        if (!renamable) return;
         rename.patch(address, ELSEWHERE);
     }
 
@@ -200,18 +205,14 @@ export function FolderSettingsDialog({
                 </label>
                 <FormError>{rename.processing ? null : rename.errors.name}</FormError>
                 <div className="flex flex-wrap items-center gap-2 border-t border-rule pt-4">
-                    <button
-                        type="button"
+                    <Button
                         className={`${DANGER} mr-auto`}
-                        onClick={() => window.confirm(question) && router.delete(address, ELSEWHERE)}
+                        unavailable={remove.processing || rename.processing}
+                        onClick={() => window.confirm(question) && remove.delete(address, ELSEWHERE)}
                     >
                         Remove folder
-                    </button>
-                    <Button
-                        type="submit"
-                        className={PRIMARY}
-                        unavailable={rename.processing || rename.data.name.trim() === name}
-                    >
+                    </Button>
+                    <Button type="submit" className={PRIMARY} unavailable={!renamable}>
                         Rename folder
                     </Button>
                 </div>

@@ -89,7 +89,7 @@ jobs:
             - name: Deploy the image against PostgreSQL
               timeout-minutes: 10
               run: |
-                  trap 'echo "::error::line $LINENO: $BASH_COMMAND"' ERR
+                  trap 'echo "::error::line $LINENO: $BASH_COMMAND"; docker logs offprint 2>&1 || true' ERR
                   docker network create offprint
                   password=$(openssl rand -hex 24)
                   docker run -d --name offprint-db --network offprint -e "POSTGRES_PASSWORD=$password" \
@@ -105,8 +105,9 @@ jobs:
                   timeout 30 sh -c "until curl -fs -o /dev/null -H 'Host: healthcheck.railway.app' http://127.0.0.1:8000/up; do sleep 1; done"
                   [[ $(curl -fsS http://127.0.0.1:8000/app/login) == */vendor/reader/* ]]
                   test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: attacker.example' http://127.0.0.1:8000/app/login)" = 400
-                  # The poller's parse child limits itself through /proc, as the image's user.
-                  printf '%s\n' https://feeds.example/a https://feeds.example/a 0 \
+                  # The image runs as an unprivileged user, and the parse child limits itself through /proc as it.
+                  test "$(docker exec offprint id -u)" = 10001
+                  printf '%s\n' https://feeds.example/a 0 \
                       '<rss version="2.0"><channel><title>A</title><item><title>one</title><guid>1</guid></item></channel></rss>' \
                       | docker exec -i offprint /app/offprint feeds:parse | grep -q '"one"'
                   docker exec offprint /app/offprint user:create alice@example.org > /dev/null

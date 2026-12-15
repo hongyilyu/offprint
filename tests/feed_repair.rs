@@ -9,7 +9,7 @@ use url::Url;
 fn title(body: &[u8]) -> Option<String> {
     let url = Url::parse("https://encoding.example.org/feed").unwrap();
 
-    parse(body, &url, &url, now()).ok()?.title
+    parse(body, &url, now()).ok()?.title
 }
 
 fn rss(head: &str, title: &[u8]) -> Vec<u8> {
@@ -133,7 +133,7 @@ fn a_flood_of_unclosed_declarations_is_read_in_one_pass() {
             "<!".repeat(declarations)
         );
         let started = Instant::now();
-        assert!(parse(body.as_bytes(), &url, &url, now()).is_err());
+        assert!(parse(body.as_bytes(), &url, now()).is_err());
         started.elapsed()
     };
 

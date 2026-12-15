@@ -22,7 +22,7 @@ use url::Url;
 fn parser_input(feed: &Feed, body: &[u8]) -> Vec<u8> {
     let url = Url::parse(&feed.url).unwrap();
 
-    child::request(body, &url, &url, laravel::now().timestamp())
+    child::request(body, &url, laravel::now().timestamp())
 }
 
 /// Fake each feed's URL answering with its body, and the parser child with runs of the real binary on
@@ -80,7 +80,7 @@ struct ParserRun {
 }
 
 impl ParserRun {
-    /// The stored feed URL, the first line of the input.
+    /// The answering URL, the first line of the input.
     fn feed_url(&self) -> String {
         let line = self.input.split(|byte| *byte == b'\n').next().unwrap_or_default();
 
@@ -433,7 +433,7 @@ async fn the_parser_child_gets_the_body_on_stdin_and_none_of_the_servers_environ
             && child.env("APP_KEY").is_none()
             && child.timeout() == Some(10.seconds().into())
             && child.input().is_some_and(|input| {
-                input.starts_with(b"https://blog.example.org/feed.xml\nhttps://blog.example.org/feed.xml\n")
+                input.starts_with(b"https://blog.example.org/feed.xml\n")
                     && input.ends_with(fixture("rss2.xml").as_bytes())
             })
     });
@@ -529,7 +529,7 @@ async fn an_ordinary_large_feed_parses_through_the_real_child_unchanged(app: App
     assert_eq!(refresh().await, Some(1));
 
     let url = Url::parse(&feed.url).unwrap();
-    let parsed = parse::parse(body.as_bytes(), &url, &url, laravel::now().timestamp()).unwrap();
+    let parsed = parse::parse(body.as_bytes(), &url, laravel::now().timestamp()).unwrap();
     let stored = entries_of(&feed).await;
     assert_eq!(stored.len(), 2_000);
     assert_stored_as_parsed(&stored, &parsed.entries);

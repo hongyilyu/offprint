@@ -8,6 +8,8 @@ test("a failing feed's own page is marked as a problem", () => {
     const view = (status: FeedStatus) =>
         streamView({ subscriptions: [{ ...feed, status }], folders: [] }, { kind: 'feed', feed_id: 7 });
 
-    expect(view({ state: 'failing', error: 'timed out', retry_at: '2026-01-01T01:00:00Z' })?.problem).toBe(true);
+    expect(view({ state: 'failing', error: 'timed out', retry_at: '2026-01-01T01:00:00Z', failures: 1 })?.problem).toBe(
+        true,
+    );
     expect(view({ state: 'fetched', at: '2026-01-01T00:00:00Z' })?.problem).toBe(false);
 });

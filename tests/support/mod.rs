@@ -35,7 +35,7 @@ pub fn parsed(name: &str, url: &str) -> ParsedFeed {
 pub fn parsed_body(body: &str, url: &str) -> ParsedFeed {
     let url = Url::parse(url).unwrap();
 
-    parse(body.as_bytes(), &url, &url, now()).unwrap()
+    parse(body.as_bytes(), &url, now()).unwrap()
 }
 
 /// Assert the exact `OK` body Newsboat needs.

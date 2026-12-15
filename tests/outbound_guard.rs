@@ -235,12 +235,12 @@ async fn redirects_are_followed_only_to_public_addresses(_app: Application) -> l
         links,
         [
             (
-                "https://old.example.org/other",
+                "https://new.example.org/blog/other",
                 Some("https://new.example.org/blog/other")
             ),
             ("x", Some("https://new.example.org/blog/post")),
         ],
-        "links resolve against the URL that answered, and a link-keyed entry keeps the stored URL's key"
+        "links and link-keyed entries resolve against the URL that answered"
     );
     let moved_json = reload(&moved_json).await;
     assert_eq!(
