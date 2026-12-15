@@ -2,16 +2,17 @@ import { Link, usePoll } from '@inertiajs/react';
 import { type ReactNode, useState } from 'react';
 
 import { AccentPicker } from './accent';
+import { SubscribeDialog } from './dialogs';
 import { ARTICLES_ID, focusArticles } from './focus';
 import { feedGroups, isFailing, type Library, streamView } from './library';
 import { Chevron, Wordmark } from './marks';
 import { ALL, type Show, STARRED, type Stream, streamHref } from './stream';
 import type { Subscription } from './types';
-import { BUTTON, Modal, QUIET } from './ui';
+import { BUTTON, Modal, PRIMARY, QUIET } from './ui';
 
 const LIBRARY_REFRESH_MS = 60_000;
 
-type Dialog = 'setup' | null;
+type Dialog = 'subscribe' | 'setup' | null;
 
 /** It stays across visits, and with it which folders are closed, whether the phone menu is open and which
  * dialog is. The stream and its `show` choice are absent on an error page. */
@@ -65,6 +66,11 @@ export function ReaderLayout({
                         Menu
                     </button>
                 </div>
+                <div className="px-3 pb-4">
+                    <button type="button" className={`${PRIMARY} w-full`} onClick={() => setDialog('subscribe')}>
+                        Subscribe to a feed
+                    </button>
+                </div>
 
                 <div className={`flex-1 pb-3 ${menuOpen ? '' : 'max-md:hidden'}`}>
                     <FeedNav library={library} current={stream} show={show} onNavigate={showArticles} />
@@ -97,6 +103,12 @@ export function ReaderLayout({
                 {children}
             </main>
 
+            {dialog === 'subscribe' && (
+                <SubscribeDialog
+                    folders={library.folders.map((folder) => folder.name)}
+                    onClose={() => setDialog(null)}
+                />
+            )}
             {dialog === 'setup' && <SetupDialog email={user.email} onClose={() => setDialog(null)} />}
         </div>
     );

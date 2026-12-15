@@ -53,6 +53,7 @@ export type StreamView = {
     namesFeeds: boolean;
     /** What the page says when the stream holds no articles at all. */
     empty: string;
+    settings: { kind: 'feed'; feed: Subscription } | { kind: 'folder'; name: string; feedCount: number } | null;
     /** The failing feeds the page calls out: all of them on the front page, none elsewhere. */
     failing: Subscription[];
 };
@@ -66,7 +67,7 @@ export function streamView(library: Library, stream: Stream): StreamView | null 
         library.subscriptions.length === 0
             ? 'You don\'t follow any feeds yet. Choose "Subscribe to a feed" to add one.'
             : 'Nothing has arrived here yet. New articles appear after the next fetch.';
-    const list = { problem: false, namesFeeds: true, empty: nothingYet, failing: [] };
+    const list = { problem: false, namesFeeds: true, empty: nothingYet, settings: null, failing: [] };
 
     switch (stream.kind) {
         case 'all': {
@@ -97,6 +98,7 @@ export function streamView(library: Library, stream: Stream): StreamView | null 
                 problem: isFailing(feed),
                 unread: feed.unread,
                 namesFeeds: false,
+                settings: { kind: 'feed', feed },
             };
         }
         case 'folder': {
@@ -108,6 +110,7 @@ export function streamView(library: Library, stream: Stream): StreamView | null 
                 title: folder.name,
                 summary: `${plural(feedCount, 'feed')}, ${folder.unread} unread`,
                 unread: folder.unread,
+                settings: { kind: 'folder', name: folder.name, feedCount },
             };
         }
     }
