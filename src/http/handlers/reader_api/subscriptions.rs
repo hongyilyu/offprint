@@ -61,16 +61,16 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 
 /// Subscribe to a feed URL, as NetNewsWire's quickadd does, answering with the feed's stream id so the
 /// client finds it in the next subscription list. Subscribing again answers with the same feed. A URL no
-/// account may subscribe to is a bad request, which NetNewsWire reports as it reports `numResults: 0`.
+/// account may subscribe to, or a page that isn't a feed, is a bad request, which NetNewsWire reports as
+/// it reports `numResults: 0`.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     request: Request,
 ) -> laravel::Result<Json<QuickAddAnswer>> {
     let form = Form::of(&request);
-    let query = form.first("quickadd").or_abort(400)?;
-    let url = FeedUrl::parse(query.strip_prefix("feed/").unwrap_or(query)).or_abort(400)?;
+    let url = form.first("quickadd").and_then(FeedUrl::parse).or_abort(400)?;
 
-    let feed_id = subscriptions::quickadd(user.id, &url).await?;
+    let feed_id = subscriptions::add(user.id, &url, None).await?.or_abort(400)?;
 
     Ok(Json(QuickAddAnswer {
         num_results: 1,

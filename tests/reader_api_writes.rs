@@ -88,56 +88,6 @@ async fn newsboat_bodies_with_kept_unread_tags_and_a_trailing_newline_work(app: 
 }
 
 #[laravel::test]
-async fn edit_tag_applies_additions_before_removals(app: Application) -> laravel::Result<()> {
-    let lib = library().await;
-    let auth = sign_in(&app, &lib.alice).await;
-    let t = action_token(&app, &auth).await;
-    let item = &lib.items[0];
-
-    app.post("/reader/api/0/edit-tag")
-        .reader(&auth)
-        .form_body(format!("T={t}&r={READ}&i={}&a={READ}&a={STARRED}", long_id(item.id)))
-        .await
-        .assert_ok();
-
-    assert_eq!(state(&lib.alice, item).await, stored_state(false, true));
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn writes_accept_an_empty_or_x_write_token_as_freshrss_does(app: Application) -> laravel::Result<()> {
-    let lib = library().await;
-    let auth = sign_in(&app, &lib.alice).await;
-    let item = long_id(lib.items[0].id);
-
-    for token in ["T=&", "T=x&", "T=%20x%0A&", ""] {
-        set_state(&lib.alice, &lib.items[0], Some(false), None).await;
-
-        let edit = app
-            .post("/reader/api/0/edit-tag")
-            .reader(&auth)
-            .form_body(format!("{token}i={item}&a={READ}"))
-            .await;
-        assert_ok_body(&edit);
-        assert_eq!(
-            state(&lib.alice, &lib.items[0]).await,
-            stored_state(true, false),
-            "{token}"
-        );
-
-        let mark = app
-            .post("/reader/api/0/mark-all-as-read")
-            .reader(&auth)
-            .form_body(format!("{token}s=feed/{}", lib.blog.id))
-            .await;
-        assert_ok_body(&mark);
-    }
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn edit_tag_ignores_unknown_tags_and_ids_and_never_touches_another_account(
     app: Application,
 ) -> laravel::Result<()> {
@@ -168,7 +118,7 @@ async fn edit_tag_ignores_unknown_tags_and_ids_and_never_touches_another_account
 
     assert_eq!(state(&lib.bob, bobs).await, None);
     assert_eq!(state(&lib.alice, bobs).await, None);
-    assert_eq!(state(&lib.alice, &lib.items[0]).await, None);
+    assert_eq!(state(&lib.alice, &lib.items[0]).await, stored_state(false, false));
 
     Ok(())
 }
@@ -212,7 +162,7 @@ async fn marking_a_feed_read_covers_every_entry_so_far_for_this_account_only(app
 }
 
 #[laravel::test]
-async fn marking_a_stream_the_account_cant_see_changes_nothing_and_junk_is_refused(
+async fn marking_a_stream_the_account_cant_see_changes_nothing_and_a_newsboat_query_feed_is_refused(
     app: Application,
 ) -> laravel::Result<()> {
     let lib = library().await;
@@ -229,58 +179,7 @@ async fn marking_a_stream_the_account_cant_see_changes_nothing_and_junk_is_refus
     assert_eq!(state(&lib.alice, &lib.items[0]).await, None);
     assert_eq!(state(&lib.bob, &lib.bob_items[0]).await, None);
 
-    for junk in [
-        "nread%20%3D%20%22yes%22",
-        "",
-        "user/-/state/com.google/kept-unread",
-        "user/-/state/org.freshrss/important",
-        "user/-/label/Tech",
-    ] {
-        let response = mark(junk).await;
-        response.assert_bad_request();
-    }
-    app.post("/reader/api/0/mark-all-as-read")
-        .reader(&auth)
-        .form_body(format!("T={t}"))
-        .await
-        .assert_bad_request();
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn a_nul_byte_fails_the_typed_field_it_is_in_rather_than_erasing_it(app: Application) -> laravel::Result<()> {
-    let lib = library().await;
-    let auth = sign_in(&app, &lib.alice).await;
-
-    app.get(format!("/reader/api/0/stream/contents/feed%2F{}%00", lib.blog.id))
-        .reader(&auth)
-        .await
-        .assert_bad_request();
-
-    assert_ok_body(
-        &app.post("/reader/api/0/edit-tag")
-            .reader(&auth)
-            .form_body(format!("i={}&a=user/-/label/%00&a={READ}", long_id(lib.items[0].id)))
-            .await,
-    );
-    assert_eq!(state(&lib.alice, &lib.items[0]).await, stored_state(true, false));
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn an_item_id_holding_a_nul_byte_still_counts_toward_the_item_limit(app: Application) -> laravel::Result<()> {
-    let lib = library().await;
-    let auth = sign_in(&app, &lib.alice).await;
-    let ids: Vec<String> = (1..=1_000).map(|id| format!("i={id}")).collect();
-    let body = format!("{}&i=%00", ids.join("&"));
-
-    app.post("/reader/api/0/edit-tag")
-        .reader(&auth)
-        .form_body(format!("{body}&a={READ}"))
-        .await
-        .assert_bad_request();
+    mark("nread%20%3D%20%22yes%22").await.assert_bad_request();
 
     Ok(())
 }

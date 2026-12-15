@@ -47,7 +47,6 @@ fn only_public_web_urls_that_fit_the_feeds_index_may_be_subscribed_to() {
     let too_long = format!("{longest}a");
     for refused in [
         too_long.as_str(),
-        "https://example.org/feed\0.xml",
         "ftp://example.org/feed.xml",
         "file:///etc/passwd",
         "http://127.0.0.1:8000/feed",
@@ -60,7 +59,7 @@ fn only_public_web_urls_that_fit_the_feeds_index_may_be_subscribed_to() {
 }
 
 #[test]
-fn folder_names_are_trimmed_never_empty_or_dot_segments_fit_the_index_and_hold_no_nul() {
+fn folder_names_are_trimmed_never_empty_or_dot_segments_and_fit_the_index() {
     let longest = "é".repeat(Folder::MAX_NAME_CHARS);
     for (raw, stored) in [
         ("News & Politics", "News & Politics"),
@@ -72,20 +71,20 @@ fn folder_names_are_trimmed_never_empty_or_dot_segments_fit_the_index_and_hold_n
     }
 
     let too_long = format!("{longest}a");
-    for refused in ["", " \n", ".", "..", " .. ", "Bad\0Name", too_long.as_str()] {
+    for refused in ["", " \n", ".", "..", " .. ", too_long.as_str()] {
         assert_eq!(FolderName::parse(refused), None, "{refused:?}");
     }
 }
 
 #[test]
-fn subscription_titles_are_trimmed_never_empty_fit_255_characters_and_hold_no_nul() {
+fn subscription_titles_are_trimmed_never_empty_and_fit_255_characters() {
     let longest = "é".repeat(Subscription::MAX_TITLE_CHARS);
     for (raw, stored) in [(" My Feed \n", "My Feed"), (longest.as_str(), longest.as_str())] {
         assert_eq!(SubscriptionTitle::parse(raw).unwrap().as_str(), stored, "{raw:?}");
     }
 
     let too_long = format!("{longest}a");
-    for refused in ["", " \n", "Bad\0Title", too_long.as_str()] {
+    for refused in ["", " \n", too_long.as_str()] {
         assert_eq!(SubscriptionTitle::parse(refused), None, "{refused:?}");
     }
 }

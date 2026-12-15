@@ -23,7 +23,7 @@ pub struct Listed {
 /// The feeds an OPML document lists, each filed in the folder its top outline names, since a Google
 /// Reader folder holds no folders. A feed whose URL the account can't subscribe to is skipped, and a
 /// folder name that can't be a folder's leaves its feeds unfiled. Returns `None` for a document that
-/// isn't one well-formed OPML document or lists more than `MAX_FEEDS` feeds, so an import refused
+/// isn't one well-formed OPML document or lists more than `MAX_FEEDS` feeds, so a document refused
 /// anywhere changes nothing.
 ///
 /// The reader streams the document and expands only XML's own entities and character references, so
@@ -125,8 +125,10 @@ fn attribute(attributes: &[Attribute<'_>], name: &str, decoder: Decoder) -> Opti
     Some(value.into_owned())
 }
 
-/// Subscribe the account to each listed feed, filed in its folder, each in a transaction of its own.
-/// The feeds it adds are fetched by the polling tick, not while the importer waits.
+/// Subscribe the account to each listed feed, filed in its folder, each in a transaction of its own, so
+/// a feed the database refuses, as it does a URL or a folder name holding a NUL, ends the import with the
+/// feeds before it subscribed. The feeds it adds are fetched by the polling tick, not while the importer
+/// waits.
 pub async fn import(user_id: i64, feeds: &[Listed]) -> laravel::Result<()> {
     for feed in feeds {
         subscriptions::subscribe(user_id, &feed.url, feed.folder.as_ref()).await?;

@@ -5,11 +5,7 @@ use url::Url;
 
 use crate::actions::feeds::{self, outbound};
 use crate::actions::folders::{self, FolderName};
-use crate::actions::sql_text;
 use crate::models::{FailureKind, Feed, Subscription};
-
-/// How many times a write that can deadlock with another of the account's writes runs before it fails.
-const DEADLOCK_ATTEMPTS: u32 = 3;
 
 /// One of the account's subscriptions, with its feed's polling state.
 #[derive(Debug, db::FromRow)]
@@ -50,7 +46,7 @@ async fn listings(user_id: i64, feed_id: Option<i64>) -> laravel::Result<Vec<Lis
     .await
 }
 
-/// A URL an account may subscribe to: a public `http` or `https` URL with no NUL, short enough for the
+/// A URL an account may subscribe to: a public `http` or `https` URL short enough for the
 /// unique index on `feeds.url`. Only trimming normalizes it, so the full URL, query string included,
 /// names the shared feed.
 #[derive(Debug, PartialEq, Eq)]
@@ -58,7 +54,7 @@ pub struct FeedUrl(String);
 
 impl FeedUrl {
     pub fn parse(raw: &str) -> Option<Self> {
-        let url = sql_text(raw.trim()).filter(|url| url.len() <= Feed::MAX_URL_BYTES)?;
+        let url = Some(raw.trim()).filter(|url| url.len() <= Feed::MAX_URL_BYTES)?;
         outbound::check(&Url::parse(url).ok()?).ok()?;
 
         Some(Self(url.to_owned()))
@@ -69,26 +65,12 @@ impl FeedUrl {
     }
 }
 
-/// Subscribe the account to the feed at `url`, without filing it, for a person adding one feed, and fetch a
-/// feed no account reads yet during the request when it can be, so the account's first sync finds its
-/// entries. A feed the request can't fetch stays due for the next tick. Returns the feed's id. Quickadd adds
-/// a feed this way, the browser through [`add`]; an OPML import, of up to 1,000 feeds, only subscribes.
-pub async fn quickadd(user_id: i64, url: &FeedUrl) -> laravel::Result<i64> {
-    let (feed_id, first_reader) = shared_feed(url.as_str()).await?;
-    subscribe_to(user_id, feed_id, None).await?;
-    if first_reader && let Err(error) = feeds::refresh_in_request(feed_id).await {
-        laravel::report(error);
-    }
-
-    Ok(feed_id)
-}
-
-/// Add the feed at `url` for a reader in the browser, filed in `folder`. Unlike [`quickadd`], it fetches a
-/// feed no account reads yet before it writes anything for the account, and answers `None`, having
-/// written nothing, when that fetch found the address isn't a feed. Otherwise `subscribe_to` makes the
-/// subscription and its folder in one transaction. A reader who leaves during the fetch drops the request
-/// there, before it subscribes, so that add leaves no subscription or folder. The fetch, a task of its
-/// own, outlives the request.
+/// Add the feed at `url` for a person adding one feed, filed in `folder`. It fetches a feed no account
+/// reads yet before it writes anything for the account, so the account's first sync finds its entries,
+/// and answers `None`, having written nothing, when that fetch found the address isn't a feed. Otherwise
+/// `subscribe_to` makes the subscription and its folder in one transaction. A reader who leaves during the
+/// fetch drops the request there, before it subscribes, so that add leaves no subscription or folder. The
+/// fetch, a task of its own, outlives the request.
 pub async fn add(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> laravel::Result<Option<i64>> {
     let (feed_id, first_reader) = shared_feed(url.as_str()).await?;
     if first_reader {
@@ -105,7 +87,8 @@ pub async fn add(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> la
 }
 
 /// Subscribe the account to the feed at `url`, sharing the feed's row with every other account that
-/// subscribes to the same URL, and file the subscription in `folder`, as `subscribe_to` does.
+/// subscribes to the same URL, and file the subscription in `folder`, as `subscribe_to` does. It fetches
+/// nothing, for an import of many feeds.
 pub async fn subscribe(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> laravel::Result<()> {
     let (feed_id, _) = shared_feed(url.as_str()).await?;
 
@@ -118,14 +101,11 @@ pub async fn subscribe(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>)
 /// An account new to a feed that other accounts already read starts with only the feed's last week
 /// unread: entries first seen before then are read for it, rather than years of backlog at its first
 /// sync. A state it kept from an earlier subscription to the feed stays.
-///
-/// It files the subscription through [`change`], in a savepoint, so it takes `change`'s locks in
-/// `change`'s order.
 async fn subscribe_to(user_id: i64, feed_id: i64, folder: Option<&FolderName>) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
     let backlog_before = now - unread_backlog();
 
-    db::transaction_with_attempts(DEADLOCK_ATTEMPTS, async |_| {
+    db::transaction(async |_| {
         let created = db::query!(
             "INSERT INTO subscriptions (user_id, feed_id, created_at)
              VALUES ({user_id}, {feed_id}, {now})
@@ -159,11 +139,8 @@ async fn subscribe_to(user_id: i64, feed_id: i64, folder: Option<&FolderName>) -
 }
 
 /// The id of the feed row for `url`, and whether the account adding it is its first reader: this call
-/// inserted it, due at once, or no account subscribes to it and it was never fetched, as a page that a
-/// browser subscribe was refused for leaves it.
-///
-/// The lookup is a statement of its own because, under READ COMMITTED, a statement that waited on a
-/// concurrent insert of the same URL can't see that row in its own snapshot...
+/// inserted it, due at once, or no account subscribes to it and it was never fetched, as a refused add of
+/// a page that isn't a feed leaves it.
 async fn shared_feed(url: &str) -> laravel::Result<(i64, bool)> {
     let now = laravel::now().timestamp();
 
@@ -196,16 +173,17 @@ fn unread_backlog() -> Span {
 }
 
 /// A title an account gives its subscription: trimmed, never empty, at most
-/// `Subscription::MAX_TITLE_CHARS` characters, and without a NUL, which PostgreSQL refuses.
+/// `Subscription::MAX_TITLE_CHARS` characters.
 #[derive(Debug, PartialEq, Eq)]
 pub struct SubscriptionTitle(String);
 
 impl SubscriptionTitle {
     pub fn parse(raw: &str) -> Option<Self> {
-        let title = sql_text(raw.trim())
-            .filter(|title| !title.is_empty() && title.chars().count() <= Subscription::MAX_TITLE_CHARS)?;
+        let title = raw.trim();
 
-        Some(Self(title.to_owned()))
+        let storable = !title.is_empty() && title.chars().count() <= Subscription::MAX_TITLE_CHARS;
+
+        storable.then(|| Self(title.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -241,11 +219,8 @@ pub enum Filing<'a> {
 /// Apply the change to the account's subscription to this feed in Google Reader's order: leave a
 /// folder, file it in a folder, created on demand, then retitle it. It returns `false`, changing
 /// nothing, when the account doesn't subscribe to the feed.
-///
-/// It locks the subscription and then the folder, the reverse of deleting a folder, so the two can
-/// deadlock; PostgreSQL then aborts one, and a change it aborts runs again.
 pub async fn change(user_id: i64, feed_id: i64, retitle: Retitle<'_>, change: &Change<'_>) -> laravel::Result<bool> {
-    db::transaction_with_attempts(DEADLOCK_ATTEMPTS, async |_| {
+    db::transaction(async |_| {
         let subscribed = db::query!(
             "SELECT feed_id FROM subscriptions WHERE user_id = {user_id} AND feed_id = {feed_id} FOR UPDATE"
         )

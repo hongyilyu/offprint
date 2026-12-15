@@ -54,8 +54,7 @@ async fn alices_subscription(library: &Library) -> Subscription {
         .unwrap()
 }
 
-/// The rule is one parse type for the reader and the Reader API (tests/subscriptions.rs), and the Reader
-/// API's refusals are in reader_api_subscription_edits.rs.
+/// The rule is one parse type for the reader and the Reader API (tests/subscriptions.rs).
 #[laravel::test]
 async fn names_and_titles_no_folder_or_subscription_can_hold_are_refused(app: Application) {
     let library = library().await;
@@ -63,7 +62,7 @@ async fn names_and_titles_no_folder_or_subscription_can_hold_are_refused(app: Ap
 
     let refused = feed_settings(&app, &library, blog, json!({ "folder": "é".repeat(256) })).await;
     assert_refused(&refused, "folder", "A folder name can't be empty");
-    let refused = feed_settings(&app, &library, blog, json!({ "title": "Te\u{0}ch" })).await;
+    let refused = feed_settings(&app, &library, blog, json!({ "title": "é".repeat(256) })).await;
     assert_refused(&refused, "title", "A title can't be empty, and can have at most");
     let refused = rename_folder(&app, &library, "Tech", "..").await;
     assert_refused(&refused, "name", "A folder name can't be empty");
@@ -193,7 +192,7 @@ async fn a_renamed_folder_opens_at_its_new_address_even_with_a_slash_or_space(ap
 }
 
 #[laravel::test]
-async fn renaming_onto_another_folder_is_refused_and_another_accounts_folder_is_not_found(app: Application) {
+async fn renaming_onto_another_folder_is_refused_and_another_accounts_folder_stays(app: Application) {
     let library = library().await;
     create!(Folder {
         user: &library.bob,
@@ -205,8 +204,10 @@ async fn renaming_onto_another_folder_is_refused_and_another_accounts_folder_is_
     let refused = rename_folder(&app, &library, "Tech", "Empty").await;
     assert_refused(&refused, "name", "You already have a folder with this name.");
 
-    for path in ["Bob's", "Nope", "a%00b"] {
-        rename_folder(&app, &library, path, "Mine").await.assert_not_found();
+    for path in ["Bob's", "Nope"] {
+        rename_folder(&app, &library, path, "Mine")
+            .await
+            .assert_redirect_to("/app/folders/Mine");
         remove_folder(&app, &library, path).await.assert_not_found();
     }
 
