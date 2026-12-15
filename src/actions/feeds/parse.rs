@@ -34,6 +34,10 @@ pub struct ParsedEntry {
     pub enclosures: Vec<Enclosure>,
 }
 
+/// The longest feed title kept. Every entry row the reader lists carries its feed's title, so one fetch's
+/// 10 MiB title would be read once per entry of every page.
+const MAX_FEED_TITLE_CHARS: usize = 255;
+
 /// Parse a feed stored as `feed_url` and fetched from `fetched_from`, the URL that answered after
 /// redirects, keying each entry by its publisher's id, its link, or a hash of what it says, and
 /// sanitizing its HTML. A body can make this take any amount of memory and time, so the poller runs it
@@ -87,7 +91,7 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
         title: feed
             .title
             .map(|title| plain_text(&title, rss))
-            .filter(|title| !title.is_empty()),
+            .filter(|title| !title.is_empty() && title.chars().count() <= MAX_FEED_TITLE_CHARS),
         site_url: site_url.map(String::from),
         entries,
     })

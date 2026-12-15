@@ -548,3 +548,12 @@ fn a_redirected_feed_links_to_the_url_that_answered_and_keys_entries_by_the_stor
         )
     );
 }
+
+#[test]
+fn a_feed_title_longer_than_255_characters_is_not_kept() {
+    let title = "é".repeat(256);
+    let body =
+        format!(r#"<rss version="2.0"><channel><title>{title}</title><item><guid>1</guid></item></channel></rss>"#);
+
+    assert_eq!(parsed_body(&body, "https://titles.example.org/rss").title, None);
+}
