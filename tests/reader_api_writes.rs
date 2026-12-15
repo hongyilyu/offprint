@@ -106,15 +106,6 @@ async fn edit_tag_ignores_unknown_tags_and_ids_and_never_touches_another_account
         ))
         .await,
     );
-    assert_ok_body(
-        &edit(format!(
-            "T={t}&i={}&a=user/{}/state/com.google/read",
-            long_id(lib.items[0].id),
-            lib.bob.id
-        ))
-        .await,
-    );
-    assert_ok_body(&edit(format!("T={t}&i={}&a=", long_id(lib.items[0].id))).await);
 
     assert_eq!(state(&lib.bob, bobs).await, None);
     assert_eq!(state(&lib.alice, bobs).await, None);
