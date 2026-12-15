@@ -410,6 +410,14 @@ pub fn inertia_form(request: TestRequest, body: Value) -> TestRequest {
         .header("x-inertia", "true")
 }
 
+/// A visit as Inertia's client makes it, from a page of the build `version`.
+pub fn visit(app: &Application, path: &str, version: &str) -> TestRequest {
+    app.get(path)
+        .header("x-inertia", "true")
+        .header("x-inertia-version", version)
+        .header("x-requested-with", "XMLHttpRequest")
+}
+
 /// Assert the reader's write was refused back to its page, with `message` beside `field`.
 pub fn assert_refused(response: &TestResponse, field: &str, message: &str) {
     response

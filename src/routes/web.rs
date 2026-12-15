@@ -5,6 +5,7 @@ use laravel::prelude::*;
 use crate::http::handlers::{
     entry_states, folders, sessions, stream_reads, streams, subscription_refreshes, subscriptions,
 };
+use crate::http::middleware::pinned_account;
 
 pub fn routes(route: &mut Router) {
     route.redirect("/", "/app");
@@ -14,7 +15,7 @@ pub fn routes(route: &mut Router) {
         .with_head(Head::new().title("Sign in"));
     route.post("/app/login", sessions::store);
 
-    route.middleware(Authenticate).group(|route| {
+    route.middleware((Authenticate, pinned_account)).group(|route| {
         route
             .get("/app", streams::index)
             .with_head(Head::new().title("All articles"));
