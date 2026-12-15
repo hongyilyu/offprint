@@ -142,8 +142,21 @@ async fn a_feed_too_large_for_one_insert_stores_every_entry_oldest_first(app: Ap
         "podcast.example.org/*",
         format!(r#"<rss version="2.0"><channel><title>Podcast</title>{items}</channel></rss>"#),
     );
+    let inserts = Arc::new(Mutex::new(0));
+    db::listen({
+        let inserts = inserts.clone();
+        move |query| {
+            if query.sql.starts_with("INSERT INTO entries") {
+                *inserts.lock().unwrap() += 1;
+            }
+        }
+    });
 
     refresh().await;
+    assert!(
+        *inserts.lock().unwrap() > 1,
+        "the feed's entries went out in one INSERT"
+    );
     let stored = entries_of(&feed).await;
     let keys: Vec<String> = stored.iter().map(|entry| entry.source_item_key.clone()).collect();
     let expected: Vec<String> = (0..40).map(|n| format!("episode-{n}")).collect();
