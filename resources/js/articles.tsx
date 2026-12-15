@@ -1,7 +1,6 @@
 import { InfiniteScroll, router } from '@inertiajs/react';
 import { useState } from 'react';
 
-import { useKeyboardHandOff } from './focus';
 import { ago, byDay, entryLink } from './format';
 import type { StreamView } from './library';
 import { Star } from './marks';
@@ -75,7 +74,13 @@ export function Articles({
                         // as failed, and the list would ask for the same page again.
                         params={{ preserveErrors: false }}
                         next={({ loading, fetch, hasMore }) =>
-                            hasMore && <OlderArticles loading={loading} onClick={fetch} />
+                            hasMore && (
+                                <div className="px-3 pt-4">
+                                    <Button className={BUTTON} unavailable={loading} onClick={fetch}>
+                                        {loading ? 'Loading older articles' : 'Show older articles'}
+                                    </Button>
+                                </div>
+                            )
                         }
                     >
                         {byDay(articles, (article) => article.first_seen_at).map(({ day, items }) => (
@@ -92,18 +97,6 @@ export function Articles({
                 )}
             </div>
         </>
-    );
-}
-
-function OlderArticles({ loading, onClick }: { loading: boolean; onClick: () => void }) {
-    const more = useKeyboardHandOff<HTMLDivElement>();
-
-    return (
-        <div ref={more} className="px-3 pt-4">
-            <Button className={BUTTON} unavailable={loading} onClick={onClick}>
-                {loading ? 'Loading older articles' : 'Show older articles'}
-            </Button>
-        </div>
     );
 }
 

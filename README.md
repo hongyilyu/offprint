@@ -94,7 +94,7 @@ freshrss-passwordfile "~/.newsboat/offprint-password"
 freshrss-flag-star "s"
 ```
 
-**Browser.** Open `/app` on the origin and sign in with the account email and browser password. A feed's page and its Feed settings dialog say where its polling stands, and All articles lists every failing feed with a Try again button. Fetch now, in Feed settings, and Try again refresh a feed while you wait.
+**Browser.** Open `/app` on the origin and sign in with the account email and browser password. A feed's page and its Feed settings dialog say where its polling stands, and the sidebar marks a failing feed. Fetch now, in Feed settings, refreshes a feed while you wait.
 
 ## Configuration
 

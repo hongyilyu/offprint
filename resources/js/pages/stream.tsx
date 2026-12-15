@@ -1,15 +1,12 @@
-import { Link } from '@inertiajs/react';
 import { useState } from 'react';
 
 import { Articles } from '../articles';
-import { FeedSettingsDialog, FolderSettingsDialog, useFetchNow } from '../dialogs';
-import { useKeyboardHandOff } from '../focus';
-import { describeStatus } from '../format';
+import { FeedSettingsDialog, FolderSettingsDialog } from '../dialogs';
 import { type Library, streamView } from '../library';
 import { ReaderLayout } from '../reader-layout';
-import { type Show, type Stream, streamHref } from '../stream';
-import type { Entry, Subscription } from '../types';
-import { Button, BUTTON, NotFound } from '../ui';
+import type { Show, Stream } from '../stream';
+import type { Entry } from '../types';
+import { BUTTON, NotFound } from '../ui';
 
 export default function StreamPage({
     stream,
@@ -47,8 +44,6 @@ export default function StreamPage({
                 )}
             </div>
 
-            {view.failing.length > 0 && <FailingFeeds feeds={view.failing} show={show} />}
-
             <Articles stream={stream} show={show} articles={articles.data} as_of={as_of} view={view} />
 
             {settingsOpen && view.settings?.kind === 'feed' && (
@@ -66,48 +61,3 @@ export default function StreamPage({
 }
 
 StreamPage.layout = ReaderLayout;
-
-function FailingFeeds({ feeds, show }: { feeds: Subscription[]; show: Show }) {
-    return (
-        <section aria-label="Failing feeds" className="mt-5 rounded-lg border border-alert/25 bg-alert-wash px-4 py-3">
-            <h2 className="font-semibold text-alert">
-                {feeds.length === 1 ? '1 feed is failing' : `${feeds.length} feeds are failing`}
-            </h2>
-            <ul className="mt-1">
-                {feeds.map((feed) => (
-                    <FailingFeed key={feed.feed_id} feed={feed} show={show} />
-                ))}
-            </ul>
-        </section>
-    );
-}
-
-function FailingFeed({ feed, show }: { feed: Subscription; show: Show }) {
-    const fetchNow = useFetchNow(feed.feed_id);
-    // A feed that is fetched leaves this list, and its button with it.
-    const row = useKeyboardHandOff<HTMLLIElement>();
-
-    return (
-        <li ref={row} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1">
-            <span className="min-w-0 flex-1 basis-56">
-                <Link
-                    href={streamHref({ kind: 'feed', feed_id: feed.feed_id }, show)}
-                    className="font-medium wrap-anywhere underline"
-                >
-                    {feed.title}
-                </Link>{' '}
-                <span role="status" className="text-[13px]">
-                    {fetchNow.refused ?? describeStatus(feed.status)}
-                </span>
-            </span>
-            <Button
-                className={BUTTON}
-                aria-label={`Try ${feed.title} again`}
-                unavailable={fetchNow.fetching}
-                onClick={fetchNow.fetch}
-            >
-                {fetchNow.fetching ? 'Fetching' : 'Try again'}
-            </Button>
-        </li>
-    );
-}

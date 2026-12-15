@@ -9,34 +9,14 @@ const ACCENTS = [
 ];
 const STORAGE_KEY = 'offprint-accent';
 
-// A browser can refuse storage outright, by a privacy setting or in some private windows. The accent then
-// lasts for the visit.
-function storedAccent(): string {
-    try {
-        const stored = window.localStorage.getItem(STORAGE_KEY);
-        return ACCENTS.find((accent) => accent.id === stored)?.id ?? ACCENTS[0].id;
-    } catch {
-        return ACCENTS[0].id;
-    }
-}
-
-function applyAccent(id: string) {
-    document.documentElement.dataset.theme = id;
-    try {
-        window.localStorage.setItem(STORAGE_KEY, id);
-    } catch {
-        // Kept for this visit only.
-    }
-}
-
 /** Colour the page with the accent this browser last chose, before anything is drawn. */
 export function applyStoredAccent() {
-    document.documentElement.dataset.theme = storedAccent();
+    const stored = window.localStorage.getItem(STORAGE_KEY);
+    document.documentElement.dataset.theme = ACCENTS.find((accent) => accent.id === stored)?.id ?? ACCENTS[0].id;
 }
 
 export function AccentPicker() {
-    // What the page wears, which is the stored accent unless this browser refuses storage.
-    const [accent, setAccent] = useState(() => document.documentElement.dataset.theme ?? ACCENTS[0].id);
+    const [accent, setAccent] = useState(document.documentElement.dataset.theme);
 
     return (
         <div role="group" aria-label="Accent colour" className="flex items-center gap-0.5">
@@ -48,7 +28,8 @@ export function AccentPicker() {
                     aria-label={`${name} accent`}
                     aria-pressed={id === accent}
                     onClick={() => {
-                        applyAccent(id);
+                        document.documentElement.dataset.theme = id;
+                        window.localStorage.setItem(STORAGE_KEY, id);
                         setAccent(id);
                     }}
                     className={`grid size-6 place-items-center rounded-full ${
