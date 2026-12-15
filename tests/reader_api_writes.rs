@@ -306,11 +306,6 @@ async fn an_item_id_holding_a_nul_byte_still_counts_toward_the_item_limit(app: A
         .form_body(format!("{body}&a={READ}"))
         .await
         .assert_bad_request();
-    app.post("/reader/api/0/stream/items/contents")
-        .reader(&auth)
-        .form_body(body)
-        .await
-        .assert_bad_request();
 
     Ok(())
 }

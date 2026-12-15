@@ -3,7 +3,7 @@
 use laravel::http::header;
 use laravel::prelude::*;
 
-/// The most item IDs one request may name. NetNewsWire sends at most 1,000.
+/// The most item IDs one edit-tag request may name. NetNewsWire sends at most 1,000.
 pub const MAX_ITEM_IDS: usize = 1_000;
 
 /// The form fields a request may send, leaving room for control fields beside the item IDs.

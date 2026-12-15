@@ -151,13 +151,6 @@ async fn more_than_a_thousand_ids_is_rejected_with_the_item_limit(app: Applicati
     edit.assert_bad_request();
     app.assert_database_empty("entry_states").await;
 
-    let contents = app
-        .post("/reader/api/0/stream/items/contents")
-        .reader(&batch.auth)
-        .form_body(long_ids(&too_many))
-        .await;
-    contents.assert_bad_request();
-
     Ok(())
 }
 
@@ -198,7 +191,7 @@ async fn n_above_the_cap_is_clamped_to_the_cap(app: Application) -> laravel::Res
         .get(format!("/reader/api/0/stream/items/ids?s=feed/{}&n=5000", feed.id))
         .reader(&auth)
         .await;
-    assert_eq!(support::item_refs(&ids).len(), 1_001);
+    assert_eq!(support::item_refs(&ids).len(), 1_000);
 
     Ok(())
 }

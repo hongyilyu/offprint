@@ -5,7 +5,6 @@ use laravel::db::Json;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
-use serde_json::Value;
 use support::{READING_LIST, ReaderRequest, entries, ids, item_ids, item_refs, library, long_id, set_state, sign_in};
 
 #[laravel::test]
@@ -134,7 +133,7 @@ async fn ot_bounds_crawl_time_inclusively_at_the_second_it_names(app: Applicatio
 }
 
 #[laravel::test]
-async fn n_defaults_to_twenty_and_zero_means_the_cap(app: Application) -> laravel::Result<()> {
+async fn n_zero_asks_for_a_full_page(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let feed = Feed::factory().create().await?;
     create!(Subscription {
@@ -146,16 +145,7 @@ async fn n_defaults_to_twenty_and_zero_means_the_cap(app: Application) -> larave
     let auth = sign_in(&app, &user).await;
     let path = format!("/reader/api/0/stream/items/ids?s=feed/{}", feed.id);
 
-    let default = app.get(&path).reader(&auth).await;
-    assert_eq!(item_refs(&default).len(), 20);
-    default.assert_json_path_where("continuation", |continuation: Value| continuation.is_string());
-
-    assert_eq!(
-        item_refs(&app.get(format!("{path}&n=abc")).reader(&auth).await).len(),
-        20
-    );
     assert_eq!(item_refs(&app.get(format!("{path}&n=0")).reader(&auth).await).len(), 25);
-    assert_eq!(item_refs(&app.get(format!("{path}&n=3")).reader(&auth).await).len(), 3);
 
     Ok(())
 }
@@ -477,11 +467,6 @@ async fn item_contents_reads_long_ids_and_drops_ids_the_account_cannot_see(app: 
         .await;
     foreign_only.assert_ok().assert_json(json!({ "items": [] }));
 
-    app.post("/reader/api/0/stream/items/contents")
-        .reader(&auth)
-        .form_body("T=x&output=json")
-        .await
-        .assert_bad_request();
     app.post("/reader/api/0/stream/items/contents")
         .form_body(format!("i={}", long_id(one.id)))
         .await

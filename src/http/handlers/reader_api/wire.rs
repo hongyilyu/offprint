@@ -15,6 +15,9 @@ pub const STARRED: &str = "user/-/state/com.google/starred";
 
 const LONG_ITEM_ID_PREFIX: &str = "tag:google.com,2005:reader/item/";
 
+/// The most entries one stream page holds. NetNewsWire asks for 1,000 ids at a time.
+const MAX_PAGE: usize = 1_000;
+
 /// A label stream whose name no folder can have.
 #[derive(Debug)]
 pub struct UnstorableLabel;
@@ -72,20 +75,17 @@ pub fn state_change<'a>(added: impl Iterator<Item = &'a str>, removed: impl Iter
     })
 }
 
-/// The page a stream request asks for with `n`, `ot` and `c`.
-pub fn window(form: &Form, max_items: usize) -> Window {
-    let limit = match form.first("n").map(str::parse::<usize>) {
-        Some(Ok(0)) => max_items,
-        Some(Ok(n)) => n.min(max_items),
-        _ => 20,
-    };
+/// The page a stream request asks for with `n`, `ot` and `c`. No `n`, or `n=0` as Newsboat may send, asks
+/// for a full page.
+pub fn window(form: &Form) -> Window {
+    let limit = form.first("n").and_then(|n| n.parse().ok()).filter(|&n| n > 0);
 
     Window {
         since: form
             .first("ot")
             .and_then(|ot| Timestamp::from_second(ot.parse().ok()?).ok()),
         after: form.first("c").and_then(|c| c.parse().ok()),
-        limit,
+        limit: limit.unwrap_or(MAX_PAGE).min(MAX_PAGE),
     }
 }
 
