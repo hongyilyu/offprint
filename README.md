@@ -36,7 +36,7 @@ Both containers start again after a reboot. `docker logs offprint` shows the ser
 Create an account, then open <http://127.0.0.1:8000/app>:
 
 ```shell
-docker exec -it offprint /app/offprint user:create "Alice" alice@example.org
+docker exec -it offprint /app/offprint user:create alice@example.org
 docker exec offprint /app/offprint app-password:create alice@example.org "laptop newsboat"
 ```
 
@@ -71,7 +71,7 @@ Each account has one browser password, which signs the web reader in, and one ap
 
 | Command | What it does and prints |
 | --- | --- |
-| `user:create <name> <email>` | Creates an account. It asks for the browser password twice, and stops without an account if the two differ; leave it blank, or run without a terminal, and it generates one and prints it once as `Browser password: …`. |
+| `user:create <email>` | Creates an account. It asks for the browser password twice, and stops without an account if the two differ; leave it blank, or run without a terminal, and it generates one and prints it once as `Browser password: …`. |
 | `user:password <email>` | Sets a new browser password, asked for twice, and signs every browser out of the account. Leave it blank, or run without a terminal, and it generates one and prints it once. App passwords keep working. |
 | `app-password:create <email> <label>` | Issues an app password for one native client and prints it once, with the server URL and username to enter. |
 | `app-password:list <email>` | Lists an account's app passwords by label, with when each was created. It never shows the passwords. |
@@ -139,7 +139,7 @@ The repository's `railway.json` builds the Dockerfile, runs `/app/offprint migra
     - `TRUSTED_PROXIES` to `*`. Railway's edge is the only public way in, and it replaces any `X-Forwarded-For` a client sends rather than appending to it ([Railway staff, October 2026](https://station.railway.com/questions/supported-client-ip-trust-boundary-for-f-0e4c52d9)), so a client can't choose the address its sign-ins count against. Other services in the same project reach the port privately, without the edge, and can send any `X-Forwarded-For`, so keep only services you trust in the project. If you put Cloudflare or another proxy in front of Railway, the server sees that proxy's address, and its clients share one sign-in limit.
     - `LOG_FORMAT` to `json`, so Railway shows each line at its level. It shows plain text lines on standard error as errors.
 4. Deploy. Railway runs the migrations, waits for `/up` to answer 200, then switches traffic to the new deployment.
-5. Create your account with `railway ssh`, then `/app/offprint user:create "Your Name" you@example.org`.
+5. Create your account with `railway ssh`, then `/app/offprint user:create you@example.org`.
 6. Check that sign-in limits count your own address. Sign in at `/app`, run `railway connect` on the PostgreSQL service, which opens `psql` and needs it installed locally, and read your session's address: `SELECT s.ip_address FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.email = lower('you@example.org') ORDER BY s.last_activity DESC LIMIT 1`. It should match the address a what's-my-IP page shows on the same device, IPv4 with IPv4 or IPv6 with IPv6. If it doesn't, report it at https://github.com/hongyilyu/offprint/issues, and don't change `TRUSTED_PROXIES` in response. The tracker is public, so post the address itself only when it's a private one.
 
 Clients must use the `https://` URL. Railway redirects plain HTTP to HTTPS, and a redirected POST arrives as a GET, so a native client's sign-in over `http://` fails.

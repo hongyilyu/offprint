@@ -17,8 +17,6 @@ struct Address {
 /// is asked for twice.
 #[command("user:create")]
 pub async fn create_user(
-    /// The name shown in the reader.
-    name: String,
     /// The email address the account signs in with.
     email: String,
     console: &mut Console,
@@ -39,7 +37,6 @@ pub async fn create_user(
     };
 
     create!(User {
-        name: &name,
         email: &email,
         password: password.as_str(),
     })

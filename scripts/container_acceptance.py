@@ -135,7 +135,7 @@ def run():
 
     step("create an account and an app password")
     # Without a terminal the password prompt takes its default, so the command generates one and prints it once.
-    created = app_command(env, "user:create", "Alice", "alice@example.org")
+    created = app_command(env, "user:create", "alice@example.org")
     password = re.search(r"^Browser password: (\S+)$", created, re.M).group(1)
     print(indent(created.replace(password, "<generated>")))
     issued = app_command(env, "app-password:create", "alice@example.org", "acceptance")

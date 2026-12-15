@@ -14,13 +14,11 @@ use crate::models::{Entry, Feed, Folder, Subscription, User};
 #[seeder(without_events)]
 pub async fn demo() -> laravel::Result<()> {
     let alice = create!(User {
-        name: "Alice",
         email: "alice@example.org",
         password: "password"
     })
     .await?;
     let bob = create!(User {
-        name: "Bob",
         email: "bob@example.org",
         password: "password"
     })

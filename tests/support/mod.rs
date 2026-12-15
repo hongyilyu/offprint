@@ -141,12 +141,8 @@ pub struct Library {
 }
 
 pub async fn library() -> Library {
-    let alice = create!(User::factory() { name: "Alice", email: "alice@example.org" })
-        .await
-        .unwrap();
-    let bob = create!(User::factory() { name: "Bob", email: "bob@example.org" })
-        .await
-        .unwrap();
+    let alice = create!(User::factory() { email: "alice@example.org" }).await.unwrap();
+    let bob = create!(User::factory() { email: "bob@example.org" }).await.unwrap();
     let tech = create!(Folder {
         user: &alice,
         name: "Tech"

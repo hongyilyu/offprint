@@ -7,7 +7,6 @@ use laravel::time::Timestamp;
 #[derive(Authenticatable)]
 pub struct User {
     pub id: i64,
-    pub name: String,
     pub email: String,
     #[serde(skip)]
     pub password: PasswordHash,
@@ -23,7 +22,6 @@ pub struct UserFactory;
 impl UserFactory {
     fn definition(fake: &mut Faker) -> impl IntoCreate<User> {
         create!(User {
-            name: fake.name(),
             email: fake.unique().email(),
             password: "password",
         })
