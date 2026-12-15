@@ -44,7 +44,12 @@ export function Articles({
                     label="Show"
                     value={show}
                     onChange={(value) =>
-                        router.visit(streamHref(stream, value), { replace: true, preserveState: true })
+                        router.visit(streamHref(stream, value), {
+                            replace: true,
+                            preserveState: true,
+                            // A mark's answer lands on any page with this path and restores the address it came from.
+                            onSuccess: () => router.cancelAll({ sync: false }),
+                        })
                     }
                     options={[
                         { value: 'all', label: 'All' },
@@ -100,24 +105,32 @@ export function Articles({
     );
 }
 
-// Only the library is read again: a reload naming `articles` would put any article newer than the rows on
-// screen below the oldest of them.
-function changeEntryState(article: Entry, change: { read?: boolean; starred?: boolean }) {
-    router
-        .optimistic<{ articles: { data: Entry[] } }>(({ articles }) => ({
-            articles: {
-                ...articles,
-                data: articles.data.map((row) =>
-                    row.id === article.id
-                        ? { ...row, is_read: change.read ?? row.is_read, is_starred: change.starred ?? row.is_starred }
-                        : row,
-                ),
-            },
-        }))
-        .patch(`/app/entries/${article.id}/state`, change, {
+// The mark is written into the page so its history entry keeps it. It is not an optimistic write: while one is
+// out, Inertia puts the rows on screen into every other answer, and this write's answer cannot bring the real
+// rows back, because it reads only the library (a reload naming `articles` would put any article newer than the
+// rows on screen below the oldest of them). A cancelled write is not undone, since the server may have stored it.
+function changeEntryState(article: Entry, field: 'read' | 'starred', value: boolean) {
+    const mark = (to: boolean) =>
+        router.replaceProp('articles.data', (rows: Entry[]) =>
+            rows.map((row) => (row.id === article.id ? { ...row, [`is_${field}`]: to } : row)),
+        );
+    const undo = () => {
+        mark(!value);
+        return false;
+    };
+
+    mark(value);
+    router.patch(
+        `/app/entries/${article.id}/state`,
+        { [field]: value },
+        {
+            async: true,
             only: ['library'],
             preserveScroll: true,
-        });
+            onNetworkError: undo,
+            onHttpException: undo,
+        },
+    );
 }
 
 function ArticleRow({ article, namesFeed }: { article: Entry; namesFeed: boolean }) {
@@ -132,7 +145,7 @@ function ArticleRow({ article, namesFeed }: { article: Entry; namesFeed: boolean
                 type="button"
                 aria-label={`${readLabel}: ${title}`}
                 title={readLabel}
-                onClick={() => changeEntryState(article, { read: !article.is_read })}
+                onClick={() => changeEntryState(article, 'read', !article.is_read)}
                 className="-mt-0.5 grid size-7 shrink-0 place-items-center"
             >
                 <span
@@ -157,7 +170,7 @@ function ArticleRow({ article, namesFeed }: { article: Entry; namesFeed: boolean
                 aria-label={`Star: ${title}`}
                 title={article.is_starred ? 'Remove star' : 'Star'}
                 aria-pressed={article.is_starred}
-                onClick={() => changeEntryState(article, { starred: !article.is_starred })}
+                onClick={() => changeEntryState(article, 'starred', !article.is_starred)}
                 className={`-mt-0.5 grid size-7 shrink-0 place-items-center ${
                     article.is_starred ? 'text-ink' : 'text-muted/45 hover:text-ink'
                 }`}
