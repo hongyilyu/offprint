@@ -6,10 +6,10 @@ mod support;
 
 use app::models::{Folder, Subscription};
 use laravel::model::create;
+use laravel::testing::TestRequest;
 use laravel::testing::prelude::*;
-use laravel::testing::{TestRequest, TestResponse};
 use serde_json::Value;
-use support::{Library, inertia_form, library};
+use support::{Library, assert_refused, inertia_form, library};
 
 /// A change from the feed settings on the blog's page, showing unread articles.
 fn feed_settings(app: &Application, library: &Library, feed_id: i64, change: Value) -> TestRequest {
@@ -47,12 +47,6 @@ fn remove_folder(app: &Application, library: &Library, path: &str) -> TestReques
     .from(&format!("/app/folders/{path}"))
 }
 
-fn assert_refused(response: &TestResponse, field: &str, message: &str) {
-    response
-        .assert_redirect_back_with_errors(&[field])
-        .assert_invalid_messages(&[(field, message)]);
-}
-
 async fn alices_subscription(library: &Library) -> Subscription {
     Subscription::first_where(Subscription::user_id.eq(library.alice.id) & Subscription::feed_id.eq(library.blog.id))
         .await
@@ -60,8 +54,8 @@ async fn alices_subscription(library: &Library) -> Subscription {
         .unwrap()
 }
 
-/// The rule is one parse type for both APIs (tests/subscriptions.rs), and the Reader API's refusals are in
-/// reader_api_subscription_edits.rs.
+/// The rule is one parse type for the reader and the Reader API (tests/subscriptions.rs), and the Reader
+/// API's refusals are in reader_api_subscription_edits.rs.
 #[laravel::test]
 async fn names_and_titles_no_folder_or_subscription_can_hold_are_refused(app: Application) {
     let library = library().await;

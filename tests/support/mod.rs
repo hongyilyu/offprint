@@ -410,6 +410,13 @@ pub fn inertia_form(request: TestRequest, body: Value) -> TestRequest {
         .header("x-inertia", "true")
 }
 
+/// Assert the reader's write was refused back to its page, with `message` beside `field`.
+pub fn assert_refused(response: &TestResponse, field: &str, message: &str) {
+    response
+        .assert_redirect_back_with_errors(&[field])
+        .assert_invalid_messages(&[(field, message)]);
+}
+
 /// The `X-XSRF-TOKEN` value for the session a response belongs to: its `XSRF-TOKEN` cookie, percent-decoded,
 /// as Inertia reads it.
 pub fn xsrf_token(response: &TestResponse) -> String {

@@ -11,10 +11,10 @@ use app::models::{FailureKind, Feed, Folder, Subscription, User};
 use laravel::db;
 use laravel::http::client;
 use laravel::task;
+use laravel::testing::TestRequest;
 use laravel::testing::prelude::*;
-use laravel::testing::{TestRequest, TestResponse};
 use serde_json::Value;
-use support::{inertia_form, library, parser, rss};
+use support::{assert_refused, inertia_form, library, parser, rss};
 use tokio::sync::Notify;
 
 const NOT_A_FEED: &str = "That address isn't a feed. Enter the address of the site's RSS or Atom feed.";
@@ -22,12 +22,6 @@ const NOT_A_FEED: &str = "That address isn't a feed. Enter the address of the si
 /// A subscribe from the reader's Subscribe dialog, on the page of every article.
 fn subscribe(app: &Application, user: &User, body: Value) -> TestRequest {
     inertia_form(app.post("/app/subscriptions").acting_as(user), body).from("/app")
-}
-
-fn assert_refused(response: &TestResponse, field: &str, message: &str) {
-    response
-        .assert_redirect_back_with_errors(&[field])
-        .assert_invalid_messages(&[(field, message)]);
 }
 
 async fn feed_at(url: &str) -> Feed {
@@ -77,9 +71,7 @@ async fn subscribing_opens_the_feed_shared_by_its_url_and_files_it_in_a_folder(
     )
     .await;
     let feed = feed_at(url).await;
-    by_alice
-        .assert_found()
-        .assert_redirect_to(format!("/app/feeds/{}", feed.id));
+    by_alice.assert_redirect_to(format!("/app/feeds/{}", feed.id));
     assert_eq!(
         feed.last_fetched_at,
         Some(laravel::now().timestamp()),
