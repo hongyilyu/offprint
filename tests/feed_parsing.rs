@@ -210,11 +210,7 @@ fn an_rss_item_without_a_link_links_to_its_guid_when_that_is_a_web_address() {
     assert_eq!(url("Default"), Some("https://guids.example.org/p/2"));
     assert_eq!(url("Linked"), Some("https://guids.example.org/posts/3"));
     assert_eq!((url("Relative"), url("Opaque"), url("Mail")), (None, None, None));
-    assert_eq!(
-        url("Episode"),
-        Some("https://guids.example.org/ep5.mp3"),
-        "a guid may not be a page, so an episode's file comes first"
-    );
+    assert_eq!(url("Episode"), Some("https://guids.example.org/?p=5"));
     assert_eq!(
         (url("Photo"), url("Paper")),
         (
@@ -305,73 +301,7 @@ fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_
         [enclosure("https://json.example.org/2.m4a", "audio/x-m4a", 0)]
     );
     assert_eq!(second.url.as_deref(), Some("https://json.example.org/2.m4a"));
-    assert_eq!(
-        third.url.as_deref(),
-        Some("https://cdn.example.org/j3/e.mp3"),
-        "an attachment is no page, so an item without a url opens the file that plays"
-    );
     assert_eq!(third.content_html, r#"<img src="https://json.example.org/pic.png">"#);
-}
-
-#[test]
-fn enclosures_a_client_would_misplay_come_typed_audio_first_or_not_at_all() {
-    let rss = r#"<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Cast</title>
-        <item><guid>ep-1</guid><title>Cover first</title>
-          <media:content url="https://cast.example.org/cover.JPG?w=600" medium="image"/>
-          <media:content url="https://cast.example.org/art.png" type="image/png"/>
-          <enclosure url="https://cast.example.org/ep1.mp3" length="9" type="audio/mpeg"/></item>
-        <item><guid>ep-3</guid><title>Untyped</title><enclosure url="https://cast.example.org/3.pdf" length="5"/>
-          <media:content url="https://cast.example.org/3.png" type="image/png"/><enclosure url="https://cast.example.org/3.M4A?from=rss" length="5"/>
-          <enclosure url="https://cast.example.org/3.mp3/notes" length="5"/><enclosure url="https://cast.example.org/cover.mp3" type="image/jpeg"/></item>
-        </channel></rss>"#;
-    let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title><entry><id>a-1</id><title>Shouting</title><updated>2026-11-10T18:00:00Z</updated>
-        <link rel="enclosure" type="image/png" href="/a.png"/><link rel="enclosure" type="AUDIO/mpeg" href="/a.mp3"/></entry></feed>"#;
-
-    let feed = parsed_body(rss, "https://cast.example.org/feed.xml");
-    let entry = |title: &str| feed.entries.iter().find(|entry| entry.title == title).unwrap();
-    let files = |title: &str| -> Vec<(String, String)> {
-        entry(title)
-            .enclosures
-            .iter()
-            .map(|enclosure| (enclosure.href.clone(), enclosure.media_type.clone()))
-            .collect()
-    };
-    let file = |href: &str, media_type: &str| (href.to_owned(), media_type.to_owned());
-
-    assert_eq!(
-        files("Cover first"),
-        [
-            file("https://cast.example.org/ep1.mp3", "audio/mpeg"),
-            file("https://cast.example.org/cover.JPG?w=600", "image"),
-            file("https://cast.example.org/art.png", "image/png"),
-        ]
-    );
-    assert_eq!(
-        entry("Cover first").url.as_deref(),
-        Some("https://cast.example.org/ep1.mp3")
-    );
-    assert_eq!(
-        files("Untyped"),
-        [
-            file("https://cast.example.org/3.M4A?from=rss", ""),
-            file("https://cast.example.org/3.pdf", ""),
-            file("https://cast.example.org/3.png", "image/png"),
-            file("https://cast.example.org/3.mp3/notes", ""),
-            file("https://cast.example.org/cover.mp3", "image/jpeg"),
-        ],
-        "a file without a type plays when its path ends in audio's or video's extension, and a typed image never does"
-    );
-    let atom = parsed_body(atom, "https://atom.example.org/feed.atom");
-    let hrefs: Vec<&str> = atom.entries[0]
-        .enclosures
-        .iter()
-        .map(|enclosure| enclosure.href.as_str())
-        .collect();
-    assert_eq!(
-        hrefs,
-        ["https://atom.example.org/a.mp3", "https://atom.example.org/a.png"],
-        "a media type's letter case doesn't matter"
-    );
 }
 
 #[test]
