@@ -2,13 +2,12 @@ use laravel::crypt::{Cipher, Encrypter, KeyError};
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::middleware::{HandleCors, SpoofMethods};
 use laravel::prelude::*;
-use laravel::{Application, model};
+use laravel::{Application, inertia, model};
 
 use crate::actions::feeds;
 use crate::config::app::is_deployed_server;
 use crate::config::proxies::{Proxies, TrustedProxies};
-use crate::http::handlers::reader;
-use crate::http::middleware::{api_json, collapse_leading_slashes};
+use crate::http::middleware::{HandleInertiaRequests, api_json, collapse_leading_slashes, reader_headers};
 use crate::http::reader_api::MAX_FORM_FIELDS;
 use crate::models::User;
 use crate::routes;
@@ -30,7 +29,7 @@ pub fn configure() -> ApplicationBuilder {
                 .web(routes::web::routes)
                 .api(routes::reader_api::routes)
                 .api_prefix("")
-                .assets("reader", reader::assets())
+                .assets("reader", laravel::embed!("dist/reader"))
                 .health("/up");
         })
         .booted(async |_| {
@@ -56,7 +55,11 @@ pub fn configure() -> ApplicationBuilder {
                 .remove::<HandleCors>()
                 .remove::<SpoofMethods>()
                 .append(collapse_leading_slashes)
-                .append(api_json);
+                .append(api_json)
+                .web(|web| {
+                    web.prepend(reader_headers)
+                        .append(inertia::middleware(HandleInertiaRequests));
+                });
 
             let TrustedProxies(proxies) = &config.section::<Proxies>().trusted;
             middleware.trust_proxies(proxies);

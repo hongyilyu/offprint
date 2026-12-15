@@ -1,4 +1,4 @@
-import type { Folder, Subscription } from './api';
+import type { Folder, Subscription } from './types';
 import { describeStatus, plural } from './format';
 import type { Stream } from './stream';
 

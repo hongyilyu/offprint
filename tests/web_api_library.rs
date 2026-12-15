@@ -11,9 +11,7 @@ use support::{assert_json_error, library};
 
 /// Every endpoint behind the browser's sign-in, with a body for the ones that write. `{feed}` stands for a
 /// feed's id.
-const ENDPOINTS: [(&str, &str, Option<&str>); 13] = [
-    ("GET", "/web-api/session", None),
-    ("DELETE", "/web-api/session", None),
+const ENDPOINTS: [(&str, &str, Option<&str>); 11] = [
     ("GET", "/web-api/subscriptions", None),
     (
         "POST",
@@ -41,12 +39,35 @@ async fn a_guest_gets_a_json_401_from_every_endpoint(app: Application) {
         let path = path.replace("{feed}", "1");
         let response = app
             .request(method.parse().unwrap(), &path)
-            .header("x-offprint-account", "1")
             .header("content-type", "application/json")
             .body(body.unwrap_or_default())
             .await;
 
         assert_json_error(&response, 401, &format!("{method} {path}"));
+    }
+}
+
+#[laravel::test]
+async fn the_browser_api_answers_in_json_whatever_the_client_accepts(app: Application) {
+    for path in ["/web-api/nope", "//web-api/nope", "/web-api/nope/", "/web-api"] {
+        for accept in [None, Some("text/html")] {
+            let request = app.get(path);
+            let request = match accept {
+                Some(accept) => request.header("accept", accept),
+                None => request,
+            };
+
+            assert_json_error(&request.await, 404, &format!("GET {path} accepting {accept:?}"));
+        }
+    }
+
+    for path in ["/web-api/folders", "/web-api/folders/"] {
+        let guest = app.get(path).header("accept", "text/html").await;
+        assert_json_error(&guest, 401, &format!("guest GET {path}"));
+
+        let wrong_method = app.put(path).await;
+        assert_json_error(&wrong_method, 405, &format!("PUT {path}"));
+        wrong_method.assert_header_contains("allow", "GET");
     }
 }
 

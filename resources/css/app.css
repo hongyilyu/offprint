@@ -177,6 +177,35 @@
         text-shadow: -0.055em -0.035em 0 #ee8778;
     }
 
+    /* Inertia's progress bar. Inertia would bring these rules as an inline style, which the page's policy
+       refuses. It shows the bar as a popover where the browser has them, so the popover's own box goes. */
+    #nprogress {
+        position: fixed;
+        inset: 0 0 auto;
+        width: 100%;
+        height: 0;
+        margin: 0;
+        padding: 0;
+        border: none;
+        background: none;
+        overflow: visible;
+        pointer-events: none;
+    }
+
+    #nprogress::backdrop {
+        display: none;
+    }
+
+    #nprogress .bar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        z-index: 1031;
+        width: 100%;
+        height: 2px;
+        background: var(--color-accent);
+    }
+
     @media (prefers-reduced-motion: reduce) {
         * {
             scroll-behavior: auto !important;

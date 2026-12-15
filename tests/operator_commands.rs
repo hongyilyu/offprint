@@ -5,7 +5,7 @@ use app::models::{AppPassword, User};
 use laravel::hash;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use support::{ReaderRequest, assert_json_error, browser_sign_in};
+use support::{ReaderRequest, browser_sign_in};
 
 #[laravel::test]
 async fn creating_an_account_prints_a_generated_browser_password_once(app: Application) -> laravel::Result<()> {
@@ -88,10 +88,7 @@ async fn resetting_a_browser_password_prints_a_new_one_once_and_signs_every_brow
     let user = create!(User::factory() { email: "alice@example.org", password: "old password" }).await?;
     let secret = app_passwords::issue(&user, "newsboat").await?;
     let browser = browser_sign_in(&app, "alice@example.org", "old password").await;
-    app.get("/web-api/session")
-        .with_cookies_from(&browser)
-        .await
-        .assert_ok();
+    app.get("/app").with_cookies_from(&browser).await.assert_ok();
 
     let result = app.command("user:password Alice@Example.org").await;
 
@@ -108,8 +105,10 @@ async fn resetting_a_browser_password_prints_a_new_one_once_and_signs_every_brow
     assert!(hash::check(&password, &user.password).await);
     assert!(!hash::check("old password", &user.password).await);
 
-    let before_the_reset = app.get("/web-api/session").with_cookies_from(&browser).await;
-    assert_json_error(&before_the_reset, 401, "a browser signed in before the reset");
+    app.get("/app")
+        .with_cookies_from(&browser)
+        .await
+        .assert_redirect_to("/app/login");
     app.post("/accounts/ClientLogin")
         .form_body(format!("Email=alice%40example.org&Passwd={secret}"))
         .await

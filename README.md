@@ -180,7 +180,7 @@ cargo run -- db:seed demo   # optional: alice@example.org and bob@example.org, p
 npm run dev
 ```
 
-`npm run dev` runs the Rust server on `127.0.0.1`, on port `SERVER_PORT`, else `PORT`, else 8000, and Vite's dev server on `127.0.0.1:5173`. Open <http://127.0.0.1:5173/app> to work on the web reader with hot reloading: Vite serves the reader and forwards `/web-api`, the Reader API and `/up` to the Rust server.
+`npm run dev` runs the Rust server on `127.0.0.1`, on port `SERVER_PORT`, else `PORT`, else 8000, and rebuilds the web reader into `dist/` whenever its source changes. The server restarts on each rebuild, since the binary embeds `dist/`. Open <http://127.0.0.1:8000/app>. After a change, the next click in an open tab loads the new build.
 
 Polling works only on Linux. On macOS a native server serves every page, but every feed refresh fails, so run the server in Docker to poll.
 
