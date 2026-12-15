@@ -2,10 +2,10 @@ import { Link, usePoll } from '@inertiajs/react';
 import { type ReactNode, useState } from 'react';
 
 import { AccentPicker } from './accent';
+import { ARTICLES_ID, focusArticles } from './focus';
 import { feedGroups, isFailing, type Library, streamView } from './library';
-import { ARTICLES_ID, focusArticles, StreamLink } from './links';
 import { Chevron, Wordmark } from './marks';
-import { ALL, type Show, STARRED, type Stream, streamKey } from './stream';
+import { ALL, type Show, STARRED, type Stream, streamHref } from './stream';
 import type { Subscription } from './types';
 import { BUTTON, Modal, QUIET } from './ui';
 
@@ -124,13 +124,13 @@ function NavItem({
     onNavigate: () => void;
 }) {
     const counted = unread !== null && unread > 0;
+    const href = streamHref(stream, show);
 
     return (
-        <StreamLink
-            stream={stream}
-            show={show}
+        <Link
+            href={href}
             onClick={onNavigate}
-            aria-current={open && streamKey(open) === streamKey(stream) ? 'page' : undefined}
+            aria-current={open && streamHref(open, show) === href ? 'page' : undefined}
             aria-label={[name, failing && 'failing', counted && `${unread} unread`].filter(Boolean).join(', ')}
             className="flex h-[30px] w-full items-center gap-2 rounded-md pr-2 pl-7 hover:bg-wash aria-[current=page]:bg-selected aria-[current=page]:font-semibold"
         >
@@ -138,7 +138,7 @@ function NavItem({
             {/* Beside the name, not inside it, so a name too long to fit doesn't cut the mark off. */}
             {failing && <span className="size-1.5 shrink-0 rounded-full bg-alert" />}
             {counted && <span className="ml-auto text-[12px] font-medium tabular-nums">{unread}</span>}
-        </StreamLink>
+        </Link>
     );
 }
 

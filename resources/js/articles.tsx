@@ -2,7 +2,7 @@ import { InfiniteScroll, router } from '@inertiajs/react';
 
 import { ago, byDay, entryLink } from './format';
 import type { StreamView } from './library';
-import { useKeyboardHandOff } from './links';
+import { useKeyboardHandOff } from './focus';
 import { Star } from './marks';
 import { type Show, type Stream, streamHref } from './stream';
 import type { Entry } from './types';

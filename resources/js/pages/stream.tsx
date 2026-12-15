@@ -1,9 +1,10 @@
+import { Link } from '@inertiajs/react';
+
 import { Articles } from '../articles';
 import { describeStatus } from '../format';
 import { type Library, streamView } from '../library';
-import { StreamLink } from '../links';
 import { ReaderLayout } from '../reader-layout';
-import type { Show, Stream } from '../stream';
+import { type Show, type Stream, streamHref } from '../stream';
 import type { Entry, Subscription } from '../types';
 import { NotFound } from '../ui';
 
@@ -50,13 +51,12 @@ function FailingFeeds({ feeds, show }: { feeds: Subscription[]; show: Show }) {
             <ul className="mt-1">
                 {feeds.map((feed) => (
                     <li key={feed.feed_id} className="py-1">
-                        <StreamLink
-                            stream={{ kind: 'feed', feed_id: feed.feed_id }}
-                            show={show}
+                        <Link
+                            href={streamHref({ kind: 'feed', feed_id: feed.feed_id }, show)}
                             className="font-medium wrap-anywhere underline"
                         >
                             {feed.title}
-                        </StreamLink>{' '}
+                        </Link>{' '}
                         <span className="text-[13px]">{describeStatus(feed.status)}</span>
                     </li>
                 ))}

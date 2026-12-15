@@ -1,7 +1,4 @@
-import { Link } from '@inertiajs/react';
-import { type ComponentProps, type RefObject, useLayoutEffect, useRef } from 'react';
-
-import { type Show, type Stream, streamHref } from './stream';
+import { type RefObject, useLayoutEffect, useRef } from 'react';
 
 /** The id of the region that holds a page's articles. */
 export const ARTICLES_ID = 'articles';
@@ -27,13 +24,4 @@ export function useKeyboardHandOff<Element extends HTMLElement>(): RefObject<Ele
     }, []);
 
     return part;
-}
-
-/** A link to a stream's page that keeps the "unread only" choice. */
-export function StreamLink({
-    stream,
-    show,
-    ...props
-}: { stream: Stream; show: Show } & Omit<ComponentProps<typeof Link>, 'href'>) {
-    return <Link href={streamHref(stream, show)} {...props} />;
 }

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { type Stream, streamHref, streamKey } from './stream';
+import { type Stream, streamHref } from './stream';
 
 const streams: Stream[] = [
     { kind: 'all' },
@@ -9,10 +9,6 @@ const streams: Stream[] = [
     { kind: 'folder', name: 'feed:7' },
     { kind: 'folder', name: 'starred' },
 ];
-
-test('no two streams share a key, even a folder named like another stream', () => {
-    expect(new Set(streams.map(streamKey)).size).toBe(streams.length);
-});
 
 test("each stream's address keeps the unread choice, with a folder's name as one path segment", () => {
     expect(streams.map((stream) => streamHref(stream, 'all'))).toEqual([
