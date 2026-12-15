@@ -1,12 +1,10 @@
-use laravel::crypt::{Cipher, Encrypter, KeyError};
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::middleware::{HandleCors, SpoofMethods};
 use laravel::prelude::*;
 use laravel::{Application, inertia, model};
 
 use crate::actions::feeds;
-use crate::config::app::is_deployed_server;
-use crate::config::proxies::{Proxies, TrustedProxies};
+use crate::config::proxies::Proxies;
 use crate::http::middleware::{HandleInertiaRequests, api_json, collapse_leading_slashes, reader_headers};
 use crate::http::reader_api::MAX_FORM_FIELDS;
 use crate::models::User;
@@ -31,16 +29,6 @@ pub fn configure() -> ApplicationBuilder {
                 .assets("reader", laravel::embed!("dist/reader"))
                 .health("/up");
         })
-        .booted(async |_| {
-            // A key the encrypter can't use passes `/up` and then fails every page with a 500. Reading it
-            // through `Env` would report it with the others, but print the key in the error...
-            let app = &laravel::config().app;
-            if is_deployed_server(app) {
-                Encrypter::from_config(app).map_err(|error| unusable_key(app.cipher, error))?;
-            }
-
-            Ok(())
-        })
         .with_ticks(|ticks, _| {
             ticks
                 .every(60.seconds(), feeds::poll)
@@ -60,29 +48,10 @@ pub fn configure() -> ApplicationBuilder {
                         .append(inertia::middleware(HandleInertiaRequests));
                 });
 
-            let TrustedProxies(proxies) = &config.section::<Proxies>().trusted;
-            middleware.trust_proxies(proxies);
+            middleware.trust_proxies(&config.section::<Proxies>().trusted);
         })
 }
 
 pub fn create() -> Application {
     configure().create()
-}
-
-/// The framework's advice for a bad key, `cargo run -- key:generate`, runs in neither the image nor
-/// Railway, so this names the image's own ways to make one.
-fn unusable_key(cipher: Cipher, error: KeyError) -> laravel::Error {
-    let problem = match error {
-        KeyError::InvalidLength { length, .. } => {
-            format!("it is {length} bytes and {cipher} needs {}", cipher.key_size())
-        }
-        KeyError::InvalidEncoding => "what follows `base64:` isn't valid base64".to_owned(),
-        other => return other.into(),
-    };
-    let size = cipher.key_size();
-
-    laravel::Error::msg(format!(
-        "`APP_KEY` isn't a usable key, because {problem}. Set it to `base64:` and {size} random bytes in base64, \
-         as `/app/offprint key:generate --show` or `echo \"base64:$(openssl rand -base64 {size})\"` prints"
-    ))
 }
