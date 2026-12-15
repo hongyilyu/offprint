@@ -493,7 +493,7 @@ async fn a_parser_child_writes_nothing_to_standard_error_for_html_that_html5ever
     let run = run_parser(parser_input(&feed, body.as_bytes()));
 
     assert_eq!(String::from_utf8_lossy(&run.errors), "");
-    assert!(run.status.success());
+    assert!(run.status.success(), "{}", run.status);
 
     Ok(())
 }

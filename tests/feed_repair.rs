@@ -69,6 +69,17 @@ fn atom_xhtml_keeps_escaped_markup_as_text() {
 }
 
 #[test]
+fn the_repair_reads_on_past_an_error_feed_rs_reads_past() {
+    let body = r#"<rss version="2.0"><channel><title>Tom & Jerry</title>
+        <item><guid>1</guid><title type="xhtml">x &lt;/i&gt; y</title></item></channel></rss>"#;
+
+    let feed = parsed_body(body, "https://errors.example.org/rss");
+
+    assert_eq!(feed.title, None);
+    assert_eq!(feed.entries[0].title, "x </i> y");
+}
+
+#[test]
 fn a_json_feed_is_not_repaired_as_xml() {
     let body = r#"{"version":"https://jsonfeed.org/version/1.1","title":"J","items":[
         {"id":"1","content_html":"<summary type='xhtml'>Tom &amp; Jerry</summary>"}]}"#;

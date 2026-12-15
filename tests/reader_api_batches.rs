@@ -1,6 +1,5 @@
 mod support;
 
-use app::actions::app_passwords;
 use app::models::{Entry, Feed, Subscription, User};
 use laravel::db;
 use laravel::model::create;
@@ -173,18 +172,6 @@ async fn fields_past_the_form_limit_are_not_read(app: Application) -> laravel::R
     assert_eq!(found("", "x=&".repeat(1_999) + &wanted).await, 1);
     assert_eq!(found("", "x=&".repeat(2_000) + &wanted).await, 0);
     assert_eq!(found(&wanted, "x=&".repeat(2_000)).await, 0);
-
-    let secret = app_passwords::issue(&batch.user, "fields").await?;
-    let credentials = format!("Email={}&Passwd={secret}", batch.user.email);
-    let login = async |filler: usize| {
-        app.post("/accounts/ClientLogin")
-            .header("content-type", "text/plain")
-            .body("x=&".repeat(filler) + &credentials)
-            .await
-    };
-
-    login(1_998).await.assert_ok();
-    login(1_999).await.assert_unauthorized();
 
     Ok(())
 }

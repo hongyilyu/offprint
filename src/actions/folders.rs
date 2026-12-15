@@ -11,10 +11,9 @@ impl FolderName {
     /// The name `raw` gives a folder, trimmed as the browser's input is, so the reader and the Reader API
     /// name a folder alike. A browser drops `.` and `..` from a URL path, where the reader puts a folder's name.
     pub fn parse(raw: &str) -> Option<Self> {
-        let name = Some(raw.trim())
-            .filter(|name| !matches!(*name, "" | "." | "..") && name.chars().count() <= Folder::MAX_NAME_CHARS)?;
-
-        Some(Self(name.to_owned()))
+        Some(raw.trim())
+            .filter(|name| !matches!(*name, "" | "." | "..") && name.chars().count() <= Folder::MAX_NAME_CHARS)
+            .map(|name| Self(name.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
