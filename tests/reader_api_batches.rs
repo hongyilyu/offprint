@@ -4,7 +4,7 @@ use app::models::{Entry, Feed, Subscription, User};
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use support::{READ, ReaderRequest, action_token, long_id, sign_in};
+use support::{READ, READING_LIST, ReaderRequest, action_token, long_id, sign_in};
 
 struct Batch {
     user: User,
@@ -141,7 +141,9 @@ async fn item_ids_pages_a_thousand_ids_at_once(app: Application) -> laravel::Res
     let batch = batch(&app).await;
 
     let first = app
-        .get("/reader/api/0/stream/items/ids?n=1000&output=json&s=user/-/state/com.google/reading-list")
+        .get(format!(
+            "/reader/api/0/stream/items/ids?n=1000&output=json&s={READING_LIST}"
+        ))
         .reader(&batch.auth)
         .await;
 
