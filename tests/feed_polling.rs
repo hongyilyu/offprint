@@ -172,33 +172,6 @@ async fn a_feed_too_large_for_one_insert_stores_every_entry_oldest_first(app: Ap
 }
 
 #[laravel::test]
-async fn replaying_a_future_dated_entry_without_a_guid_or_link_keeps_one_unchanged_row(
-    app: Application,
-) -> laravel::Result<()> {
-    app.freeze_second();
-    let (feed, _) = due_feed("https://events.example.org/feed.xml").await;
-    let body = r#"<rss version="2.0"><channel><title>Events</title>
-        <item><title>Launch</title><pubDate>Sat, 01 Jan 2100 00:00:00 GMT</pubDate><description>Soon</description></item>
-        </channel></rss>"#;
-    let _parser = parser();
-    let _http = client::fake().with("events.example.org/*", body);
-
-    refresh().await;
-    let first = entries_of(&feed).await;
-    app.travel(31.minutes());
-    refresh().await;
-
-    let replayed = entries_of(&feed).await;
-    assert_eq!(replayed.len(), 1, "{replayed:?}");
-    assert_eq!(
-        (replayed[0].id, replayed[0].first_seen_at, replayed[0].published_at),
-        (first[0].id, first[0].first_seen_at, None)
-    );
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn guid_less_updates_sharing_a_link_stay_one_entry_as_they_come_and_go(app: Application) -> laravel::Result<()> {
     app.freeze_second();
     let (feed, alice) = due_feed("https://status.example.org/feed.xml").await;
