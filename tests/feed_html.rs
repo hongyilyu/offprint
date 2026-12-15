@@ -110,6 +110,13 @@ fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
         ),
         "<p>ab</p>"
     );
+    assert_eq!(
+        cleaned(
+            r#"<iframe src="https://frames.example.org/one"><iframe src="https://frames.example.org/two"></iframe>"#
+        ),
+        link("https://frames.example.org/one"),
+        "what a frame holds is cleaned again, so a frame written inside one is never kept"
+    );
 }
 
 #[test]
