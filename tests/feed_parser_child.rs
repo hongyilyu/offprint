@@ -1,6 +1,5 @@
 mod support;
 
-use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
@@ -89,9 +88,6 @@ impl ParserRun {
     }
 }
 
-/// The environment the poller gives a parser child, and nothing else.
-const PARSER_ENV: [(&str, &str); 1] = [("LOG_LEVEL", "off")];
-
 /// Fake the feed parser child with runs of the real `offprint` binary, made by `run_parser` on each
 /// input before the poll: a run can take seconds, longer than the test database's one connection lets
 /// a query wait (5 s), so it can't happen inside the poll. The fake answers the poller with the run
@@ -120,9 +116,6 @@ fn binary_parser(inputs: impl IntoIterator<Item = Vec<u8>>) -> (ProcessFake, Arc
             "a parser child must not see the server's environment"
         );
         assert_eq!(child.path(), Path::new("/"));
-        for (name, value) in PARSER_ENV {
-            assert_eq!(child.env(name).and_then(OsStr::to_str), Some(value), "{name}");
-        }
         let input = child.input().unwrap_or_default();
         let run = answers
             .iter()
@@ -135,13 +128,12 @@ fn binary_parser(inputs: impl IntoIterator<Item = Vec<u8>>) -> (ProcessFake, Arc
     (fake, runs)
 }
 
-/// Run the real binary's `feeds:parse` from `/` with only `PARSER_ENV`, writing `input` to it.
+/// Run the real binary's `feeds:parse` from `/` with no environment, writing `input` to it.
 fn run_parser(input: Vec<u8>) -> ParserRun {
     let mut child = Command::new(env!("CARGO_BIN_EXE_offprint"))
         .arg("feeds:parse")
         .current_dir("/")
         .env_clear()
-        .envs(PARSER_ENV)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -384,7 +376,9 @@ async fn a_parser_child_that_cant_start_answers_too_much_runs_too_long_or_stops_
                 .error_output("memory allocation of 136 bytes failed\n")
                 .exit_code(134)
         } else {
-            process::result().output(child::answer(input).unwrap())
+            process::result()
+                .output(child::answer(input).unwrap())
+                .error_output("a line the poller drops\n")
         }
     });
 
@@ -438,9 +432,6 @@ async fn the_parser_child_gets_the_body_on_stdin_and_none_of_the_servers_environ
             && child.arguments() == ["feeds:parse"]
             && child.path() == Path::new("/")
             && !child.inherits_env()
-            && PARSER_ENV
-                .iter()
-                .all(|(name, value)| child.env(name) == Some(OsStr::new(value)))
             && child.env("DATABASE_URL").is_none()
             && child.timeout() == Some(10.seconds().into())
             && child.input().is_some_and(|input| {
@@ -468,7 +459,6 @@ fn the_parser_child_limits_its_cpu_time_and_memory_and_dumps_no_core_before_it_r
         .arg("feeds:parse")
         .current_dir("/")
         .env_clear()
-        .envs(PARSER_ENV)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

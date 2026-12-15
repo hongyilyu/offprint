@@ -30,8 +30,8 @@ use crate::models::FailureKind;
 /// How long a body may take to parse: CPU seconds in the child, and wall-clock seconds the poller waits.
 const PARSE_SECONDS: u64 = 10;
 /// How much more memory than it maps once started a child may map. The limit is relative because what
-/// a child maps at start varies by build and machine. The biggest real feed on record, danluu.com's
-/// 6.7 MB, peaks at 53 MiB.
+/// a child maps at start varies by build and machine. Of 41 real feeds, the biggest child peaks at
+/// 68 MiB.
 const MEMORY_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
 /// The most JSON a child may answer with: twice the biggest body a fetch keeps. The biggest real
 /// feed on record answers with 6 MB.
@@ -59,7 +59,6 @@ pub async fn parse(
     let mut child = Process::new(["/proc/self/exe", "feeds:parse"])
         .path("/")
         .without_inheriting_env()
-        .env("LOG_LEVEL", "off")
         .input(request(body, charset, feed_url, fetched_from, now))
         .timeout((PARSE_SECONDS as i64).seconds())
         .quietly()
