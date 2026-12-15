@@ -392,32 +392,19 @@ async fn a_parser_child_that_cant_start_answers_too_much_runs_too_long_or_stops_
     assert_eq!(refresh().await, Some(5));
 
     assert_eq!(entries_of(&healthy).await.len(), 1);
-    for (feed, reason, kind) in [
+    for (feed, reason) in [
         (
             unstartable,
             "the feed parser couldn't start; it needs Linux's /proc/self/exe",
-            FailureKind::ParseFailed,
         ),
-        (
-            verbose,
-            "the parsed feed is larger than 20 MiB",
-            FailureKind::ParseFailed,
-        ),
-        (
-            slow,
-            "the feed took more than 10 seconds to parse",
-            FailureKind::ParseFailed,
-        ),
-        (
-            stopped,
-            "the feed parser stopped without answering",
-            FailureKind::ParseFailed,
-        ),
+        (verbose, "the parsed feed is larger than 20 MiB"),
+        (slow, "the feed took more than 10 seconds to parse"),
+        (stopped, "the feed parser stopped without answering"),
     ] {
         let feed = reload(&feed).await;
         assert_eq!(feed.failure_count, 1, "{}", feed.url);
         assert_eq!(feed.last_error.as_deref(), Some(reason));
-        assert_eq!(feed.failure_kind, Some(kind), "{}", feed.url);
+        assert_eq!(feed.failure_kind, Some(FailureKind::ParseFailed), "{}", feed.url);
         assert!(entries_of(&feed).await.is_empty(), "{}", feed.url);
     }
 
