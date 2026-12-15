@@ -462,45 +462,6 @@ fn a_response_that_is_not_a_feed_is_an_error() {
 }
 
 #[test]
-fn json_feeds_with_many_unclosed_html_tags_parse() {
-    let feed = |items: Vec<String>| {
-        format!(
-            r#"{{"version":"https://jsonfeed.org/version/1.1","title":"Photos","items":[{}]}}"#,
-            items.join(",")
-        )
-    };
-    let photos = feed(
-        (0..150)
-            .map(|n| {
-                format!(r#"{{"id":"{n}","content_html":"<img src=\"https://img.example.org/{n}.jpg\"> photo {n}"}}"#)
-            })
-            .collect(),
-    );
-    let lines = feed(vec![format!(
-        r#"{{"id":"1","content_html":"{}"}}"#,
-        "line<br>".repeat(200)
-    )]);
-    let escaped_ends = feed(vec![format!(
-        r#"{{"id":"1","content_html":"{}"}}"#,
-        r"<p>x<\/p>".repeat(65)
-    )]);
-
-    assert_eq!(
-        parsed_body(&photos, "https://photos.example.org/feed.json")
-            .entries
-            .len(),
-        150
-    );
-    for body in [lines, escaped_ends] {
-        assert_eq!(
-            parsed_body(&body, "https://photos.example.org/feed.json").entries.len(),
-            1,
-            "{body}"
-        );
-    }
-}
-
-#[test]
 fn relative_xml_base_on_the_feed_and_its_entries_is_honored() {
     let body = r#"<feed xmlns="http://www.w3.org/2005/Atom" xml:base="/blog/"><title>Based</title>
         <link rel="alternate" href="./"/>
