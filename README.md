@@ -103,12 +103,12 @@ offprint reads its settings from environment variables, or from a `.env` file in
 | Variable | Meaning | Default | Image |
 | --- | --- | --- | --- |
 | `DATABASE_URL` | PostgreSQL 15 or later, as `postgres://` or `postgresql://`. | required | |
-| `APP_KEY` | Encrypts the session cookies: `base64:` and 32 random bytes, as `key:generate --show` or `echo "base64:$(openssl rand -base64 32)"` prints it. Keep it stable: a new key signs every browser out. | required to serve outside `local` | |
-| `APP_URL` | The public origin. Outside `local` the server answers only requests for this host and its subdomains, and other hosts get 400. An `https` URL makes the session cookie `Secure`. | required to serve outside `local` | |
+| `APP_KEY` | Encrypts the session cookies: `base64:` and 32 random bytes, as `key:generate --show` or `echo "base64:$(openssl rand -base64 32)"` prints it. Keep it stable: a new key signs every browser out. | required | |
+| `APP_URL` | The public origin. Outside `local` the server answers only requests for this host and its subdomains, and other hosts get 400. An `https` URL makes the session cookie `Secure`. | `http://localhost` | |
 | `SERVER_PORT` | The port to listen on. | `8000` | |
 | `SERVER_HOST` | The address to listen on. | `127.0.0.1` | `0.0.0.0` |
 | `TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` to believe: `*`, or addresses and networks such as `10.0.0.0/8`. Set it when a proxy is the only way in, so the web reader's redirects keep the proxy's `https` and sign-in limits count each client, not the proxy. Behind Docker's port publishing the proxy's address isn't 127.0.0.1 (see [Reaching it from another machine](#reaching-it-from-another-machine)). Unset trusts none. | none | |
-| `APP_ENV` | `production`, `staging` or `local`. Every environment but `local` (and `testing`) needs `APP_KEY`, `APP_URL` and `DATABASE_URL` to serve. | `production` | |
+| `APP_ENV` | `production`, `staging` or `local`. | `production` | |
 | `APP_DEBUG` | Detailed error pages. Never enable it on a server others can reach. | `false` | |
 | `APP_NAME` | The name the web reader's page titles end with, as in `Starred · offprint`. It also names the session cookie and the cache prefix, so renaming it signs out every browser not kept signed in and starts the sign-in attempt counts over. `.env.example` sets `offprint`. | `Laravel` | `offprint` |
 | `SESSION_LIFETIME` | Minutes an idle browser session lasts. "Keep me signed in" outlasts it, until the account signs out in any browser. | `120` | |

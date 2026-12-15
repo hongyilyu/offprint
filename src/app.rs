@@ -1,11 +1,9 @@
-use laravel::crypt::Encrypter;
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::middleware::{HandleCors, SpoofMethods};
 use laravel::prelude::*;
 use laravel::{Application, inertia, model};
 
 use crate::actions::feeds;
-use crate::config::app::is_deployed_server;
 use crate::config::proxies::Proxies;
 use crate::http::middleware::{HandleInertiaRequests, api_json, collapse_leading_slashes, reader_headers};
 use crate::http::reader_api::MAX_FORM_FIELDS;
@@ -30,16 +28,6 @@ pub fn configure() -> ApplicationBuilder {
                 .api_prefix("")
                 .assets("reader", laravel::embed!("dist/reader"))
                 .health("/up");
-        })
-        .booted(async |_| {
-            // A key the encrypter can't use passes `/up` and then fails every page with a 500. Reading it
-            // through `Env` would report it with the others, but print the key in the error...
-            let app = &laravel::config().app;
-            if is_deployed_server(app) {
-                Encrypter::from_config(app)?;
-            }
-
-            Ok(())
         })
         .with_ticks(|ticks, _| {
             ticks
