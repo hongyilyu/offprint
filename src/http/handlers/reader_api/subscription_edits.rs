@@ -23,8 +23,8 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
     Ok(ok())
 }
 
-/// Leave the folder in `r`, file in the folder in `a`, and rename to `t`. A `t` no subscription can hold
-/// keeps the title, and a label no folder can hold, in `r` or `a`, reads as none.
+/// Leave the folder in `r`, file in the folder in `a`, and rename to `t`. An empty or over-long `t`
+/// keeps the title, and a label in `r` or `a` that isn't a folder name reads as none.
 async fn edit(user: &User, feed_id: i64, form: &Form) -> laravel::Result<()> {
     let (leave, file) = (form.first("r").and_then(label), form.first("a").and_then(label));
     let title = form.first("t").and_then(SubscriptionTitle::parse);

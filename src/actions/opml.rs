@@ -23,7 +23,7 @@ pub struct Listed {
 /// The feeds an OPML document lists, each filed in the folder its top outline names, since a Google
 /// Reader folder holds no folders. A feed whose URL the account can't subscribe to is skipped, and a
 /// folder name that can't be a folder's leaves its feeds unfiled. Returns `None` for a document that
-/// isn't one well-formed OPML document or lists more than `MAX_FEEDS` feeds, so an import refused
+/// isn't one well-formed OPML document or lists more than `MAX_FEEDS` feeds, so a document refused
 /// anywhere changes nothing.
 ///
 /// The reader streams the document and expands only XML's own entities and character references, so

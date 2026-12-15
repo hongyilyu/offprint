@@ -54,8 +54,7 @@ async fn alices_subscription(library: &Library) -> Subscription {
         .unwrap()
 }
 
-/// The rule is one parse type for the reader and the Reader API (tests/subscriptions.rs), and the Reader
-/// API's refusals are in reader_api_subscription_edits.rs.
+/// The rule is one parse type for the reader and the Reader API (tests/subscriptions.rs).
 #[laravel::test]
 async fn names_and_titles_no_folder_or_subscription_can_hold_are_refused(app: Application) {
     let library = library().await;

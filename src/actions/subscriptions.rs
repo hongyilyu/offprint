@@ -54,10 +54,10 @@ pub struct FeedUrl(String);
 
 impl FeedUrl {
     pub fn parse(raw: &str) -> Option<Self> {
-        let url = raw.trim();
-        let public = url.len() <= Feed::MAX_URL_BYTES && outbound::check(&Url::parse(url).ok()?).is_ok();
+        let url = Some(raw.trim()).filter(|url| url.len() <= Feed::MAX_URL_BYTES)?;
+        outbound::check(&Url::parse(url).ok()?).ok()?;
 
-        public.then(|| Self(url.to_owned()))
+        Some(Self(url.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
