@@ -193,6 +193,8 @@ fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_
           <media:content url="https://cast.example.org/audio/1.mp3" type="audio/mpeg"/>
           <media:content url="ftp://cast.example.org/audio/1.ogg" type="audio/ogg"/></item>
         <item><guid isPermaLink="false">ep-2</guid><title>Unlinked</title><enclosure url="/audio/2.mp3" length="oops"/></item>
+        <item><guid isPermaLink="false">ep-3</guid><title>Pictured</title><link>https://cast.example.org/3</link>
+          <media:content url="https://cast.example.org/cover.JPG?w=600" medium="image"/></item>
         <item><guid isPermaLink="false">ep-4</guid><title>None</title><description>Words</description></item>
         </channel></rss>"#;
     let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title>
@@ -222,6 +224,11 @@ fn entries_keep_their_enclosures_once_each_and_an_unlinked_episode_links_to_its_
     assert_eq!(
         entry("Unlinked").url.as_deref(),
         Some("https://cast.example.org/audio/2.mp3")
+    );
+    assert_eq!(
+        entry("Pictured").enclosures,
+        [enclosure("https://cast.example.org/cover.JPG?w=600", "image", 0)],
+        "NetNewsWire shows a picture only when its type says it is one"
     );
     assert_eq!(entry("None").enclosures, []);
 

@@ -225,7 +225,10 @@ fn enclosures(entry: &model::Entry, base: &Url, feed_type: &FeedType) -> Vec<Enc
         .filter_map(|(href, media_type, length)| {
             let url = web_url(href, base)?;
             seen.insert(url.clone()).then(|| Enclosure {
-                media_type: media_type.as_deref().unwrap_or_default().trim().to_owned(),
+                media_type: match media_type.as_deref().unwrap_or_default().trim() {
+                    "" if is_image(&url) => "image".to_owned(),
+                    media_type => media_type.to_owned(),
+                },
                 href: url.into(),
                 length: length.unwrap_or_default(),
             })
@@ -237,6 +240,17 @@ fn enclosures(entry: &model::Entry, base: &Url, feed_type: &FeedType) -> Vec<Enc
 /// the item's `url`, telling them apart only by the attachment's media type.
 fn is_attachment(link: &Link, feed_type: &FeedType) -> bool {
     matches!(feed_type, FeedType::JSON) && link.media_type.is_some()
+}
+
+/// Whether a file's address ends in an image's extension. feed-rs keeps no Media RSS `medium`, so this is
+/// how a picture without a type is still known as one, and NetNewsWire shows an article's picture only when
+/// its type says it is one.
+fn is_image(url: &Url) -> bool {
+    let path = url.path().to_ascii_lowercase();
+
+    [".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"]
+        .iter()
+        .any(|extension| path.ends_with(extension))
 }
 
 /// What an entry says: its content, else its summary, else what its first media object holds, and
