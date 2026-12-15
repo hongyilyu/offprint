@@ -54,8 +54,6 @@ export type StreamView = {
     /** What the page says when the stream holds no articles at all. */
     empty: string;
     settings: { kind: 'feed'; feed: Subscription } | { kind: 'folder'; name: string; feedCount: number } | null;
-    /** The failing feeds the page calls out: all of them on the front page, none elsewhere. */
-    failing: Subscription[];
 };
 
 /** A stream as the library has it, or null for a feed or folder the library lacks. The server answers 404 first
@@ -67,7 +65,7 @@ export function streamView(library: Library, stream: Stream): StreamView | null 
         library.subscriptions.length === 0
             ? 'You don\'t follow any feeds yet. Choose "Subscribe to a feed" to add one.'
             : 'Nothing has arrived here yet. New articles appear after the next fetch.';
-    const list = { problem: false, namesFeeds: true, empty: nothingYet, settings: null, failing: [] };
+    const list = { problem: false, namesFeeds: true, empty: nothingYet, settings: null };
 
     switch (stream.kind) {
         case 'all': {
@@ -77,7 +75,6 @@ export function streamView(library: Library, stream: Stream): StreamView | null 
                 title: 'All articles',
                 summary: `${unread} unread across ${plural(library.subscriptions.length, 'feed')}`,
                 unread,
-                failing: library.subscriptions.filter(isFailing),
             };
         }
         case 'starred':

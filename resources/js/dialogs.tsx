@@ -18,7 +18,7 @@ const ELSEWHERE = {
 } as const;
 
 /** Fetch one feed now. The server answers once the fetch is done, and the library then says how it went. */
-export function useFetchNow(feedId: number) {
+function useFetchNow(feedId: number) {
     // No fields: the refusal arrives under `refresh`.
     const form = useForm<Record<string, never>>({});
 

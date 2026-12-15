@@ -23,7 +23,6 @@
     --color-selected: #e3ecfd;
     --color-unread: #2563eb;
     --color-alert: #b3261e;
-    --color-alert-wash: #fdeceb;
 
     --font-ui: 'Hanken Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
     --font-wordmark: 'Old Standard TT', 'Times New Roman', serif;
@@ -100,7 +99,6 @@
         --color-selected: #1c2b45;
         --color-unread: #6ea1f7;
         --color-alert: #f28b82;
-        --color-alert-wash: #3a1f1d;
     }
 
     [data-theme='graphite'] {
