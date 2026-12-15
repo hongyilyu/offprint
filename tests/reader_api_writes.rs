@@ -211,7 +211,6 @@ async fn marking_a_feed_read_covers_every_entry_so_far_for_this_account_only(app
     Ok(())
 }
 
-/// Which entries each stream marks is in reader_api_agreement.rs; these are the streams that mark none.
 #[laravel::test]
 async fn marking_a_stream_the_account_cant_see_changes_nothing_and_junk_is_refused(
     app: Application,
