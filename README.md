@@ -94,7 +94,7 @@ freshrss-passwordfile "~/.newsboat/offprint-password"
 freshrss-flag-star "s"
 ```
 
-**Browser.** Open `/app` on the origin and sign in with the account email and browser password. A feed's page and its Feed settings dialog say where its polling stands, and All articles lists every failing feed with a Try again button. Fetch now, in Feed settings, and Try again refresh a feed while you wait. A press made while another refresh holds the poller's lock waits for the next fetch.
+**Browser.** Open `/app` on the origin and sign in with the account email and browser password. A feed's page and its Feed settings dialog say where its polling stands, and All articles lists every failing feed with a Try again button. Fetch now, in Feed settings, and Try again refresh a feed while you wait.
 
 ## Configuration
 
@@ -107,7 +107,7 @@ offprint reads its settings from environment variables, or from a `.env` file in
 | `APP_URL` | The public origin. Outside `local` the server answers only requests for this host and its subdomains, and other hosts get 400. An `https` URL makes the session cookie `Secure`. | `http://localhost` | |
 | `SERVER_PORT` | The port to listen on. | `8000` | |
 | `SERVER_HOST` | The address to listen on. | `127.0.0.1` | `0.0.0.0` |
-| `TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` to believe: `*`, or addresses and networks such as `10.0.0.0/8`. Set it when a proxy is the only way in, so the web reader's redirects keep the proxy's `https` and sign-in limits count each client, not the proxy. Behind Docker's port publishing the proxy's address isn't 127.0.0.1 (see [Reaching it from another machine](#reaching-it-from-another-machine)). Unset trusts none. | none | |
+| `TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` to believe: `*`, or a comma-separated list of addresses and networks such as `10.0.0.0/8`. Set it when a proxy is the only way in, so the web reader's redirects keep the proxy's `https` and sign-in limits count each client, not the proxy. Behind Docker's port publishing the proxy's address isn't 127.0.0.1 (see [Reaching it from another machine](#reaching-it-from-another-machine)). Unset trusts none. | none | |
 | `APP_ENV` | `production`, `staging` or `local`. | `production` | |
 | `APP_DEBUG` | Detailed error pages. Never enable it on a server others can reach. | `false` | |
 | `APP_NAME` | The name the web reader's page titles end with, as in `Starred · offprint`. It also names the session cookie and the cache prefix, so renaming it signs out every browser not kept signed in and starts the sign-in attempt counts over. `.env.example` sets `offprint`. | `Laravel` | `offprint` |
