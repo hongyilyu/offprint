@@ -3,8 +3,8 @@
 
   1. `key:generate --show`, then the pre-deploy `migrate --force`, from the image itself.
   2. Serve on the `PORT` a platform injects; `/up` answers 200, also for Railway's health-check host;
-     other hosts get 400; the embedded reader's assets are served.
-  3. `user:create` and `app-password:create`; sign in through the browser API and the Reader API;
+     other hosts get 400; the sign-in page and the embedded reader's assets are served.
+  3. `user:create` and `app-password:create`; sign in on the reader's sign-in form and through the Reader API;
      subscribe to a public feed, which the production server parses in its `feeds:parse` child, and check
      the feed stored entries without an error; mark one article read and starred natively and star another
      in the browser.
@@ -12,7 +12,7 @@
   5. Start two app containers at once with every feed overdue and one feed slow to answer: pg_locks shows
      one container holding the poller lock, and the PostgreSQL statement log shows it held across the other's
      attempt and across its own refresh, with every due-feeds query and feed write its own; only it logs a poll.
-  6. Stop the database: the browser session, which lives in PostgreSQL, answers a bare 500.
+  6. Stop the database: the reader's pages, whose sessions live in PostgreSQL, answer a bare 500.
 
 Everything runs on a private network. Only the app port is published, on 127.0.0.1, and the database isn't.
 The run removes the containers, the network and the volume it created, and nothing else, when it ends, fails,
@@ -124,10 +124,10 @@ def run():
     check(http("GET", "/up")[0] == 200, "/up answers 200")
     check(http("GET", "/up", headers={"Host": "healthcheck.railway.app"})[0] == 200,
           "/up answers 200 for Railway's health-check host")
-    check(http("GET", "/app", headers={"Host": "attacker.example"})[0] == 400, "another Host gets 400")
-    status, _, shell = http("GET", "/app")
-    assets = re.findall(r'(?:src|href)="(/vendor/reader/[^"]+)"', shell.decode())
-    check(status == 200 and len(assets) >= 2, f"/app serves the reader shell referencing {assets}")
+    check(http("GET", "/app/login", headers={"Host": "attacker.example"})[0] == 400, "another Host gets 400")
+    status, _, document = http("GET", "/app/login")
+    assets = re.findall(r'(?:src|href)="(/vendor/reader/[^"]+)"', document.decode())
+    check(status == 200 and len(assets) >= 2, f"/app/login serves the sign-in page, referencing {assets}")
     for asset in assets:
         status, headers, body = http("GET", asset)
         check(status == 200 and len(body) > 0, f"{asset} answers 200 ({len(body)} bytes, {headers.get('content-type')})")
@@ -143,14 +143,16 @@ def run():
 
     step("sign in from the browser and from a native client")
     browser = Browser()
-    status, guest = browser.json("GET", "/web-api/session")
-    check(status == 401 and guest == {"message": "Unauthenticated."}, f"a guest's session answers 401: {guest}")
-    status, session = browser.json("POST", "/web-api/session",
-                                   {"email": "alice@example.org", "password": password, "remember": True})
-    check(status == 200 and session["user"]["email"] == "alice@example.org", "the browser signs in")
+    status, location = browser.open("/app")
+    check(status == 302 and path_of(location) == "/app/login", f"a guest's /app goes to sign-in: {status} {location}")
+    status, _ = browser.open("/app/login")
+    check(status == 200 and browser.page["component"] == "login", "the sign-in page opens")
+    status, location, _ = browser.visit("POST", "/app/login",
+                                        {"email": "alice@example.org", "password": password, "remember": True})
+    check(status == 302 and path_of(location) == "/app", f"the browser signs in and goes to /app: {status} {location}")
     check("offprint_session" in browser.cookies, f"the session cookie is offprint_session: {sorted(browser.cookies)}")
-    status, session = browser.json("GET", "/web-api/session")
-    check(status == 200 and session["user"]["email"] == "alice@example.org", "the signed-in session answers 200")
+    status, _, page = browser.visit("GET", "/app")
+    check(status == 200 and page["props"]["user"]["email"] == "alice@example.org", "the signed-in reader answers 200")
     native = Native(app_password)
 
     step("subscribe to a public feed, which its first subscription fetches at once")
@@ -171,10 +173,12 @@ def run():
 
     step("mark one article read and starred natively, star another in the browser")
     check(native.edit(first, a=[READ, STARRED]) == "OK", f"edit-tag on {first} answers OK")
-    status, entry = browser.json("PATCH", f"/web-api/entries/{second}/state", {"starred": True})
-    check(status == 200 and entry["is_starred"], f"the browser stars {second}")
-    entry = browser.entry(feed, first)
-    check(entry["is_read"] and entry["is_starred"], f"the browser sees {first} read and starred")
+    status, _, _ = browser.visit("GET", f"/app/feeds/{feed}")
+    check(status == 200, f"the browser opens feed {feed}'s page")
+    status, location, _ = browser.visit("PATCH", f"/app/entries/{second}/state", {"starred": True})
+    check(status == 303 and path_of(location) == f"/app/feeds/{feed}" and entry_state(second) == (False, True),
+          f"the browser stars {second} and goes back to the feed's page")
+    check(entry_state(first) == (True, True), f"Alice's account has {first} read and starred")
     check(set(native.item_ids(STARRED)) == {first, second}, "the native client sees both stars")
     before = database_counts()
     print(f"  database: {before}")
@@ -186,11 +190,10 @@ def run():
     print(f"  app-1 stopped in {time.monotonic() - started:.1f}s with exit code {exit_code}")
     docker("rm", name("app-1"))
     serve(env, "app-2")
-    status, session = browser.json("GET", "/web-api/session")
-    check(status == 200 and session["user"]["email"] == "alice@example.org", "the browser session survives")
+    status, _, page = browser.visit("GET", "/app")
+    check(status == 200 and page["props"]["user"]["email"] == "alice@example.org", "the browser session survives")
     check(set(native.item_ids(STARRED)) == {first, second}, "the native token and both stars survive")
-    entry = browser.entry(feed, first)
-    check(entry["is_read"] and entry["is_starred"], f"{first} is still read and starred")
+    check(entry_state(first) == (True, True), f"{first} is still read and starred")
     after = database_counts()
     check(after == before, f"accounts, sessions, articles and states are unchanged: {after}")
 
@@ -211,11 +214,12 @@ def run():
     psql("SELECT pg_reload_conf()")
     report_pollers(since, holders)
 
-    step("stop the database: the browser session answers a bare 500")
+    step("stop the database: the reader's pages answer a bare 500")
     docker("stop", DB)
-    status, error = Browser().json("GET", "/web-api/session")
-    check(status == 500 and error == {"message": "Server Error"},
-          f"without the database the session store fails and /web-api/session answers 500: {error}")
+    status, _, error = http("GET", "/app/login")
+    shown = re.sub(r"<style.*?</style>|<[^>]+>", " ", error.decode(), flags=re.S).split()
+    check(status == 500 and shown == ["500", "Server", "Error", "500", "Server", "Error"],
+          f"without the database the session store fails and /app/login answers the bare 500 page: {shown}")
 
 
 def serve(env, suffix):
@@ -309,6 +313,15 @@ def seconds_between(start, end):
     return (datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds()
 
 
+def entry_state(item):
+    """Whether Alice has the entry with this Reader API item id read, and starred."""
+    row = psql(
+        "SELECT s.is_read, s.is_starred FROM entry_states s JOIN users u ON u.id = s.user_id "
+        f"WHERE u.email = 'alice@example.org' AND s.entry_id = {int(item)}"
+    ).strip()
+    return tuple(value == "t" for value in row.split("|")) if row else None
+
+
 def database_counts():
     row = psql(
         "SELECT (SELECT count(*) FROM users), (SELECT count(*) FROM app_passwords), (SELECT count(*) FROM sessions), "
@@ -319,20 +332,17 @@ def database_counts():
 
 
 class Browser:
-    """The requests the web reader makes, with its cookies and its CSRF header."""
+    """The requests the web reader makes: a first visit loads a page's document, and Inertia's visits after it
+    send its headers, the page's asset version, the CSRF token from the cookie and the page they were made on."""
 
     def __init__(self):
         self.cookies = {}
+        self.page = None
 
-    def request(self, method, path, body=None):
-        headers = {"Accept": "application/json"}
+    def request(self, method, path, headers, body=None):
+        headers = dict(headers)
         if self.cookies:
             headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
-        if "XSRF-TOKEN" in self.cookies:
-            headers["X-XSRF-TOKEN"] = urllib.parse.unquote(self.cookies["XSRF-TOKEN"])
-        if body is not None:
-            headers["Content-Type"] = "application/json"
-            body = json.dumps(body).encode()
         status, response_headers, content = http(method, path, headers=headers, body=body)
         for cookie in response_headers.get_all("set-cookie") or []:
             pair, _, attributes = cookie.partition(";")
@@ -343,15 +353,31 @@ class Browser:
                 self.cookies[key] = value
         return status, response_headers, content
 
-    def json(self, method, path, body=None):
-        status, _, content = self.request(method, path, body)
-        return status, json.loads(content) if content else None
+    def open(self, path):
+        """Type the address in: the page's document, with its page object in it."""
+        status, headers, content = self.request("GET", path, {"Accept": "text/html"})
+        if status == 200:
+            data = re.search(r'<script data-page="app" type="application/json">(.*?)</script>', content.decode(), re.S)
+            self.page = json.loads(data.group(1))
+        return status, headers.get("location")
 
-    def entry(self, feed, item):
-        """An entry as the reader lists it on its feed's page, found by its Reader API item id."""
-        status, page = self.json("GET", f"/web-api/entries?feed={feed}")
-        check(status == 200, f"the browser lists feed {feed}'s entries (answered {status})")
-        return next(entry for entry in page["entries"] if str(entry["id"]) == item)
+    def visit(self, method, path, body=None):
+        """An Inertia visit from the current page, and the page object it answers, if any."""
+        headers = {
+            "Accept": "text/html, application/xhtml+xml",
+            "X-Inertia": "true",
+            "X-Inertia-Version": self.page["version"],
+            "X-Requested-With": "XMLHttpRequest",
+            "X-XSRF-TOKEN": urllib.parse.unquote(self.cookies["XSRF-TOKEN"]),
+            "Referer": BASE + self.page["url"],
+        }
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            body = json.dumps(body).encode()
+        status, response_headers, content = self.request(method, path, headers, body)
+        if status == 200:
+            self.page = json.loads(content)
+        return status, response_headers.get("location"), self.page if status == 200 else None
 
 
 class Native:
@@ -387,6 +413,16 @@ class Native:
         return self.call("POST", "/reader/api/0/edit-tag", form).decode()
 
 
+class Unfollowed(urllib.request.HTTPRedirectHandler):
+    """Answer with the redirect itself, so a check can say where it leads and the browser keeps its cookies."""
+
+    def redirect_request(self, *_):
+        return None
+
+
+OPENER = urllib.request.build_opener(Unfollowed)
+
+
 def http(method, path, headers=None, body=None, form=None):
     headers = dict(headers or {})
     if form is not None:
@@ -394,12 +430,16 @@ def http(method, path, headers=None, body=None, form=None):
         body = urllib.parse.urlencode(form).encode()
     request = urllib.request.Request(BASE + path, data=body, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with OPENER.open(request, timeout=30) as response:
             return response.status, response.headers, response.read()
     except urllib.error.HTTPError as error:
         return error.code, error.headers, error.read()
     except (urllib.error.URLError, ConnectionError):
         return 0, email.message.Message(), b""
+
+
+def path_of(url):
+    return urllib.parse.urlsplit(url or "").path
 
 
 def psql(sql):
