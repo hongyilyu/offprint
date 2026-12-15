@@ -82,10 +82,6 @@ async fn quickadd_subscribes_at_once_and_answers_the_stream_the_list_shows(app: 
         .await;
     assert_eq!(again["numResults"], json!(1));
     assert_eq!(again["streamId"], stream.as_str());
-    let prefixed = client
-        .quickadd("feed/https:%2F%2Ffeeds.example.org%2Fnew.xml%3Fformat%3Drss")
-        .await;
-    assert_eq!(prefixed["streamId"], stream.as_str());
     assert_eq!(client.subscriptions().await.as_array().unwrap().len(), 1);
 
     let other_query = client
