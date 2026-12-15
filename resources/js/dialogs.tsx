@@ -186,6 +186,7 @@ export function FolderSettingsDialog({
     const field = useRef<HTMLInputElement>(null);
     const address = `/app/folders/${encodeURIComponent(name)}`;
     const kept = feedCount === 1 ? 'Its feed stays' : `Its ${feedCount} feeds stay`;
+    const question = feedCount === 0 ? 'Remove this empty folder?' : `Remove this folder? ${kept}, without a folder.`;
 
     function save(event: FormEvent) {
         event.preventDefault();
@@ -210,13 +211,7 @@ export function FolderSettingsDialog({
                     <button
                         type="button"
                         className={`${DANGER} mr-auto`}
-                        onClick={() =>
-                            window.confirm(
-                                feedCount === 0
-                                    ? 'Remove this empty folder?'
-                                    : `Remove this folder? ${kept}, without a folder.`,
-                            ) && router.delete(address, ELSEWHERE)
-                        }
+                        onClick={() => window.confirm(question) && router.delete(address, ELSEWHERE)}
                     >
                         Remove folder
                     </button>

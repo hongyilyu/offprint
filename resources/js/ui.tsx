@@ -4,7 +4,7 @@ import { Link } from '@inertiajs/react';
 import { type ComponentProps, type ReactNode, type RefObject, useState } from 'react';
 
 const CONTROL =
-    'inline-flex h-8 shrink-0 items-center justify-center rounded-md px-3 text-[13px] font-medium whitespace-nowrap disabled:opacity-45 aria-disabled:pointer-events-none aria-disabled:opacity-45';
+    'inline-flex h-8 shrink-0 items-center justify-center rounded-md px-3 text-[13px] font-medium whitespace-nowrap aria-disabled:pointer-events-none aria-disabled:opacity-45';
 export const BUTTON = `${CONTROL} border border-rule bg-surface hover:bg-wash`;
 export const PRIMARY = `${CONTROL} border border-accent bg-accent text-accent-ink hover:opacity-90`;
 export const QUIET = `${CONTROL} text-muted hover:bg-wash hover:text-ink`;
