@@ -15,6 +15,14 @@ use super::html::{decoded, sanitize};
 use super::repair;
 use crate::models::Enclosure;
 
+/// The most an entry stores, which is what one row costs to keep and to serve: about twice the longest real
+/// entry on record, 562 KB on danluu.com. A longer entry is dropped.
+const MAX_ENTRY_BYTES: usize = 1024 * 1024;
+
+/// The longest feed title kept. Every entry row the reader lists carries its feed's title, so one fetch's
+/// 10 MiB title would be read once per entry of every page.
+const MAX_FEED_TITLE_CHARS: usize = 255;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParsedFeed {
     pub title: Option<String>,
@@ -34,9 +42,19 @@ pub struct ParsedEntry {
     pub enclosures: Vec<Enclosure>,
 }
 
-/// The longest feed title kept. Every entry row the reader lists carries its feed's title, so one fetch's
-/// 10 MiB title would be read once per entry of every page.
-const MAX_FEED_TITLE_CHARS: usize = 255;
+impl ParsedEntry {
+    /// The bytes of text and files this entry stores.
+    pub(super) fn stored_bytes(&self) -> usize {
+        self.source_item_key.len()
+            + self.url.as_ref().map_or(0, String::len)
+            + self.title.len()
+            + self.author.as_ref().map_or(0, String::len)
+            + self.content_html.len()
+            + serde_json::to_vec(&self.enclosures)
+                .expect("enclosures serialize")
+                .len()
+    }
+}
 
 /// Parse a feed stored as `feed_url` and fetched from `fetched_from`, the URL that answered after
 /// redirects, keying each entry by its publisher's id, its link, or a hash of what it says, and
@@ -82,6 +100,7 @@ pub fn parse(body: &[u8], feed_url: &Url, fetched_from: &Url, now: Timestamp) ->
         .zip(feed.entries)
         .filter(|(key, _)| seen.insert(key.clone()))
         .map(|(key, entry)| self::entry(key, entry, &source))
+        .filter(|entry| entry.stored_bytes() <= MAX_ENTRY_BYTES)
         .collect();
     // Feeds list newest first, so undated entries keep that order reversed...
     entries.reverse();
