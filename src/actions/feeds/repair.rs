@@ -1,68 +1,26 @@
-//! Repairing a fetched body that feed-rs would refuse but other feed readers read, before feed-rs
-//! reads it. Like the parse itself, the repair runs only in a parser child, whose limits bound it.
+//! Repairing a fetched body that feed-rs would misread, before feed-rs reads it. Like the parse
+//! itself, the repair runs only in a parser child, whose limits bound it.
 
 use std::borrow::Cow;
 
-use encoding_rs::{Encoding, UTF_8};
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
 
 const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
 
-/// The body as feed-rs should read it: an XML document as `well_formed` reads and repairs it, and
-/// anything else as it came.
+/// The body as feed-rs should read it: an XML document with its Atom xhtml constructs escaped as
+/// `escaped` says, and anything else as it came. feed-rs reads a document in the encoding it declares,
+/// else as UTF-8.
 pub fn body(body: &[u8]) -> Cow<'_, [u8]> {
     let unmarked = body.strip_prefix(BYTE_ORDER_MARK).unwrap_or(body);
     match trim_start(unmarked).first() {
-        Some(b'<') => well_formed(body),
+        Some(b'<') => escaped(body).map_or(Cow::Borrowed(body), Cow::Owned),
         _ => Cow::Borrowed(body),
     }
 }
 
-/// An XML document as UTF-8, with its `&`s escaped as `escaped` says, outside comments, CDATA,
-/// processing instructions and the document type. feed-rs refuses a document over a bad byte or a
-/// bare `&`, or drops the text around the `&`, where other readers recover.
-///
-/// The bytes are read as XML says: in the encoding the document declares, which quick-xml lets
-/// override a byte order mark, and else as UTF-8, with U+FFFD for each byte that isn't. So a UTF-16 or
-/// ISO-2022-JP feed is refused however it names its encoding. It repairs only what feed-rs would
-/// misread or refuse, so a document that declares an encoding other than UTF-8 is left for feed-rs to
-/// read.
-fn well_formed(body: &[u8]) -> Cow<'_, [u8]> {
-    let text = match declared_encoding(body) {
-        Some(declared) if declared != UTF_8 => Cow::Borrowed(body),
-        _ => match String::from_utf8_lossy(body) {
-            Cow::Borrowed(text) => Cow::Borrowed(text.as_bytes()),
-            Cow::Owned(text) => Cow::Owned(text.into_bytes()),
-        },
-    };
-
-    match escaped(&text) {
-        Some(escaped) => Cow::Owned(escaped),
-        None => text,
-    }
-}
-
-/// The encoding an XML document declares, as quick-xml, which feed-rs reads with, finds it: the
-/// first declaration anywhere in the document that names an encoding it knows.
-fn declared_encoding(body: &[u8]) -> Option<&'static Encoding> {
-    let mut reader = Reader::from_reader(body);
-    loop {
-        match reader.read_event() {
-            Ok(Event::Decl(declaration)) => {
-                let label = declaration.encoding().and_then(Result::ok);
-                if let Some(encoding) = label.and_then(|label| Encoding::for_label(&label)) {
-                    return Some(encoding);
-                }
-            }
-            Ok(Event::Eof) | Err(_) => return None,
-            Ok(_) => {}
-        }
-    }
-}
-
-/// The document with each `&` that starts no reference written `&amp;`, and inside an Atom text
-/// construct of `type="xhtml"` each `&` escaped once more, or `None` when nothing changes.
+/// The document with each `&` inside an Atom text construct of `type="xhtml"` escaped once more, or
+/// `None` when nothing changes.
 ///
 /// feed-rs rebuilds such a construct's markup from what it decoded, so its `&lt;code&gt;` would
 /// become a live `<code>`, and an escaped `&quot;` would end an attribute early. Escaped once more,
@@ -87,9 +45,9 @@ fn escaped(xml: &[u8]) -> Option<Vec<u8>> {
         let event = reader.read_event();
         let end = usize::try_from(reader.buffer_position()).expect("a position within the document");
         match event {
-            Ok(Event::Text(_) | Event::GeneralRef(_) | Event::Start(_) | Event::End(_)) => {
+            Ok(Event::Text(_) | Event::GeneralRef(_) | Event::Start(_) | Event::End(_)) if xhtml.is_some() => {
                 for ampersand in (start..end).filter(|at| xml[*at] == b'&') {
-                    escape(&mut edits, xml, ampersand, xhtml.is_some());
+                    edits.replace(ampersand, b"&amp;");
                 }
             }
             Ok(Event::Eof) => break,
@@ -103,16 +61,6 @@ fn escaped(xml: &[u8]) -> Option<Vec<u8>> {
     }
 
     edits.finish()
-}
-
-fn escape(edits: &mut Edits, xml: &[u8], at: usize, in_xhtml: bool) {
-    let with: &[u8] = match (is_reference(&xml[at + 1..]), in_xhtml) {
-        (true, false) => return,
-        (true, true) | (false, false) => b"&amp;",
-        (false, true) => b"&amp;amp;",
-    };
-
-    edits.replace(at, with);
 }
 
 /// The Atom text construct of `type="xhtml"` a reading is inside: its element's name, and how many
@@ -150,22 +98,6 @@ impl Xhtml {
             (None, _) => None,
         }
     }
-}
-
-/// Whether the text after an `&` is the rest of a reference: a name, `#` and digits, or `#x` and hex
-/// digits, ended by `;`.
-pub(super) fn is_reference(rest: &[u8]) -> bool {
-    let (body, valid): (&[u8], fn(&u8) -> bool) = match rest.strip_prefix(b"#") {
-        Some(number) => match number.strip_prefix(b"x").or_else(|| number.strip_prefix(b"X")) {
-            Some(hex) => (hex, u8::is_ascii_hexdigit),
-            None => (number, u8::is_ascii_digit),
-        },
-        None if rest.first().is_some_and(u8::is_ascii_alphabetic) => (rest, u8::is_ascii_alphanumeric),
-        None => return false,
-    };
-    let length = body.iter().take_while(|byte| valid(byte)).count();
-
-    length > 0 && body.get(length) == Some(&b';')
 }
 
 /// A copy of a document, made only once something in it changes.
