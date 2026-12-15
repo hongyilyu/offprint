@@ -1,16 +1,16 @@
 //! The reader's lists of articles: all of them, the starred ones, one feed's and one folder's.
 
 use laravel::head::{self, Head};
-use laravel::inertia::{self, Page, ProvidesScrollMetadata, ScrollMetadata, props};
+use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::actions::folders::FolderName;
-use crate::actions::streams::{self, EntrySummary, Scope, Selection, Window};
+use crate::actions::streams::{self, Scope, Selection};
 use crate::actions::subscriptions;
 use crate::models::{Folder, User};
 
-const PAGE_SIZE: usize = 50;
+const PAGE_SIZE: u64 = 50;
 
 /// Which list a page shows.
 #[derive(Serialize)]
@@ -25,27 +25,6 @@ enum Stream {
 #[laravel::query]
 pub struct Filters {
     show: Option<String>,
-    /// The last article of the page before, when `<InfiniteScroll>` asks for the next page.
-    after: Option<i64>,
-}
-
-/// One page of a stream's articles, newest first, keyed by article id so changes between pages neither skip
-/// nor repeat one.
-#[derive(Serialize)]
-struct Articles {
-    data: Vec<EntrySummary>,
-    #[serde(skip)]
-    after: Option<i64>,
-    #[serde(skip)]
-    next: Option<i64>,
-}
-
-impl ProvidesScrollMetadata for Articles {
-    fn scroll_metadata(&self) -> ScrollMetadata {
-        let cursor = |id: Option<i64>| id.map(|id| id.to_string());
-
-        ScrollMetadata::cursors("after", None, cursor(self.next), cursor(self.after))
-    }
 }
 
 #[laravel::auth::page(home)]
@@ -112,7 +91,6 @@ pub mod folders {
 fn render(user_id: i64, stream: Stream, selection: Selection, filters: Filters) -> Page {
     let unread = filters.show.as_deref() == Some("unread");
     let selection = Selection { unread, ..selection };
-    let after = filters.after;
 
     inertia::render(
         "stream",
@@ -120,12 +98,7 @@ fn render(user_id: i64, stream: Stream, selection: Selection, filters: Filters) 
             stream,
             show => if unread { "unread" } else { "all" },
             as_of => laravel::now().timestamp(),
-            articles => inertia::scroll_with(async move || {
-                let window = Window { since: None, after, limit: PAGE_SIZE };
-                let page = streams::summaries(user_id, &selection, &window).await?;
-
-                Ok::<_, laravel::Error>(Articles { data: page.items, after, next: page.continuation })
-            }),
+            articles => inertia::scroll_with(async move || streams::summaries(user_id, &selection, PAGE_SIZE).await),
         },
     )
 }

@@ -140,15 +140,12 @@ async fn older_articles_follow_the_first_page_without_a_gap_or_a_repeat(app: App
 
     let first = app.get(&path).acting_as(&library.alice).await.assert_inertia();
     let first_ids = article_ids(&first.page().props);
-    let next = first.page().metadata.scroll_props["articles"]
-        .metadata
-        .next_page
-        .clone();
+    let scroll = &first.page().metadata.scroll_props["articles"].metadata;
+    let next = scroll.next_page.as_ref().and_then(Value::as_str).unwrap();
     assert_eq!(first_ids.len(), 50);
-    assert_eq!(next, Some(json!(first_ids[49].to_string())));
 
     let second = app
-        .get(format!("{path}?after={}", first_ids[49]))
+        .get(format!("{path}?{}={next}", scroll.page_name))
         .acting_as(&library.alice)
         .header("x-inertia", "true")
         .header("x-inertia-version", &first.page().version)

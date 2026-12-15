@@ -1,4 +1,5 @@
 use laravel::db::{self, col};
+use laravel::pagination::CursorPaginator;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
@@ -108,13 +109,17 @@ const SUMMARY_COLUMNS: [&str; 8] = [
     "e.is_starred",
 ];
 
-pub async fn summaries(user_id: i64, selection: &Selection, window: &Window) -> laravel::Result<Page<EntrySummary>> {
-    let summaries = paged(visible(user_id), selection, window)
+/// One page of the selection, newest first, after the request's cursor.
+pub async fn summaries(
+    user_id: i64,
+    selection: &Selection,
+    per_page: u64,
+) -> laravel::Result<CursorPaginator<EntrySummary>> {
+    selected(visible(user_id), selection)
         .select(SUMMARY_COLUMNS)
-        .get()
-        .await?;
-
-    Ok(page(summaries, window, |summary: &EntrySummary| summary.id))
+        .order_by(col("e.id").desc())
+        .cursor_paginate(per_page)
+        .await
 }
 
 /// Whether the account subscribes to the feed of the entry with this id.
@@ -135,7 +140,7 @@ fn visible(user_id: i64) -> db::Builder {
     db::table("account_entries as e").filter(col("e.user_id").eq(user_id))
 }
 
-fn paged(query: db::Builder, selection: &Selection, window: &Window) -> db::Builder {
+fn selected(query: db::Builder, selection: &Selection) -> db::Builder {
     let query = match &selection.scope {
         Scope::All => query,
         Scope::Feed(feed_id) => query.filter(col("e.feed_id").eq(*feed_id)),
@@ -145,6 +150,10 @@ fn paged(query: db::Builder, selection: &Selection, window: &Window) -> db::Buil
     query
         .when(selection.unread, |query| query.filter(col("e.is_read").eq(false)))
         .when(selection.starred, |query| query.filter(col("e.is_starred").eq(true)))
+}
+
+fn paged(query: db::Builder, selection: &Selection, window: &Window) -> db::Builder {
+    selected(query, selection)
         .when_some(window.since, |query, since| {
             query.filter(col("e.first_seen_at").ge(since))
         })
