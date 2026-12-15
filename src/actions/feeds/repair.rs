@@ -25,8 +25,9 @@ pub fn body(body: &[u8]) -> Cow<'_, [u8]> {
 ///
 /// It reads the document with quick-xml as feed-rs does, so it escapes exactly the `&`s of the text
 /// and tags feed-rs reads, and none in a comment, CDATA, a processing instruction or the document
-/// type. feed-rs reads an RSS feed on past an error quick-xml recovers from in a title, a category or a
-/// byline, so this reads on too, and copies the rest as it is once an error stops the reading.
+/// type. feed-rs reads an RSS feed on past an error quick-xml recovers from in some elements, an
+/// RSS `<title>` among them, so this reads on too, and copies the rest as it is once an error stops
+/// the reading.
 fn escaped(xml: &[u8]) -> Option<Vec<u8>> {
     let mut reader = Reader::from_reader(xml);
     let config = reader.config_mut();

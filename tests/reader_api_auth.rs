@@ -41,6 +41,25 @@ async fn client_login_never_reads_credentials_from_the_url(app: Application) -> 
     Ok(())
 }
 
+/// The framework counts the fields of a form body alone, so these go in a body of another type.
+#[laravel::test]
+async fn client_login_reads_no_credentials_past_the_form_limit(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let secret = app_passwords::issue(&user, "phone").await?;
+    let credentials = format!("Email={}&Passwd={secret}", user.email);
+    let login = async |filler: usize| {
+        app.post("/accounts/ClientLogin")
+            .header("content-type", "text/plain")
+            .body("x=&".repeat(filler) + &credentials)
+            .await
+    };
+
+    auth_of(&login(1_998).await);
+    login(1_999).await.assert_unauthorized();
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn client_login_rejects_unknown_emails_wrong_secrets_and_the_browser_password(
     app: Application,
@@ -106,25 +125,6 @@ async fn client_logins_sent_at_once_are_limited_like_ones_sent_in_a_row(app: App
     }
 
     assert_eq!(tested, 10, "of 30 wrong secrets sent at once, ten are tested");
-}
-
-/// The framework counts the fields of a form body alone, so these go in a body of another type.
-#[laravel::test]
-async fn client_login_reads_no_credentials_past_the_form_limit(app: Application) -> laravel::Result<()> {
-    let user = User::factory().create().await?;
-    let secret = app_passwords::issue(&user, "phone").await?;
-    let credentials = format!("Email={}&Passwd={secret}", user.email);
-    let login = async |filler: usize| {
-        app.post("/accounts/ClientLogin")
-            .header("content-type", "text/plain")
-            .body("x=&".repeat(filler) + &credentials)
-            .await
-    };
-
-    auth_of(&login(1_998).await);
-    login(1_999).await.assert_unauthorized();
-
-    Ok(())
 }
 
 #[laravel::test]
