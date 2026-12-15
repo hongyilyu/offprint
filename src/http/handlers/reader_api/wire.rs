@@ -18,7 +18,7 @@ const LONG_ITEM_ID_PREFIX: &str = "tag:google.com,2005:reader/item/";
 /// The most entries one stream page holds. NetNewsWire asks for 1,000 ids at a time.
 const MAX_PAGE: usize = 1_000;
 
-/// The folder a label stream names, or `None` for another kind of stream or a name no folder can have.
+/// The folder a label stream names, or `None` for another kind of stream or a name `FolderName` refuses.
 pub fn label(raw: &str) -> Option<FolderName> {
     FolderName::parse(raw.strip_prefix("user/-/label/")?)
 }

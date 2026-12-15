@@ -153,7 +153,7 @@ async fn stream_contents_reads_a_feed_with_read_items_included(app: Application)
     let items = body["items"].as_array().unwrap();
     let expected: Vec<String> = lib.items.iter().rev().map(|item| long_id(item.id)).collect();
     assert_eq!(item_ids(&body["items"]), expected);
-    assert_eq!(items[2]["categories"], json!(["user/-/state/com.google/read"]));
+    assert_eq!(items[2]["categories"], json!([READ]));
     assert_eq!(items[0]["categories"], json!([]));
 
     Ok(())

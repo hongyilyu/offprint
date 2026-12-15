@@ -179,11 +179,10 @@ pub struct SubscriptionTitle(String);
 
 impl SubscriptionTitle {
     pub fn parse(raw: &str) -> Option<Self> {
-        let title = raw.trim();
+        let title = Some(raw.trim())
+            .filter(|title| !title.is_empty() && title.chars().count() <= Subscription::MAX_TITLE_CHARS)?;
 
-        let storable = !title.is_empty() && title.chars().count() <= Subscription::MAX_TITLE_CHARS;
-
-        storable.then(|| Self(title.to_owned()))
+        Some(Self(title.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {

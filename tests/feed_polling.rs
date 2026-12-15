@@ -175,8 +175,8 @@ async fn a_feed_too_large_for_one_insert_stores_every_entry_oldest_first(app: Ap
 async fn a_feed_with_more_entries_than_one_insert_can_bind_stores_them_all(_app: Application) {
     let (feed, _) = due_feed("https://archive.example.org/feed.xml").await;
     let _parser = parser();
-    let posts: Vec<String> = (0..7_300).map(|n| format!("post-{n}")).collect();
-    let items: Vec<(&str, &str)> = posts.iter().map(|post| (post.as_str(), post.as_str())).collect();
+    let posts: Vec<String> = (0..7_300).map(|n| n.to_string()).collect();
+    let items: Vec<(&str, &str)> = posts.iter().map(|post| (post.as_str(), "")).collect();
     let _http = client::fake().with("archive.example.org/*", rss(&items));
 
     refresh().await;
@@ -184,7 +184,7 @@ async fn a_feed_with_more_entries_than_one_insert_can_bind_stores_them_all(_app:
     assert_eq!(
         entries_of(&feed).await.len(),
         7_300,
-        "at 9 bind parameters a row, 7,300 rows are more than one statement can carry"
+        "at 9 bind parameters a row, 7,300 rows of a few bytes each are more than one statement can carry"
     );
 }
 

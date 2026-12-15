@@ -430,6 +430,7 @@ async fn the_parser_child_gets_the_body_on_stdin_and_none_of_the_servers_environ
                 .iter()
                 .all(|(name, value)| child.env(name) == Some(OsStr::new(value)))
             && child.env("DATABASE_URL").is_none()
+            && child.env("APP_KEY").is_none()
             && child.timeout() == Some(10.seconds().into())
             && child.input().is_some_and(|input| {
                 input.starts_with(b"https://blog.example.org/feed.xml\nhttps://blog.example.org/feed.xml\n")
@@ -491,8 +492,8 @@ async fn a_parser_child_writes_nothing_to_standard_error_for_html_that_html5ever
 
     let run = run_parser(parser_input(&feed, body.as_bytes()));
 
-    assert!(run.status.success(), "{run:?}");
     assert_eq!(String::from_utf8_lossy(&run.errors), "");
+    assert!(run.status.success());
 
     Ok(())
 }
