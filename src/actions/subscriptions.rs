@@ -140,9 +140,6 @@ async fn subscribe_to(user_id: i64, feed_id: i64, folder: Option<&FolderName>) -
 /// The id of the feed row for `url`, and whether the account adding it is its first reader: this call
 /// inserted it, due at once, or no account subscribes to it and it was never fetched, as a refused add of
 /// a page that isn't a feed leaves it.
-///
-/// The lookup is a statement of its own because, under READ COMMITTED, a statement that waited on a
-/// concurrent insert of the same URL can't see that row in its own snapshot...
 async fn shared_feed(url: &str) -> laravel::Result<(i64, bool)> {
     let now = laravel::now().timestamp();
 
