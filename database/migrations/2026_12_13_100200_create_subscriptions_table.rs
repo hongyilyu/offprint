@@ -42,7 +42,6 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.boolean("is_starred").default(false);
 
             table.primary(["user_id", "entry_id"]);
-            table.index(["entry_id"]);
         })
         .await
 }
