@@ -32,8 +32,6 @@ COPY --from=server /src/target/release/offprint /app/offprint
 USER 10001:10001
 # The container's network is the boundary: publish the port on 127.0.0.1 locally, or put a platform's proxy in front.
 ENV APP_NAME=offprint \
-    APP_ENV=production \
-    APP_DEBUG=false \
     SERVER_HOST=0.0.0.0 \
     SESSION_DRIVER=database \
     CACHE_STORE=database
