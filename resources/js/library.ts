@@ -24,23 +24,6 @@ export function isFailing(feed: Subscription): boolean {
     return feed.status.state === 'failing';
 }
 
-// Two folder names are the same whatever their case or accents, as the folder field's list finds them.
-// Punctuation still tells names apart, which the list ignores.
-const names = new Intl.Collator(undefined, { usage: 'search', sensitivity: 'base' });
-
-export function sameFolderName(a: string, b: string): boolean {
-    return names.compare(a.trim(), b.trim()) === 0;
-}
-
-/** The folder a typed name means: the account's folder of that name, however its case and accents were
- * typed, or a new one. null for no folder. */
-export function folderNamed(folders: string[], typed: string): string | null {
-    const name = typed.trim();
-    if (folders.includes(name)) return name;
-
-    return folders.find((folder) => sameFolderName(folder, name)) ?? (name || null);
-}
-
 /** What a stream's page says about it. The sidebar's All articles and Starred lines say the same. */
 export type StreamView = {
     title: string;

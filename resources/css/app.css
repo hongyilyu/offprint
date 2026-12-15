@@ -158,10 +158,6 @@
         cursor: pointer;
     }
 
-    button:disabled {
-        cursor: default;
-    }
-
     /* The wordmark: lowercase Old Standard italic, thickened a little so its hairlines hold at this size, with
        a salmon second impression behind "off" that sits up and to the left so it reads as a misprint. */
     .wordmark {
