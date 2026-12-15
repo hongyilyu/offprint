@@ -241,7 +241,7 @@ fn is_attachment(link: &Link, feed_type: &FeedType) -> bool {
     matches!(feed_type, FeedType::JSON) && link.media_type.is_some()
 }
 
-/// Whether a file's address ends in an image's extension. feed-rs keeps no Media RSS `medium`, so this is
+/// Whether a file's path ends in one of these extensions. feed-rs keeps no Media RSS `medium`, so this is
 /// how a picture without a type is still known as one, and NetNewsWire shows an article's picture only when
 /// its type says it is one.
 fn is_image(url: &Url) -> bool {

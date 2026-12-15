@@ -69,7 +69,7 @@ fn atom_xhtml_keeps_escaped_markup_as_text() {
 }
 
 #[test]
-fn a_json_feed_holding_an_xhtml_construct_is_left_as_it_came() {
+fn a_json_feed_is_not_repaired_as_xml() {
     let body = r#"{"version":"https://jsonfeed.org/version/1.1","title":"J","items":[
         {"id":"1","content_html":"<summary type='xhtml'>Tom &amp; Jerry</summary>"}]}"#;
 
