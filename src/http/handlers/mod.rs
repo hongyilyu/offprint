@@ -22,6 +22,6 @@ fn folder_name(field: &str, raw: &str) -> laravel::Result<FolderName> {
     })
 }
 
-fn optional_folder_name(field: &str, raw: Option<&str>) -> laravel::Result<Option<FolderName>> {
-    raw.map(|name| folder_name(field, name)).transpose()
+fn optional_folder_name(raw: Option<&str>) -> laravel::Result<Option<FolderName>> {
+    raw.map(|name| folder_name("folder", name)).transpose()
 }

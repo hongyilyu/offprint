@@ -41,7 +41,6 @@ pub mod starred {
     }
 }
 
-/// One of the account's feeds.
 pub mod feeds {
     use super::*;
 
@@ -57,7 +56,6 @@ pub mod feeds {
     }
 }
 
-/// One of the account's folders, by name.
 pub mod folders {
     use super::*;
 
