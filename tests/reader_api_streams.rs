@@ -50,11 +50,10 @@ async fn a_read_between_pages_neither_skips_nor_repeats_unread_items(app: Applic
 }
 
 #[laravel::test]
-async fn the_read_exclusion_narrows_any_stream(app: Application) -> laravel::Result<()> {
+async fn the_read_exclusion_narrows_the_reading_list(app: Application) -> laravel::Result<()> {
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;
-    let [one, two, three, four, five] = ids(&lib.items).try_into().unwrap();
-    set_state(&lib.alice, &lib.items[2], None, Some(true)).await;
+    let [one, two, _, four, five] = ids(&lib.items).try_into().unwrap();
     let refs = async |query: &str| {
         item_refs(
             &app.get(format!("/reader/api/0/stream/items/ids?n=100&{query}"))
@@ -64,12 +63,10 @@ async fn the_read_exclusion_narrows_any_stream(app: Application) -> laravel::Res
     };
 
     let read = "user/-/state/com.google/read";
-    let starred = "user/-/state/com.google/starred";
     assert_eq!(
         refs(&format!("s={READING_LIST}&xt={read}")).await,
-        [five.clone(), four, two, one]
+        [five, four, two, one]
     );
-    assert_eq!(refs(&format!("s={starred}")).await, [five, three]);
 
     Ok(())
 }

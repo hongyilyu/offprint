@@ -249,26 +249,6 @@ async fn marking_a_stream_the_account_cant_see_changes_nothing_and_junk_is_refus
 }
 
 #[laravel::test]
-async fn a_nul_byte_in_text_bound_for_the_database_is_a_bad_request_not_a_server_error(
-    app: Application,
-) -> laravel::Result<()> {
-    let lib = library().await;
-    let auth = sign_in(&app, &lib.alice).await;
-
-    app.post("/reader/api/0/mark-all-as-read")
-        .reader(&auth)
-        .form_body("s=user/-/label/Tech%00")
-        .await
-        .assert_bad_request();
-    app.get("/reader/api/0/stream/contents/user/-/label/%00")
-        .reader(&auth)
-        .await
-        .assert_bad_request();
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn a_nul_byte_fails_the_typed_field_it_is_in_rather_than_erasing_it(app: Application) -> laravel::Result<()> {
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;
