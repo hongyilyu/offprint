@@ -2,17 +2,13 @@
 //! the shell apart from the scripts, styles and icon it loads (`dist/reader/`, served as assets), so the shell
 //! is only ever served as a page.
 
-use std::collections::HashMap;
-
 use laravel::inertia::{self, Props, RootPage, props};
 use laravel::prelude::*;
 use laravel::view::Html;
-use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::actions::feeds::Status;
-use crate::actions::{subscriptions, unread_counts};
+use crate::actions::library;
 use crate::models::User;
 
 pub struct HandleInertiaRequests;
@@ -43,12 +39,11 @@ impl inertia::Middleware for HandleInertiaRequests {
 
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
         let user: Option<User> = request.user().await?;
-        let user_id = user.as_ref().map(|user| user.id);
 
         Ok(props! {
-            user => user.map(|user| json!({ "email": user.email })),
-            if let Some(user_id) = user_id {
-                library => inertia::lazy(async move || library(user_id).await),
+            user => user.as_ref().map(|user| json!({ "email": user.email })),
+            if let Some(user) = user {
+                library => inertia::lazy(move || library::for_user(user.id)),
             }
         })
     }
@@ -60,63 +55,4 @@ impl inertia::Middleware for HandleInertiaRequests {
     fn error_page(&self) -> Option<&str> {
         Some("error")
     }
-}
-
-/// The account's feeds and folders, as the reader's sidebar lists them.
-#[derive(Serialize)]
-struct Library {
-    subscriptions: Vec<SubscriptionRow>,
-    folders: Vec<FolderRow>,
-}
-
-/// A subscription with its unread count, and where its feed's polling stands so the reader can say when a
-/// feed failed and when it's tried again.
-#[derive(Serialize)]
-struct SubscriptionRow {
-    feed_id: i64,
-    title: String,
-    url: String,
-    folder: Option<String>,
-    unread: i64,
-    status: Status,
-}
-
-/// One of the account's folders, empty ones included, by name.
-#[derive(Serialize)]
-struct FolderRow {
-    name: String,
-    unread: i64,
-}
-
-async fn library(user_id: i64) -> laravel::Result<Library> {
-    let counts = unread_counts::for_user(user_id).await?;
-    let unread: HashMap<i64, i64> = counts
-        .feeds
-        .into_iter()
-        .map(|(feed_id, count)| (feed_id, count.unread))
-        .collect();
-    let now = laravel::now().timestamp();
-
-    let subscriptions = subscriptions::list(user_id)
-        .await?
-        .into_iter()
-        .map(|listing| SubscriptionRow {
-            unread: unread.get(&listing.feed_id).copied().unwrap_or_default(),
-            status: Status::of(now, &listing),
-            feed_id: listing.feed_id,
-            title: listing.title,
-            url: listing.url,
-            folder: listing.folder,
-        })
-        .collect();
-    let folders = counts
-        .folders
-        .into_iter()
-        .map(|(name, count)| FolderRow {
-            name,
-            unread: count.unread,
-        })
-        .collect();
-
-    Ok(Library { subscriptions, folders })
 }
