@@ -84,7 +84,7 @@ export function Modal({
             ref={dialog}
             aria-labelledby={heading}
             onClose={onClose}
-            className="m-auto max-h-[calc(100dvh-2rem)] w-[min(34rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-rule bg-surface p-5 font-ui text-[14px] text-ink shadow-[0_16px_48px_rgb(0_0_0/0.22)] backdrop:bg-black/40"
+            className="m-auto max-h-[calc(100dvh-2rem)] w-[min(34rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-rule bg-surface p-5 font-ui text-[14px] text-ink shadow-[0_16px_48px_rgb(0_0_0/0.22)] backdrop:bg-[#0006]"
         >
             <div className="mb-4 flex items-start justify-between gap-4">
                 <h2 id={heading} className="text-[17px] leading-tight font-semibold wrap-anywhere">
