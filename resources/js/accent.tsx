@@ -9,23 +9,14 @@ const ACCENTS = [
 ];
 const STORAGE_KEY = 'offprint-accent';
 
-function storedAccent(): string {
-    const stored = window.localStorage.getItem(STORAGE_KEY);
-    return ACCENTS.find((accent) => accent.id === stored)?.id ?? ACCENTS[0].id;
-}
-
-function applyAccent(id: string) {
-    document.documentElement.dataset.theme = id;
-    window.localStorage.setItem(STORAGE_KEY, id);
-}
-
 /** Colour the page with the accent this browser last chose, before anything is drawn. */
 export function applyStoredAccent() {
-    document.documentElement.dataset.theme = storedAccent();
+    const stored = window.localStorage.getItem(STORAGE_KEY);
+    document.documentElement.dataset.theme = ACCENTS.find((accent) => accent.id === stored)?.id ?? ACCENTS[0].id;
 }
 
 export function AccentPicker() {
-    const [accent, setAccent] = useState(() => document.documentElement.dataset.theme ?? ACCENTS[0].id);
+    const [accent, setAccent] = useState(document.documentElement.dataset.theme);
 
     return (
         <div role="group" aria-label="Accent colour" className="flex items-center gap-0.5">
@@ -37,7 +28,8 @@ export function AccentPicker() {
                     aria-label={`${name} accent`}
                     aria-pressed={id === accent}
                     onClick={() => {
-                        applyAccent(id);
+                        document.documentElement.dataset.theme = id;
+                        window.localStorage.setItem(STORAGE_KEY, id);
                         setAccent(id);
                     }}
                     className={`grid size-6 place-items-center rounded-full ${
