@@ -18,7 +18,7 @@ pub async fn update(
     Params(entry_id): Params<i64>,
     Valid(input): Valid<EntryStateChange>,
 ) -> laravel::Result<Redirect> {
-    streams::summary(user.id, entry_id).await?.or_abort(404)?;
+    laravel::abort_unless(streams::has_entry(user.id, entry_id).await?, 404)?;
     let change = StateChange {
         read: input.read,
         starred: input.starred,

@@ -24,19 +24,17 @@ pub fn routes(route: &mut Router) {
         route.get("/app/feeds/{feed}", streams::show);
         route.get("/app/folders/{folder}", streams::show);
         route.delete("/app/session", sessions::destroy);
-    });
 
-    route.prefix("/app").middleware(Authenticate).group(|route| {
-        route.post("/subscriptions", subscriptions::store);
-        route.patch("/subscriptions/{feed}", subscriptions::update);
-        route.delete("/subscriptions/{feed}", subscriptions::destroy);
-        route.post("/subscriptions/{feed}/refresh", subscription_refreshes::store);
+        route.post("/app/subscriptions", subscriptions::store);
+        route.patch("/app/subscriptions/{feed}", subscriptions::update);
+        route.delete("/app/subscriptions/{feed}", subscriptions::destroy);
+        route.post("/app/subscriptions/{feed}/refresh", subscription_refreshes::store);
 
-        route.patch("/folders/{folder}", folders::update);
-        route.delete("/folders/{folder}", folders::destroy);
+        route.patch("/app/folders/{folder}", folders::update);
+        route.delete("/app/folders/{folder}", folders::destroy);
 
-        route.patch("/entries/{entry}/state", entry_states::update);
-        route.post("/stream-reads", stream_reads::store);
+        route.patch("/app/entries/{entry}/state", entry_states::update);
+        route.post("/app/stream-reads", stream_reads::store);
     });
 
     route.fallback(async || laravel::abort(404));

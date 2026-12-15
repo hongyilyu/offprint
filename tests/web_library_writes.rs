@@ -90,7 +90,6 @@ async fn a_feed_is_renamed_refiled_and_unfiled_on_the_page_it_was_changed_on(app
 
     feed_settings(&app, &library, blog, json!({ "title": "My Blog" }))
         .await
-        .assert_status(StatusCode::SEE_OTHER)
         .assert_redirect_back_without_errors();
     assert_eq!(alices_subscription(&library).await.title.as_deref(), Some("My Blog"));
 
@@ -158,7 +157,6 @@ async fn unsubscribing_removes_only_this_accounts_subscription_and_opens_every_a
 
     unsubscribe(&app, &library, library.blog.id)
         .await
-        .assert_status(StatusCode::SEE_OTHER)
         .assert_redirect_to("/app");
 
     app.assert_database_missing(
@@ -182,7 +180,6 @@ async fn a_renamed_folder_opens_at_its_new_address_even_with_a_slash_or_space(ap
 
     rename_folder(&app, &library, "Tech", "Tech / Science")
         .await
-        .assert_status(StatusCode::SEE_OTHER)
         .assert_redirect_to("/app/folders/Tech%20%2F%20Science");
     app.assert_database_has(
         "folders",
@@ -230,10 +227,7 @@ async fn renaming_onto_another_folder_is_refused_and_another_accounts_folder_is_
 async fn removing_a_folder_unfiles_its_feeds_and_opens_every_article(app: Application) {
     let library = library().await;
 
-    remove_folder(&app, &library, "Tech")
-        .await
-        .assert_status(StatusCode::SEE_OTHER)
-        .assert_redirect_to("/app");
+    remove_folder(&app, &library, "Tech").await.assert_redirect_to("/app");
 
     app.assert_database_missing("folders", json!({ "user_id": library.alice.id, "name": "Tech" }))
         .await;

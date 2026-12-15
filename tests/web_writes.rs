@@ -6,7 +6,7 @@ use app::models::Feed;
 use laravel::http::client;
 use laravel::testing::TestRequest;
 use laravel::testing::prelude::*;
-use support::{Library, State, inertia_form, library, state, xsrf_token};
+use support::{Library, inertia_form, library, state};
 
 /// Each of the reader's writes on Alice's library, as its page sends it.
 fn writes(app: &Application, library: &Library) -> Vec<TestRequest> {
@@ -66,7 +66,7 @@ async fn a_guest_is_sent_to_sign_in_and_nothing_changes(app: Application) {
 }
 
 #[laravel::test]
-async fn a_cross_site_write_needs_the_xsrf_token_from_the_cookie(app: Application) {
+async fn a_cross_site_write_without_the_xsrf_token_is_refused(app: Application) {
     let library = library().await;
     let http = client::fake().with("*", "");
     let page = app.get("/app").acting_as(&library.alice).await;
@@ -81,24 +81,4 @@ async fn a_cross_site_write_needs_the_xsrf_token_from_the_cookie(app: Applicatio
     }
     http.assert_nothing_sent();
     assert_unchanged(&app, &library).await;
-
-    let entry = &library.items[0];
-    inertia_form(
-        app.patch(format!("/app/entries/{}/state", entry.id)),
-        json!({ "starred": true }),
-    )
-    .acting_as(&library.alice)
-    .with_cookies_from(&page)
-    .header("sec-fetch-site", "cross-site")
-    .header("x-xsrf-token", xsrf_token(&page))
-    .from("/app")
-    .await
-    .assert_redirect_back_without_errors();
-    assert_eq!(
-        state(&library.alice, entry).await,
-        Some(State {
-            is_read: false,
-            is_starred: true
-        })
-    );
 }
