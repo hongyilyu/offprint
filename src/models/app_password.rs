@@ -13,7 +13,6 @@ pub struct AppPassword {
     #[serde(skip)]
     pub token_hash: String,
     pub created_at: Timestamp,
-    pub updated_at: Timestamp,
 
     #[belongs_to]
     pub user: BelongsTo<User>,

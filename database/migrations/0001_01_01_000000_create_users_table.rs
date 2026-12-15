@@ -7,7 +7,6 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.string("email").unique();
             table.string("password");
             table.remember_token();
-            table.timestamps();
         })
         .await?;
 
