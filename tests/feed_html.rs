@@ -46,6 +46,16 @@ fn feed_html_loses_scripts_handlers_frames_and_javascript_urls_and_gets_absolute
 }
 
 #[test]
+fn an_element_keeps_no_attribute_that_could_restyle_the_readers_page() {
+    assert_eq!(
+        cleaned(
+            r#"<p style="position:fixed;inset:0" class="fixed inset-0" id="app">Hello <b style="color:red">world</b></p>"#
+        ),
+        "<p>Hello <b>world</b></p>"
+    );
+}
+
+#[test]
 fn an_embedded_frame_becomes_a_link_to_what_it_showed() {
     let link = |href: &str| format!(r#"<a href="{href}" rel="noopener noreferrer nofollow">{href}</a>"#);
 

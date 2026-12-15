@@ -93,7 +93,10 @@ async fn follow(mut url: Url, validators: &Validators) -> Result<Fetched, Failur
         }
         if status.is_redirection()
             && redirects < MAX_REDIRECTS
-            && let Some(next) = response.header("location").and_then(|location| url.join(location).ok())
+            && let Some(next) = response
+                .headers()
+                .get("location")
+                .and_then(|location| redirect_target(&url, location.as_bytes()))
         {
             url = next;
             redirects += 1;
@@ -115,6 +118,12 @@ async fn follow(mut url: Url, validators: &Validators) -> Result<Fetched, Failur
             validators,
         });
     }
+}
+
+/// Where a `Location` sends a request for `url`. Some publishers send a path's non-ASCII characters
+/// as UTF-8 rather than percent-encoded, so it's read as UTF-8, and the joined URL encodes them.
+pub fn redirect_target(url: &Url, location: &[u8]) -> Option<Url> {
+    url.join(std::str::from_utf8(location).ok()?).ok()
 }
 
 async fn read_capped(response: client::StreamedResponse) -> Result<Vec<u8>, Failure> {

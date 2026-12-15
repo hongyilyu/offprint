@@ -344,9 +344,18 @@ async fn a_304_moves_only_the_schedule(app: Application) -> laravel::Result<()> 
     let http = client::fake().with(
         "blog.example.org/*",
         client::sequence()
-            .push(client::response().header("etag", "\"v1\"").body(fixture("rss2.xml")))
+            .push(
+                client::response()
+                    .header("etag", "\"v1\"")
+                    .header("last-modified", "Tue, 10 Nov 2026 10:00:00 GMT")
+                    .body(fixture("rss2.xml")),
+            )
             .push(|request: &Request| {
                 assert_eq!(request.header("if-none-match"), Some("\"v1\""));
+                assert_eq!(
+                    request.header("if-modified-since"),
+                    Some("Tue, 10 Nov 2026 10:00:00 GMT")
+                );
                 client::response().status(304).header("etag", "\"v2\"")
             }),
     );
