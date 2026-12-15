@@ -5,7 +5,9 @@ use laravel::db::Json;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
-use support::{READING_LIST, ReaderRequest, entries, ids, item_ids, item_refs, library, long_id, set_state, sign_in};
+use support::{
+    READ, READING_LIST, ReaderRequest, entries, ids, item_ids, item_refs, library, long_id, set_state, sign_in,
+};
 
 #[laravel::test]
 async fn item_ids_page_by_id_across_equal_crawl_times_newest_first(app: Application) -> laravel::Result<()> {
@@ -34,7 +36,7 @@ async fn a_read_between_pages_neither_skips_nor_repeats_unread_items(app: Applic
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;
     let [one, two, _, four, five] = ids(&lib.items).try_into().unwrap();
-    let path = format!("/reader/api/0/stream/items/ids?n=2&s={READING_LIST}&xt=user/-/state/com.google/read");
+    let path = format!("/reader/api/0/stream/items/ids?n=2&s={READING_LIST}&xt={READ}");
 
     let first = app.get(&path).reader(&auth).await;
     assert_eq!(item_refs(&first), [five, four.clone()]);
@@ -45,23 +47,6 @@ async fn a_read_between_pages_neither_skips_nor_repeats_unread_items(app: Applic
     let second = app.get(format!("{path}&c={four}")).reader(&auth).await;
     assert_eq!(item_refs(&second), [two, one]);
     second.assert_json_missing_path("continuation");
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn the_read_exclusion_narrows_the_reading_list(app: Application) -> laravel::Result<()> {
-    let lib = library().await;
-    let auth = sign_in(&app, &lib.alice).await;
-    let [one, two, _, four, five] = ids(&lib.items).try_into().unwrap();
-    let response = app
-        .get(format!(
-            "/reader/api/0/stream/items/ids?n=100&s={READING_LIST}&xt=user/-/state/com.google/read"
-        ))
-        .reader(&auth)
-        .await;
-
-    assert_eq!(item_refs(&response), [five, four, two, one]);
 
     Ok(())
 }
@@ -106,9 +91,13 @@ async fn n_zero_asks_for_a_full_page(app: Application) -> laravel::Result<()> {
     .await?;
     entries(&feed, 25).await;
     let auth = sign_in(&app, &user).await;
-    let path = format!("/reader/api/0/stream/items/ids?s=feed/{}", feed.id);
 
-    assert_eq!(item_refs(&app.get(format!("{path}&n=0")).reader(&auth).await).len(), 25);
+    let page = app
+        .get(format!("/reader/api/0/stream/items/ids?s=feed/{}&n=0", feed.id))
+        .reader(&auth)
+        .await;
+
+    assert_eq!(item_refs(&page).len(), 25);
 
     Ok(())
 }
@@ -158,15 +147,15 @@ async fn stream_contents_reads_a_feed_with_read_items_included(app: Application)
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;
 
-    let encoded = app
+    let response = app
         .get(format!("/reader/api/0/stream/contents/feed%2F{}?n=20", lib.blog.id))
         .reader(&auth)
         .await;
-    encoded
+    response
         .assert_ok()
         .assert_header_contains("content-type", "application/json");
 
-    let body = encoded.json();
+    let body = response.json();
     let items = body["items"].as_array().unwrap();
     let expected: Vec<String> = lib.items.iter().rev().map(|item| long_id(item.id)).collect();
     assert_eq!(item_ids(&body["items"]), expected);

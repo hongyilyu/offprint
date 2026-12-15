@@ -5,7 +5,8 @@ use laravel::prelude::*;
 /// The most item IDs one edit-tag request may name. NetNewsWire sends at most 1,000.
 pub const MAX_ITEM_IDS: usize = 1_000;
 
-/// The form fields a request may send, leaving room for control fields beside the item IDs.
+/// The form fields a request may send, leaving room for control fields beside the item IDs. The framework
+/// refuses a form body that holds more; [`Form::of`] reads no more from any other body or from the query.
 pub const MAX_FORM_FIELDS: usize = 2 * MAX_ITEM_IDS;
 
 /// The request's form fields in the order sent, body first, with repeated keys kept.
@@ -16,6 +17,7 @@ impl Form {
         let query = request.uri().query().unwrap_or_default().as_bytes();
         let mut form = Self::body(request);
         form.0.extend(pairs(query));
+        form.0.truncate(MAX_FORM_FIELDS);
 
         form
     }

@@ -75,17 +75,19 @@ pub fn state_change<'a>(added: impl Iterator<Item = &'a str>, removed: impl Iter
     })
 }
 
-/// The page a stream request asks for with `n`, `ot` and `c`. No `n`, or `n=0` as Newsboat may send, asks
-/// for a full page.
+/// The page a stream request asks for with `n`, `ot` and `c`. An `n` from 1 to 1,000 sets the page's size.
+/// No `n`, or any other, such as the `n=0` Newsboat may send, asks for a full page.
 pub fn window(form: &Form) -> Window {
-    let limit = form.first("n").and_then(|n| n.parse().ok()).filter(|&n| n > 0);
-
     Window {
         since: form
             .first("ot")
             .and_then(|ot| Timestamp::from_second(ot.parse().ok()?).ok()),
         after: form.first("c").and_then(|c| c.parse().ok()),
-        limit: limit.unwrap_or(MAX_PAGE).min(MAX_PAGE),
+        limit: form
+            .first("n")
+            .and_then(|n| n.parse().ok())
+            .filter(|n| (1..=MAX_PAGE).contains(n))
+            .unwrap_or(MAX_PAGE),
     }
 }
 

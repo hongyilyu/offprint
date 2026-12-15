@@ -8,6 +8,8 @@ use crate::http::handlers::reader_api::{
     subscription_imports, subscriptions, tags, tokens,
 };
 
+/// The reads NetNewsWire also sends as a POST, with no token, after its re-login fails. It signs in again
+/// only when one answers 401.
 const GET_OR_POST: &[Method] = &[Method::GET, Method::POST];
 
 pub fn routes(route: &mut Router) {

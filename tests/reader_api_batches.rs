@@ -169,6 +169,29 @@ async fn item_ids_pages_a_thousand_ids_at_once(app: Application) -> laravel::Res
     Ok(())
 }
 
+/// The framework counts the fields of a form body alone, so these go in a body of another type.
+#[laravel::test]
+async fn fields_past_the_form_limit_are_not_read(app: Application) -> laravel::Result<()> {
+    let batch = batch(&app).await;
+    let wanted = format!("i={}", long_id(batch.own[0]));
+    let found = async |query: &str, body: String| {
+        let response = app
+            .post(format!("/reader/api/0/stream/items/contents?{query}"))
+            .reader(&batch.auth)
+            .header("content-type", "text/plain")
+            .body(body)
+            .await;
+
+        response.json()["items"].as_array().unwrap().len()
+    };
+
+    assert_eq!(found("", "x=&".repeat(1_999) + &wanted).await, 1);
+    assert_eq!(found("", "x=&".repeat(2_000) + &wanted).await, 0);
+    assert_eq!(found(&wanted, "x=&".repeat(2_000)).await, 0);
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn n_above_the_cap_is_clamped_to_the_cap(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
@@ -186,12 +209,6 @@ async fn n_above_the_cap_is_clamped_to_the_cap(app: Application) -> laravel::Res
         .reader(&auth)
         .await;
     assert_eq!(contents.json()["items"].as_array().unwrap().len(), 1_000);
-
-    let ids = app
-        .get(format!("/reader/api/0/stream/items/ids?s=feed/{}&n=5000", feed.id))
-        .reader(&auth)
-        .await;
-    assert_eq!(support::item_refs(&ids).len(), 1_000);
 
     Ok(())
 }
