@@ -87,7 +87,8 @@ pub async fn add(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> la
 }
 
 /// Subscribe the account to the feed at `url`, sharing the feed's row with every other account that
-/// subscribes to the same URL, and file the subscription in `folder`, as `subscribe_to` does.
+/// subscribes to the same URL, and file the subscription in `folder`, as `subscribe_to` does. It fetches
+/// nothing, for an import of many feeds.
 pub async fn subscribe(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> laravel::Result<()> {
     let (feed_id, _) = shared_feed(url.as_str()).await?;
 

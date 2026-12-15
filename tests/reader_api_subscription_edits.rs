@@ -231,6 +231,14 @@ async fn quickadd_refuses_urls_that_are_not_public_web_feeds(app: Application) -
     app.assert_database_empty("feeds").await;
     app.assert_database_empty("subscriptions").await;
 
+    let _parser = parser();
+    let _http = client::fake().with("blog.example.org/*", "<!doctype html><html><body>A blog</body></html>");
+    let page = client
+        .post("subscription/quickadd", "quickadd=https:%2F%2Fblog.example.org%2F")
+        .await;
+    assert_bad_request(&page, "a page that isn't a feed");
+    app.assert_database_empty("subscriptions").await;
+
     let missing = client.post("subscription/quickadd", "").await;
     assert_bad_request(&missing, "quickadd without a URL");
 

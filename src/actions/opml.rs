@@ -125,8 +125,10 @@ fn attribute(attributes: &[Attribute<'_>], name: &str, decoder: Decoder) -> Opti
     Some(value.into_owned())
 }
 
-/// Subscribe the account to each listed feed, filed in its folder, each in a transaction of its own.
-/// The feeds it adds are fetched by the polling tick, not while the importer waits.
+/// Subscribe the account to each listed feed, filed in its folder, each in a transaction of its own, so
+/// a feed the database refuses, as it does a URL or a folder name holding a NUL, ends the import with the
+/// feeds before it subscribed. The feeds it adds are fetched by the polling tick, not while the importer
+/// waits.
 pub async fn import(user_id: i64, feeds: &[Listed]) -> laravel::Result<()> {
     for feed in feeds {
         subscriptions::subscribe(user_id, &feed.url, feed.folder.as_ref()).await?;
