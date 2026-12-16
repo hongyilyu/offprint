@@ -8,7 +8,7 @@ use laravel::view::Html;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::actions::library;
+use crate::actions::{app_passwords, library};
 use crate::models::User;
 
 pub struct HandleInertiaRequests;
@@ -39,11 +39,13 @@ impl inertia::Middleware for HandleInertiaRequests {
 
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
         let user: Option<User> = request.user().await?;
+        let user_id = user.as_ref().map(|user| user.id);
 
         Ok(props! {
             user => user.as_ref().map(|user| json!({ "id": user.id, "email": user.email })),
-            if let Some(user) = user {
-                library => inertia::lazy(move || library::for_user(user.id)),
+            if let Some(user_id) = user_id {
+                library => inertia::lazy(move || library::for_user(user_id)),
+                app_passwords => inertia::optional(move || app_passwords::list(user_id)),
             }
         })
     }

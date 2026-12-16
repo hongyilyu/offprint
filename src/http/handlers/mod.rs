@@ -1,3 +1,4 @@
+pub mod app_passwords;
 pub mod entry_states;
 pub mod folders;
 pub mod reader_api;
