@@ -9,9 +9,9 @@ pub async fn parse_feed(console: &mut Console) -> u8 {
     serve(console, &child::PARSER)
 }
 
-/// Re-encode one fetched image from standard input as offprint's own small PNG on standard output,
-/// within memory and CPU limits this process sets itself. The server runs it as a child for each image
-/// it fetches as a feed's icon.
+/// Re-encode one fetched image as offprint's own small PNG, or read the icon links one fetched site page
+/// declares, from standard input to standard output, within memory and CPU limits this process sets
+/// itself. The server runs it as a child for each image and page it fetches to find a feed's icon.
 #[command("feeds:icon", hide = true)]
 pub async fn read_icon(console: &mut Console) -> u8 {
     serve(console, &child::ICON_READER)

@@ -505,11 +505,11 @@ pub fn waiting_child(command: &str) -> Child {
         .unwrap()
 }
 
-/// The `/proc/<pid>/limits` of the real binary's `command` waiting for its input, read once it lists
-/// every `expected` soft and hard value, or after 10 s, and how much more data than it maps then its
-/// data limit lets it map. What a child maps at its start grows with the host's CPUs, so only the
-/// difference says what budget it gave itself.
-pub fn limits_of(command: &str, expected: &[(&str, [&str; 2])]) -> (String, u64) {
+/// Asserts that the real binary's `command`, waiting for its input, lists every `expected` soft and hard
+/// limit within 10 s, and that its data limit then lets it map `budget` bytes more than it maps, within
+/// 1 MiB. What a child maps at its start grows with the host's CPUs, so only that difference says what
+/// budget it gave itself.
+pub fn assert_limits(command: &str, expected: &[(&str, [&str; 2])], budget: u64) {
     let child = waiting_child(command);
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut limits = String::new();
@@ -517,12 +517,25 @@ pub fn limits_of(command: &str, expected: &[(&str, [&str; 2])]) -> (String, u64)
         limits = std::fs::read_to_string(format!("/proc/{}/limits", child.id())).unwrap_or_default();
         std::thread::sleep(Duration::from_millis(10));
     }
-    let mapped = status_bytes(child.id(), "VmData").unwrap_or_default();
+    let mapped = status_bytes(child.id(), "VmData");
     stop(child);
-    let data = limit(&limits, "Max data size");
-    assert_eq!(data[0], data[1], "{limits}");
 
-    (limits, data[0].parse::<u64>().unwrap().saturating_sub(mapped))
+    for (name, values) in expected {
+        assert_eq!(limit(&limits, name), values, "{limits}");
+    }
+    let data = limit(&limits, "Max data size");
+    let (Some(mapped), [soft, hard]) = (mapped, data.as_slice()) else {
+        panic!("{command} lists no data limit or no VmData: {limits}");
+    };
+    assert_eq!(soft, hard, "{limits}");
+    let Ok(allowed) = soft.parse::<u64>() else {
+        panic!("{command} set no data limit: {limits}");
+    };
+    let more = allowed.saturating_sub(mapped);
+    assert!(
+        more.abs_diff(budget) <= 1 << 20,
+        "{command} may map {more} bytes more than it maps once started, not {budget}: {limits}"
+    );
 }
 
 /// An opaque image whose every pixel differs from its neighbours, so a resampled copy can't pass for it.
@@ -620,6 +633,13 @@ pub fn png_declaring(side: u32, idat: &[u8]) -> Vec<u8> {
         png_chunk(b"IEND", &[]),
     ]
     .concat()
+}
+
+/// A PNG of a fully transparent RGBA image `side` px square, as runs of zeros.
+pub fn blank_png(side: u32) -> Vec<u8> {
+    let side_bytes = side as usize;
+
+    png_declaring(side, &zlib_zeros((1 + side_bytes * 4) * side_bytes))
 }
 
 /// A zlib stream of `len` zero bytes, compressed about 160 to 1 with deflate's fixed codes: a zero,
