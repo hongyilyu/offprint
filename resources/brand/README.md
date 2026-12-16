@@ -13,6 +13,7 @@ The word *offprint* in Old Standard Italic. The letters *off* carry a second imp
 | `offprint-icon.svg` | App icon. Use at 64px and above. |
 | `offprint-icon-48.svg`, `-32.svg`, `-16.svg` | Icon cuts for those pixel sizes. The 16px cut reduces the mark to two f's. |
 | `public/favicon.ico` | The 16, 32 and 48px icon cuts in one file. |
+| `public/apple-touch-icon.png` | The app icon at 180px with square corners, for home screens and apps that round the corners themselves. |
 
 ## Colours
 

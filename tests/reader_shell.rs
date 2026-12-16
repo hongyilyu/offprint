@@ -124,6 +124,26 @@ async fn the_document_loads_its_script_stylesheet_and_icon_from_the_embedded_bui
 }
 
 #[laravel::test]
+async fn the_root_offers_a_guest_a_180px_png_touch_icon(app: Application) {
+    let document = app.get("/").await.text();
+    let href = attribute_after(&document, "<link rel=\"apple-touch-icon\" href=\"");
+    assert!(href.starts_with("/vendor/reader/assets/"), "{href}");
+
+    let icon = app.get(href).await;
+    icon.assert_ok().assert_header("content-type", "image/png");
+
+    // TestResponse gives its body only as lossy text, which turns the IHDR's size bytes into U+FFFD, so the
+    // size is read from the shipped file the served text matches.
+    let png = include_bytes!("../public/apple-touch-icon.png");
+    assert_eq!(
+        icon.text(),
+        String::from_utf8_lossy(png),
+        "{href} serves the shipped icon"
+    );
+    assert_eq!(png_size(png), (180, 180));
+}
+
+#[laravel::test]
 async fn the_shell_is_served_only_as_a_page(app: Application) {
     for path in [
         "/vendor/reader/index.html",
@@ -176,4 +196,15 @@ fn attribute_after<'a>(html: &'a str, prefix: &str) -> &'a str {
         + prefix.len();
 
     &html[start..start + html[start..].find('"').unwrap()]
+}
+
+/// The width and height a PNG's IHDR chunk declares.
+fn png_size(png: &[u8]) -> (u32, u32) {
+    assert!(
+        png.starts_with(b"\x89PNG\r\n\x1a\n") && &png[12..16] == b"IHDR",
+        "the shipped icon is a PNG"
+    );
+    let number = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+
+    (number(16), number(20))
 }
