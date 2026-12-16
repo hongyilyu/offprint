@@ -356,7 +356,10 @@ async fn a_304_moves_only_the_schedule(app: Application) -> laravel::Result<()> 
                     request.header("if-modified-since"),
                     Some("Tue, 10 Nov 2026 10:00:00 GMT")
                 );
-                client::response().status(304).header("etag", "\"v2\"")
+                client::response()
+                    .status(304)
+                    .header("etag", "\"v2\"")
+                    .header("location", "https://elsewhere.example.org/feed.xml")
             }),
     );
 
