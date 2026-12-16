@@ -178,8 +178,8 @@ async fn shared_feed(url: &str) -> laravel::Result<(i64, bool)> {
     let now = laravel::now().timestamp();
 
     let inserted = db::query!(
-        "INSERT INTO feeds (url, title, next_fetch_at)
-         VALUES ({url}, {url}, {now})
+        "INSERT INTO feeds (url, title, next_fetch_at, icon_due_at)
+         VALUES ({url}, {url}, {now}, {now})
          ON CONFLICT (url) DO NOTHING
          RETURNING id"
     )

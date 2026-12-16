@@ -1,5 +1,6 @@
 use laravel::db;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
+use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +19,11 @@ pub struct Feed {
     pub failure_count: i32,
     pub last_error: Option<String>,
     pub failure_kind: Option<FailureKind>,
+    #[default]
+    pub icon_key: Uuid,
+    pub declared_icon: Option<String>,
+    #[default]
+    pub icon_due_at: Timestamp,
 }
 
 impl Feed {
