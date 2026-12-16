@@ -493,3 +493,151 @@ fn a_feeds_site_url_is_kept_up_to_2048_bytes() {
         );
     }
 }
+
+#[test]
+fn an_rss_image_is_the_declared_icon_unless_its_size_is_far_from_square() {
+    let icon = |image: &str| {
+        let body = format!(
+            r#"<rss version="2.0"><channel><title>I</title><link>https://site.example.org/</link>{image}<item><guid>1</guid></item></channel></rss>"#
+        );
+        parsed_body(&body, "https://feeds.example.org/blog/rss").icon
+    };
+    let wordpress = "https://site.example.org/wp-content/uploads/2026/01/cropped-icon-32x32.png";
+
+    assert_eq!(
+        icon(&format!(
+            "<image><url>{wordpress}</url><title>I</title><link>https://site.example.org</link><width>32</width><height>32</height></image>"
+        ))
+        .as_deref(),
+        Some(wordpress)
+    );
+    assert_eq!(
+        icon("<image><url>https://site.example.org/favicon.png</url><title>I</title><link>https://site.example.org/</link></image>")
+            .as_deref(),
+        Some("https://site.example.org/favicon.png"),
+        "Ghost gives no size"
+    );
+    assert_eq!(
+        icon("<image><url>icon.png</url></image>").as_deref(),
+        Some("https://feeds.example.org/blog/icon.png")
+    );
+    assert_eq!(
+        icon("<image><url>https://site.example.org/badge.gif</url><width>88</width><height>31</height></image>"),
+        None
+    );
+    let sized = "https://site.example.org/sized.png";
+    for (width, height, kept) in [(48, 32, true), (32, 49, false)] {
+        assert_eq!(
+            icon(&format!(
+                "<image><url>{sized}</url><width>{width}</width><height>{height}</height></image>"
+            ))
+            .as_deref(),
+            kept.then_some(sized),
+            "{width}x{height}"
+        );
+    }
+}
+
+#[test]
+fn an_atom_feed_declares_its_icon_against_xml_base_and_never_its_logo() {
+    let icon = |elements: &str| {
+        let body = format!(
+            r#"<feed xmlns="http://www.w3.org/2005/Atom" xml:base="/blog/"><title>A</title>{elements}<entry><id>1</id><title>One</title><updated>2026-11-10T18:00:00Z</updated></entry></feed>"#
+        );
+        parsed_body(&body, "https://atom.example.org/feeds/atom.xml").icon
+    };
+
+    assert_eq!(
+        icon("<logo>art/logo.png</logo><icon>art/icon.png</icon>").as_deref(),
+        Some("https://atom.example.org/blog/art/icon.png")
+    );
+    assert_eq!(icon("<logo>art/logo.png</logo>"), None);
+}
+
+#[test]
+fn a_json_feed_declares_its_favicon_else_its_icon_against_the_feed_url() {
+    let icon = |fields: &str| {
+        let body = format!(
+            r#"{{"version":"https://jsonfeed.org/version/1.1","title":"J","home_page_url":"https://site.example.org/",{fields}"items":[]}}"#
+        );
+        parsed_body(&body, "https://json.example.org/feeds/feed.json").icon
+    };
+
+    assert_eq!(
+        icon(r#""icon":"https://json.example.org/icon-512.png","favicon":"favicon-64.png","#).as_deref(),
+        Some("https://json.example.org/feeds/favicon-64.png")
+    );
+    assert_eq!(
+        icon(r#""icon":"icon-512.png","#).as_deref(),
+        Some("https://json.example.org/feeds/icon-512.png")
+    );
+    assert_eq!(icon(""), None);
+}
+
+#[test]
+fn a_podcast_without_an_rss_image_declares_its_itunes_image() {
+    let body = r#"<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>Cast</title>
+        <itunes:image href="https://cast.example.org/artwork.jpg"/><item><guid>1</guid></item></channel></rss>"#;
+
+    assert_eq!(
+        parsed_body(body, "https://cast.example.org/rss").icon.as_deref(),
+        Some("https://cast.example.org/artwork.jpg")
+    );
+}
+
+#[test]
+fn a_declared_icon_must_be_a_web_url_of_up_to_2048_bytes() {
+    let json = |fields: &str| {
+        let body = format!(r#"{{"version":"https://jsonfeed.org/version/1.1","title":"J",{fields}"items":[]}}"#);
+        parsed_body(&body, "https://json.example.org/feed.json").icon
+    };
+    let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title><icon>data:image/png;base64,iVBORw0KGgo=</icon></feed>"#;
+    let rss = r#"<rss version="2.0"><channel><title>R</title><image><url>javascript:alert(1)</url></image><item><guid>1</guid></item></channel></rss>"#;
+
+    assert_eq!(parsed_body(atom, "https://atom.example.org/feed.atom").icon, None);
+    assert_eq!(parsed_body(rss, "https://rss.example.org/rss").icon, None);
+    let prefix = "https://icons.example.org/";
+    for (length, kept) in [(Feed::MAX_URL_BYTES, true), (Feed::MAX_URL_BYTES + 1, false)] {
+        let favicon = format!("{prefix}{}", "a".repeat(length - prefix.len()));
+
+        assert_eq!(
+            json(&format!(r#""favicon":"{favicon}","#)),
+            kept.then_some(favicon),
+            "{length} bytes"
+        );
+    }
+    assert_eq!(
+        json(r#""favicon":"data:image/png;base64,iVBORw0KGgo=","icon":"https://json.example.org/icon.png","#)
+            .as_deref(),
+        Some("https://json.example.org/icon.png"),
+        "an unusable favicon gives way to the icon"
+    );
+}
+
+#[test]
+fn a_blank_or_fragment_only_declared_icon_is_not_the_feed_itself() {
+    let json = |favicon: &str| {
+        format!(
+            r#"{{"version":"https://jsonfeed.org/version/1.1","title":"J","favicon":"{favicon}","icon":"https://json.example.org/icon.png","items":[]}}"#
+        )
+    };
+    let podcast = r#"<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>Cast</title><itunes:image href=""/><item><guid>1</guid></item></channel></rss>"#;
+    let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title><icon> </icon></feed>"#;
+
+    for (favicon, feed_url) in [
+        ("", "https://json.example.org/feed.json"),
+        ("", "https://json.example.org/feed.json#reader"),
+        ("#top", "https://json.example.org/feed.json"),
+    ] {
+        assert_eq!(
+            parsed_body(&json(favicon), feed_url).icon.as_deref(),
+            Some("https://json.example.org/icon.png"),
+            "favicon {favicon:?} of {feed_url}"
+        );
+    }
+    assert_eq!(parsed_body(podcast, "https://cast.example.org/rss#reader").icon, None);
+    assert_eq!(
+        parsed_body(atom, "https://atom.example.org/feed.atom#reader").icon,
+        None
+    );
+}

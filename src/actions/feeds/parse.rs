@@ -9,7 +9,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use url::Url;
+use url::{Position, Url};
 
 use super::html::{decoded, sanitize};
 use super::repair;
@@ -23,6 +23,8 @@ const MAX_ENTRY_BYTES: usize = 1024 * 1024;
 pub struct ParsedFeed {
     pub title: Option<String>,
     pub site_url: Option<String>,
+    /// The absolute http(s) URL of the icon the feed declares for itself.
+    pub icon: Option<String>,
     /// Oldest first, so storing them in order gives newer entries higher ids.
     pub entries: Vec<ParsedEntry>,
 }
@@ -63,6 +65,7 @@ pub fn parse(body: &[u8], fetched_from: &Url, now: Timestamp) -> Result<ParsedFe
 
     let site_url = page_link(&feed.links, fetched_from).filter(|url| url.as_str().len() <= Feed::MAX_URL_BYTES);
     let site = site_url.clone().unwrap_or_else(|| fetched_from.clone());
+    let icon = declared_icon(&feed, fetched_from);
 
     let source = Source {
         fetched_from,
@@ -94,6 +97,7 @@ pub fn parse(body: &[u8], fetched_from: &Url, now: Timestamp) -> Result<ParsedFe
             .map(|title| plain_text(&title, rss))
             .filter(|title| !title.is_empty() && title.chars().count() <= Subscription::MAX_TITLE_CHARS),
         site_url: site_url.map(String::from),
+        icon,
         entries,
     })
 }
@@ -112,6 +116,36 @@ fn read(body: &[u8], base: &Url) -> Result<model::Feed, NotAFeed> {
         .build()
         .parse(body)
         .map_err(|error| NotAFeed(format!("the response isn't a feed: {error}")))
+}
+
+/// The icon a feed declares: Atom `<icon>` or JSON Feed `favicon`, else a logo whose declared width and
+/// height, when it gives both, are near square (JSON Feed `icon`, RSS `<image>`, `itunes:image`). An Atom
+/// `<logo>` is never one, since RFC 4287 gives it a 2:1 shape. feed-rs resolves an Atom URL against
+/// `xml:base` and leaves the others as written. A blank or fragment-only URL resolves to the feed itself,
+/// which is never its icon.
+fn declared_icon(feed: &model::Feed, fetched_from: &Url) -> Option<String> {
+    let logo = feed
+        .logo
+        .as_ref()
+        .filter(|logo| !matches!(feed.feed_type, FeedType::Atom) && near_square(logo));
+
+    feed.icon
+        .iter()
+        .chain(logo)
+        .filter_map(|image| web_url(&image.uri, fetched_from))
+        .find(|url| {
+            url[..Position::AfterQuery] != fetched_from[..Position::AfterQuery]
+                && url.as_str().len() <= Feed::MAX_URL_BYTES
+        })
+        .map(String::from)
+}
+
+/// Whether an image's declared width and height, when it gives both, are within 1.5:1.
+fn near_square(image: &model::Image) -> bool {
+    match (image.width, image.height) {
+        (Some(width), Some(height)) => 2 * width.max(height) <= 3 * width.min(height),
+        _ => true,
+    }
 }
 
 /// What every entry of one parsed document is read against.
