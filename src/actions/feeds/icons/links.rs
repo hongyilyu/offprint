@@ -1,6 +1,5 @@
 //! The icons a site page links to with `<link>`, ranked by how well each would fill a 64 px icon.
 
-use ammonia::UrlRelative;
 use url::Url;
 
 use crate::actions::feeds::html::{attribute, decoded};
@@ -21,8 +20,7 @@ pub fn page_icons(html: &str, base: &Url) -> Vec<Url> {
     let mut cleaner = ammonia::Builder::empty();
     cleaner
         .add_tags(["link"])
-        .add_tag_attributes("link", ["rel", "href", "sizes", "type", "media"])
-        .url_relative(UrlRelative::RewriteWithBase(base.clone()));
+        .add_tag_attributes("link", ["rel", "href", "sizes", "type", "media"]);
     let cleaned = cleaner.clean(html).to_string();
 
     // In what the cleaner writes, `<link ` only ever starts a link, and a `>` in an attribute value is
