@@ -4,9 +4,9 @@ use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use app::actions::feeds::parse::ParsedEntry;
 use app::actions::feeds::{backoff, child, parse};
@@ -451,9 +451,9 @@ fn limit(limits: &str, name: &str) -> Vec<String> {
         })
 }
 
-#[test]
-fn the_parser_child_limits_its_cpu_time_and_memory_and_dumps_no_core_before_it_reads_a_body() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_offprint"))
+/// The real binary's `feeds:parse`, started as the poller starts it, waiting for its input.
+fn waiting_parser() -> Child {
+    Command::new(env!("CARGO_BIN_EXE_offprint"))
         .arg("feeds:parse")
         .current_dir("/")
         .env_clear()
@@ -462,24 +462,68 @@ fn the_parser_child_limits_its_cpu_time_and_memory_and_dumps_no_core_before_it_r
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    let mut limits = String::new();
-    while std::time::Instant::now() < deadline && limit(&limits, "Max cpu time")[..] != ["10", "11"] {
-        limits = std::fs::read_to_string(format!("/proc/{}/limits", child.id())).unwrap_or_default();
-        std::thread::sleep(Duration::from_millis(10));
-    }
+        .unwrap()
+}
+
+fn stop(mut child: Child) {
     drop(child.stdin.take());
     let _ = child.kill();
     child.wait().unwrap();
+}
 
-    assert_eq!(limit(&limits, "Max cpu time"), ["10", "11"], "{limits}");
-    assert_eq!(limit(&limits, "Max core file size"), ["0", "0"], "{limits}");
+#[test]
+fn the_parser_child_limits_its_cpu_time_memory_and_descriptors_and_dumps_no_core_before_it_reads_a_body() {
+    let child = waiting_parser();
+    let expected = [
+        ("Max cpu time", ["10", "11"]),
+        ("Max core file size", ["0", "0"]),
+        ("Max open files", ["0", "0"]),
+    ];
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut limits = String::new();
+    while Instant::now() < deadline && !expected.iter().all(|(name, values)| limit(&limits, name) == values) {
+        limits = std::fs::read_to_string(format!("/proc/{}/limits", child.id())).unwrap_or_default();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    stop(child);
+
+    for (name, values) in expected {
+        assert_eq!(limit(&limits, name), values, "{limits}");
+    }
     let data = limit(&limits, "Max data size");
     let bytes: u64 = data[0].parse().unwrap();
     assert!(
         data[0] == data[1] && (256 << 20..512 << 20).contains(&bytes),
         "a child maps what it maps once started plus 256 MiB: {limits}"
+    );
+}
+
+#[test]
+fn another_process_of_its_user_cant_read_a_parser_childs_environment_or_descriptors() {
+    // Root may read any process's /proc entries.
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let child = waiting_parser();
+    let environ = format!("/proc/{}/environ", child.id());
+    let denied =
+        |read: &io::Result<Vec<u8>>| matches!(read, Err(error) if error.kind() == io::ErrorKind::PermissionDenied);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut read = std::fs::read(&environ);
+    while Instant::now() < deadline && !denied(&read) {
+        std::thread::sleep(Duration::from_millis(10));
+        read = std::fs::read(&environ);
+    }
+    let descriptor = std::fs::read_link(format!("/proc/{}/fd/0", child.id()));
+    stop(child);
+
+    assert_eq!(
+        read.err().map(|error| error.kind()),
+        Some(io::ErrorKind::PermissionDenied)
+    );
+    assert_eq!(
+        descriptor.err().map(|error| error.kind()),
+        Some(io::ErrorKind::PermissionDenied)
     );
 }
 
@@ -538,7 +582,11 @@ async fn an_ordinary_large_feed_parses_through_the_real_child_unchanged(app: App
         "{:?}",
         String::from_utf8_lossy(&runs[0].errors)
     );
-    assert!(runs[0].peak_rss_bytes < CHILD_PEAK_BOUND);
+    let peak = runs[0].peak_rss_bytes;
+    assert!(
+        (1..CHILD_PEAK_BOUND).contains(&peak),
+        "peaked at {peak} bytes, where 0 means its status couldn't be read"
+    );
 
     Ok(())
 }

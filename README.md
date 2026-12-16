@@ -139,6 +139,7 @@ Clients must use the `https://` URL. Railway redirects plain HTTP to HTTPS, and 
 - The server fetches only public HTTP and HTTPS addresses, checked again after every redirect and DNS lookup, and it reads at most 10 MiB per feed with a 30-second limit. It never fetches private, loopback or link-local addresses, so a subscription can't reach a host on your network that has only such an address.
 - Feed HTML is sanitized when it's stored, so native clients receive only sanitized HTML. The web reader's pages carry no article HTML, only titles and links, and may run only their own scripts.
 - The image runs as an unprivileged user and holds no secrets. Pass them as environment variables.
+- Every offprint process hides its environment, memory and open files from other processes of its user, and the child that parses each fetched feed can open no file or socket, so a feed that took over the parser couldn't read the server's secrets. The cost is that only root can attach a debugger or `strace` to an offprint process, and a crash writes no core dump its user can read.
 
 ## Known limitations
 

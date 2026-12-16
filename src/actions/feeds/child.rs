@@ -1,11 +1,15 @@
 //! Parsing a fetched body in a short-lived child process of this same executable, the hidden
-//! `feeds:parse` command, which limits its own memory and CPU time before it reads the body.
+//! `feeds:parse` command, which limits its own memory, CPU time and descriptors before it reads the body.
 //!
 //! Every parser a body passes through has been measured spending memory or time out of all proportion
 //! to the body: feed-rs's recursion, quick-xml's namespace lookups, html5ever's rebuilt elements and
 //! ammonia's rewritten URLs. A timeout can't stop work on a thread, and a check in front of a parser
 //! bounds only what it models. The operating system bounds a process whatever runs in it, so a body
 //! that goes past the child's limits ends the child, and its feed backs off like any failure.
+//!
+//! A body that took over a parser would gain little. Once limited, the child can open no file or socket,
+//! so it reaches nothing beyond the standard streams it started with. Every offprint process makes itself
+//! non-dumpable, so the child can't read the server's environment or memory either.
 //!
 //! The child needs Linux, as the production image is: it starts as `/proc/self/exe`, reads its own
 //! `/proc/self/status` and counts every mapping against `RLIMIT_DATA`, which Linux does since 4.7.
@@ -45,8 +49,8 @@ static PARSING: Semaphore = Semaphore::const_new(MAX_CHILDREN);
 /// Parse a body fetched from `fetched_from`, the URL that answered after redirects, in a child process.
 ///
 /// The child's own environment holds no secret: it gets none of this process's environment, so not
-/// `DATABASE_URL` or `APP_KEY`, and it runs from `/`, so it reads no `.env`. That isn't isolation, since
-/// it runs as the same user as the server, whose `/proc/<pid>/environ` it could read.
+/// `DATABASE_URL` or `APP_KEY`, and it runs from `/`, so it reads no `.env`. It runs as the same user as
+/// the server, but the server is non-dumpable, so the child can't read the server's `/proc/<pid>/environ`.
 ///
 /// Its one variable turns its logging off: html5ever logs a warning for each piece of content it finds
 /// misplaced in a table, and writing those would spend the child's CPU seconds on lines the poller drops.
@@ -170,8 +174,8 @@ fn read_request(input: &[u8]) -> Option<Request<'_>> {
 }
 
 /// Let this process map at most `MEMORY_BUDGET_BYTES` more than it maps now, run for at most
-/// `PARSE_SECONDS` of CPU time, and dump no core, which would hold its memory for as long as writing the
-/// dump takes.
+/// `PARSE_SECONDS` of CPU time, dump no core, which would hold its memory for as long as writing the
+/// dump takes, and open no file or socket, while the standard streams it started with keep working.
 fn limit_self() -> Result<(), String> {
     let mapped = mapped_data().ok_or_else(|| "the feed parser can't read how much memory it maps".to_owned())?;
     let data = mapped + MEMORY_BUDGET_BYTES;
@@ -179,6 +183,7 @@ fn limit_self() -> Result<(), String> {
         (Resource::Data, data, data),
         (Resource::Cpu, PARSE_SECONDS, PARSE_SECONDS + 1),
         (Resource::Core, 0, 0),
+        (Resource::Nofile, 0, 0),
     ];
     for (resource, soft, hard) in limits {
         setrlimit(
