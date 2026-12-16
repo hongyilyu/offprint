@@ -50,8 +50,8 @@ static PARSING: Semaphore = Semaphore::const_new(MAX_CHILDREN);
 ///
 /// The child's own environment holds no secret: it gets none of this process's environment, so not
 /// `DATABASE_URL` or `APP_KEY`, and it runs from `/`, so it reads no `.env`. It runs as the same user as
-/// the server, and the server is non-dumpable, so without `CAP_SYS_PTRACE` the child can't open the
-/// server's `/proc/<pid>/environ`.
+/// the server, and the server is non-dumpable, so without `CAP_SYS_PTRACE` the child can't read the
+/// server's environment or memory.
 ///
 /// Its one variable turns its logging off: html5ever logs a warning for each piece of content it finds
 /// misplaced in a table, and writing those would spend the child's CPU seconds on lines the poller drops.
