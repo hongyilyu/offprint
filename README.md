@@ -105,28 +105,27 @@ offprint reads its settings from environment variables, or from a `.env` file in
 | `DATABASE_URL` | PostgreSQL 15 or later, as `postgres://` or `postgresql://`. | required | |
 | `APP_KEY` | Encrypts the session cookies: `base64:` and 32 random bytes, as `key:generate --show` or `echo "base64:$(openssl rand -base64 32)"` prints it. Keep it stable: a new key signs every browser out. | required | |
 | `APP_URL` | The public origin. Outside `local` the server answers only requests for this host and its subdomains, and other hosts get 400. An `https` URL makes the session cookie `Secure`. | `http://localhost` | |
-| `SERVER_PORT` | The port to listen on. | `8000` | |
+| `SERVER_PORT` | The port to listen on. Falls back to `PORT` when unset. | `8000` | |
 | `SERVER_HOST` | The address to listen on. | `127.0.0.1` | `0.0.0.0` |
 | `TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` to believe: `*`, or a comma-separated list of addresses and networks such as `10.0.0.0/8`. Set it when a proxy is the only way in, so the web reader's redirects keep the proxy's `https` and sign-in limits count each client, not the proxy. Behind Docker's port publishing the proxy's address isn't 127.0.0.1 (see [Reaching it from another machine](#reaching-it-from-another-machine)). Unset trusts none. | none | |
 | `APP_ENV` | `production`, `staging` or `local`. | `production` | |
 | `APP_DEBUG` | Detailed error pages. Never enable it on a server others can reach. | `false` | |
 | `APP_NAME` | The name the web reader's page titles end with, as in `Starred · offprint`. It also names the session cookie and the cache prefix, so renaming it signs out every browser not kept signed in and starts the sign-in attempt counts over. `.env.example` sets `offprint`. | `Laravel` | `offprint` |
 | `SESSION_LIFETIME` | Minutes an idle browser session lasts. "Keep me signed in" outlasts it, until the account signs out in any browser. | `120` | |
-| `LOG_LEVEL`, `LOG_FORMAT` | Log level, such as `info` or `info,app=debug`, and `text` or `json`. Logs go to standard error. | `info`, `text` | |
+| `LOG_LEVEL`, `LOG_FORMAT` | Log level, such as `info` or `info,app=debug`, and `text` or `json`. Logs go to standard error. | `info`, `json` (`text` in `local`) | |
 
 ## Deploying to Railway
 
 Railway builds the repository's Dockerfile, and the rest is set on the service: Railway no longer reads a `railway.json` for a new service.
 
 1. Create a project with a PostgreSQL service (version 15 or later) and a service deployed from this repository.
-2. On the offprint service, set `PORT` and `SERVER_PORT` to `8080`, then generate a public domain for the service with target port 8080. Railway uses `PORT`, and offprint listens on `SERVER_PORT`.
+2. Generate a public domain for the offprint service (leaving the target port on its default, or `8000`). offprint listens on the `PORT` Railway injects.
 3. In the offprint service's settings, set the pre-deploy command to `/app/offprint migrate --force` and the healthcheck path to `/up`. Keep one replica and leave Serverless off, as they are by default: the server polls feeds every minute, and a sleeping service stops polling.
 4. Set these variables on the offprint service:
     - `DATABASE_URL` to `${{Postgres.DATABASE_URL}}`, the database's private URL.
     - `APP_KEY` to the output of `echo "base64:$(openssl rand -base64 32)"`, or of `docker run --rm offprint /app/offprint key:generate --show`.
     - `APP_URL` to `https://${{RAILWAY_PUBLIC_DOMAIN}}`, or to `https://` and your own domain.
     - `TRUSTED_PROXIES` to `*`. Railway's edge is the only public way in, and it replaces any `X-Forwarded-For` a client sends rather than appending to it ([Railway staff, October 2026](https://station.railway.com/questions/supported-client-ip-trust-boundary-for-f-0e4c52d9)), so a client can't choose the address its sign-ins count against. Other services in the same project reach the port privately, without the edge, and can send any `X-Forwarded-For`, so keep only services you trust in the project.
-    - `LOG_FORMAT` to `json`, so Railway shows each line at its level. It shows plain text lines on standard error as errors.
     - `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` to `30`. Railway otherwise kills the old deployment the moment it tells it to stop, and offprint takes up to 20 seconds to finish the requests it's answering.
 5. Deploy. Railway runs the migrations, waits for `/up` to answer 200, then switches traffic to the new deployment.
 6. Create your account with `railway ssh`, then `/app/offprint user:create you@example.org`.
@@ -163,7 +162,7 @@ cargo run -- db:seed demo   # optional: alice@example.org and bob@example.org, p
 npm run dev
 ```
 
-`npm run dev` runs the Rust server on `127.0.0.1`, on port `SERVER_PORT`, 8000 by default, and rebuilds the web reader into `dist/` whenever its source changes. The server restarts on each rebuild, since the binary embeds `dist/`. Open <http://127.0.0.1:8000/app>. After a change, the next click in an open tab loads the new build.
+`npm run dev` runs the Rust server on `127.0.0.1`, on port `SERVER_PORT`, else `PORT`, else 8000, and rebuilds the web reader into `dist/` whenever its source changes. The server restarts on each rebuild, since the binary embeds `dist/`. Open <http://127.0.0.1:8000/app>. After a change, the next click in an open tab loads the new build.
 
 The binary embeds the reader's production build from `dist/`, which `npm run build` writes, so run it before `cargo build` or `cargo test`.
 
