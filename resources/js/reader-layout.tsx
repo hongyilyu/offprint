@@ -159,9 +159,9 @@ function NavItem({
     );
 }
 
-/** A feed's icon in its row's left padding, centred under a folder's chevron, so a feed's name starts at the same
- * place with or without one. It is placed against the row's `<li>`, not the link, because a positioned link would
- * paint over a folder row's chevron. */
+/** A feed's icon in its row's left padding, centred under a folder's chevron. Its margins give back the width it
+ * takes, so a feed's name starts at the same place with or without one, and nothing is positioned: a positioned
+ * row would paint over the focus ring of the row above it. */
 function FeedIcon({ src }: { src: string }) {
     const [failed, setFailed] = useState(false);
     if (failed) {
@@ -172,12 +172,10 @@ function FeedIcon({ src }: { src: string }) {
         <img
             src={src}
             alt=""
-            width={16}
-            height={16}
             loading="lazy"
             decoding="async"
             onError={() => setFailed(true)}
-            className="absolute top-[7px] left-1.5 size-4 rounded-xs bg-tile"
+            className="-mr-0.5 -ml-5.5 size-4 shrink-0 rounded-xs bg-tile"
         />
     );
 }
@@ -199,7 +197,7 @@ function FeedNav({
     const item = { currentHref: current && streamHref(current, show), show, onNavigate };
 
     const feed = (subscription: Subscription) => (
-        <li key={subscription.feed_id} className="relative">
+        <li key={subscription.feed_id}>
             <NavItem
                 {...item}
                 stream={{ kind: 'feed', feed_id: subscription.feed_id }}
