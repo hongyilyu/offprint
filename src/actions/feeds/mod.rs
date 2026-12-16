@@ -301,9 +301,10 @@ struct EntryRow<'a> {
 }
 
 /// Insert new entries oldest first and update replayed ones only where they changed, so an entry
-/// keeps its id, its arrival time and every account's state for it. A `304`, not `modified`, stores
-/// no entries, so only the feed's schedule moves. Unlike its title and site URL, the icon a feed declares
-/// is replaced by every modified document, even with none, so an icon the feed dropped isn't kept.
+/// keeps its id, its arrival time and every account's state for it. A `304` (`modified` is false)
+/// stores no entries and keeps the declared icon, so only the feed's schedule moves. Unlike its title
+/// and site URL, the icon a feed declares is replaced by every modified document, even with none, so
+/// an icon the feed dropped isn't kept.
 async fn store(feed_id: i64, parsed: &ParsedFeed, modified: bool, validators: &Validators) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
     let next_fetch_at = now + refresh_interval();

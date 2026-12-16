@@ -436,7 +436,7 @@ async fn every_feed_has_its_own_icon_key(_app: Application) -> laravel::Result<(
 }
 
 #[laravel::test]
-async fn deleting_a_feed_deletes_its_icon(_app: Application) -> laravel::Result<()> {
+async fn deleting_a_feed_deletes_its_icon(app: Application) -> laravel::Result<()> {
     let feed = Feed::factory().create().await?;
     db::query!("INSERT INTO feed_icons (feed_id, png) VALUES ({feed.id}, decode('89504e47', 'hex'))")
         .insert()
@@ -444,8 +444,7 @@ async fn deleting_a_feed_deletes_its_icon(_app: Application) -> laravel::Result<
 
     db::query!("DELETE FROM feeds WHERE id = {feed.id}").delete().await?;
 
-    let icons = db::query!("SELECT count(*) FROM feed_icons").scalar::<i64>().await?;
-    assert_eq!(icons, Some(0));
+    app.assert_database_empty("feed_icons").await;
 
     Ok(())
 }
