@@ -1,11 +1,12 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::head::Head;
+use laravel::http::middleware::CacheHeaders;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    app_passwords, entry_states, feed_refreshes, folders, sessions, stream_reads, streams, subscriptions,
+    app_passwords, entry_states, feed_icons, feed_refreshes, folders, sessions, stream_reads, streams, subscriptions,
 };
-use crate::http::middleware::pinned_account;
+use crate::http::middleware::{pinned_account, reader_headers};
 
 pub fn routes(route: &mut Router) {
     route.inertia("/", "landing").middleware(RedirectIfAuthenticated);
@@ -40,6 +41,13 @@ pub fn routes(route: &mut Router) {
         route.post("/app/app-passwords", app_passwords::store);
         route.delete("/app/app-passwords/{app_password}", app_passwords::destroy);
     });
+
+    // An `<img>` can't send the header `pinned_account` checks, and the reader's `no-store` would make the
+    // browser fetch every icon again on every page.
+    route
+        .get("/feed-icons/{key}", feed_icons::show)
+        .middleware((Authenticate, CacheHeaders::new().private().max_age(24.hours()).etag()))
+        .without_middleware::<reader_headers>();
 
     route.fallback(async || laravel::abort(404));
 }
