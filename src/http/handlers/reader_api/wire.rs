@@ -79,9 +79,23 @@ pub fn window(form: &Form) -> Window {
     }
 }
 
-/// An item id in the long form both clients send: `tag:google.com,2005:reader/item/` and 16 hex digits.
+/// A positive item id in any form clients send: the long form with hex digits, padded or not, as NetNewsWire
+/// and Newsboat send it; 16 bare hex digits, as Reeder sends; or the decimal form `itemRefs` lists. Sixteen
+/// digits always read as hex, so `0000000000000042` is 66. Any other id with a leading zero reads neither way.
 pub fn item_id(raw: &str) -> Option<i64> {
-    i64::from_str_radix(raw.strip_prefix(LONG_ITEM_ID_PREFIX)?, 16).ok()
+    let (digits, radix) = match raw.strip_prefix(LONG_ITEM_ID_PREFIX) {
+        Some(hex) => (hex, 16),
+        None if raw.len() == 16 => (raw, 16),
+        None if raw.starts_with('0') => return None,
+        None => (raw, 10),
+    };
+
+    // `from_str_radix` takes a leading sign, which no id has.
+    if !digits.chars().all(|digit| digit.is_digit(radix)) {
+        return None;
+    }
+
+    i64::from_str_radix(digits, radix).ok().filter(|id| *id > 0)
 }
 
 pub fn long_item_id(id: i64) -> String {
