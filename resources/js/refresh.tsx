@@ -11,8 +11,8 @@ import { Button, BUTTON, ICON } from './ui';
 /** The one refresh a reader can have under way, the library it reads feeds from, and how to start it. */
 type Slot = { running: Refresh | null; library: Library; start: (target: Refreshable) => void };
 
-/** Where the refresh under way stands: asked for, answered and waiting for a visit under way to end, or reloading
- * the page it ended on. */
+/** Where the refresh under way stands: asked for, answered and waiting for the page it ends on to settle, or
+ * reloading that page. */
 type Phase = 'fetching' | 'answered' | 'reloading';
 
 const SlotContext = createContext<Slot | null>(null);
@@ -35,7 +35,8 @@ export function RefreshProvider({
     const http = useHttp({});
 
     // A visit under way may have read the feeds before the refresh stored them, so the reload waits for its page.
-    // Back and Forward change the address first and put their page back later, so it also waits for that page...
+    // Back and Forward aren't visits: they change the address first and put their page back later, so it also waits
+    // for that page...
     useEffect(() => {
         if (underWay?.phase !== 'answered' || visiting || !addressShown(url)) return;
         setUnderWay({ ...underWay, phase: 'reloading' });
@@ -90,34 +91,37 @@ export function RefreshButton({ target }: { target: Refreshable }) {
     const spinning = refreshes(library, running, target);
     const unavailable = running !== null || feedsOf(library, target).length === 0;
 
-    // Without motion a spinning glyph stands still, and the graphite accent is the ink colour, so a running button
-    // also stays undimmed on the selected shade...
-    const pressed = spinning ? 'bg-selected! text-accent aria-disabled:opacity-100!' : '';
+    // Without motion a spinning glyph stands still, so a running button also stays undimmed on the selected shade,
+    // which differs from the surface in every accent. Only the glyph takes the accent, since accent text on that shade
+    // reads under 4.5:1 in the light blue and orange accents...
+    const runningStyle = spinning ? 'bg-selected! aria-disabled:opacity-100!' : '';
+    const glyphColour = spinning ? 'text-accent' : '';
 
     if (target.kind === 'all') {
         const name = spinning ? 'Refreshing all feeds' : 'Refresh all feeds';
         return (
             <Button
-                className={`${ICON} ${pressed}`}
+                className={`${ICON} ${runningStyle}`}
                 aria-label={name}
                 title={name}
                 unavailable={unavailable}
                 onClick={() => start(target)}
             >
-                <RefreshGlyph spinning={spinning} className="size-4" />
+                <RefreshGlyph spinning={spinning} className={`size-4 ${glyphColour}`} />
             </Button>
         );
     }
 
     return (
-        <Button className={`${BUTTON} gap-1.5 ${pressed}`} unavailable={unavailable} onClick={() => start(target)}>
-            <RefreshGlyph spinning={spinning} className="size-3.5" />
+        <Button className={`${BUTTON} gap-1.5 ${runningStyle}`} unavailable={unavailable} onClick={() => start(target)}>
+            <RefreshGlyph spinning={spinning} className={`size-3.5 ${glyphColour}`} />
             {spinning ? 'Refreshing' : 'Refresh'}
         </Button>
     );
 }
 
-/** Whether the page on screen is the one the address names. */
+/** Whether the page on screen is the one the address names. Inertia writes each page's url to the address before it
+ * shows that page, so with no visit under way the two differ only while Back or Forward puts its page back. */
 function addressShown(url: string): boolean {
     const shown = new URL(url, window.location.href);
 
