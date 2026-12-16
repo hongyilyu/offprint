@@ -25,3 +25,16 @@ export type Entry = {
     is_read: boolean;
     is_starred: boolean;
 };
+
+export type AppPassword = {
+    id: number;
+    label: string;
+    created_at: string;
+};
+
+export type IssuedAppPassword = {
+    id: number;
+    label: string;
+    secret: string;
+    created_at: string;
+};

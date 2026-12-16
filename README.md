@@ -58,7 +58,7 @@ Accounts, sessions, articles and reading state all live in PostgreSQL. From the 
 
 ## Accounts
 
-Each account has one browser password, which signs the web reader in, and one app password for each native client. NetNewsWire and Newsboat sign in with an app password, never with the browser password, so revoking one client's app password signs out only that client. Run these commands with the binary, inside the container as above, or with `railway ssh` on Railway.
+Each account has one browser password, which signs the web reader in, and one app password for each native client. NetNewsWire and Newsboat sign in with an app password, never with the browser password, so revoking one client's app password signs out only that client. Signed-in users can also generate and revoke app passwords from **Set up a reader** in the web reader, or operators can run these commands with the binary, inside the container as above, or with `railway ssh` on Railway.
 
 | Command | What it does and prints |
 | --- | --- |

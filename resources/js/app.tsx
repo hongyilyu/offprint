@@ -5,10 +5,14 @@ import { createInertiaApp, http, router } from '@inertiajs/react';
 import type { ComponentType } from 'react';
 
 import { applyStoredAccent } from './accent';
+import type { AppPassword } from './types';
 
 declare module '@inertiajs/core' {
     export interface InertiaConfig {
-        sharedPageProps: { user: { id: number; email: string } | null };
+        sharedPageProps: {
+            user: { id: number; email: string } | null;
+            app_passwords?: AppPassword[];
+        };
     }
 }
 

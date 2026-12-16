@@ -1,11 +1,11 @@
-import { useForm } from '@inertiajs/react';
-import { type FormEvent, useRef } from 'react';
+import { router, useForm, useHttp, usePage } from '@inertiajs/react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
 import { focusArticles } from './focus';
-import { describeStatus, FETCHING } from './format';
+import { ago, describeStatus, FETCHING } from './format';
 import { isFailing } from './library';
-import type { Subscription } from './types';
+import type { AppPassword, IssuedAppPassword, Subscription } from './types';
 import { Button, BUTTON, DANGER, FIELD, FolderInput, FormError, LABEL, Modal, PRIMARY } from './ui';
 
 /** A write that opens another page opens it afresh, as a link does, so the stream page's dialog closes with it
@@ -217,6 +217,167 @@ export function FolderSettingsDialog({
                     </Button>
                 </div>
             </form>
+        </Modal>
+    );
+}
+
+/** Reader connection details, one-click app password generation, and revoking existing app passwords. */
+export function SetupDialog({ email, onClose }: { email: string; onClose: () => void }) {
+    const appPasswords = usePage().props.app_passwords;
+    const create = useHttp<{ label: string }, IssuedAppPassword>({ label: '' });
+    const [issued, setIssued] = useState<IssuedAppPassword | null>(null);
+    const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+    const [revokingId, setRevokingId] = useState<number | null>(null);
+    const generateButton = useRef<HTMLButtonElement>(null);
+    const busy = create.processing || revokingId !== null;
+    const canCopy = typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function';
+
+    useEffect(() => {
+        router.reload({ only: ['app_passwords'] });
+    }, []);
+
+    useEffect(() => {
+        if (copyState === 'idle') return;
+        const timer = window.setTimeout(() => setCopyState('idle'), 2000);
+        return () => window.clearTimeout(timer);
+    }, [copyState]);
+
+    function generate(event: FormEvent) {
+        event.preventDefault();
+        if (busy) return;
+        create.transform(({ label }) => ({ label: label.trim() || null }));
+        void create
+            .post('/app/app-passwords', {
+                onSuccess: (response) => {
+                    setIssued(response);
+                    setCopyState('idle');
+                    create.reset('label');
+                    router.reload({ only: ['app_passwords'] });
+                },
+                onHttpException: (response) => {
+                    const location = response.headers['x-inertia-location'];
+                    if (response.status === 409 && location) {
+                        window.location.href = location;
+                    } else if (response.status === 401) {
+                        window.location.href = '/app/login';
+                    } else {
+                        create.setError('label', 'Could not generate an app password. Please try again.');
+                    }
+                },
+                onNetworkError: () => {
+                    create.setError('label', 'Could not reach the server. Please try again.');
+                },
+            })
+            .catch(() => {});
+    }
+
+    function copySecret() {
+        if (!issued || !canCopy) return;
+        void navigator.clipboard.writeText(issued.secret).then(
+            () => setCopyState('copied'),
+            () => setCopyState('failed'),
+        );
+    }
+
+    function revoke(password: AppPassword) {
+        if (busy) return;
+        if (!window.confirm(`Revoke "${password.label}"? Any reader signed in with it will stop syncing.`)) return;
+        router.delete(`/app/app-passwords/${password.id}`, {
+            only: ['app_passwords'],
+            preserveScroll: true,
+            preserveState: true,
+            onStart: () => setRevokingId(password.id),
+            onFinish: () => setRevokingId(null),
+            onSuccess: () => {
+                setIssued((current) => (current?.id === password.id ? null : current));
+                generateButton.current?.focus();
+            },
+        });
+    }
+
+    const copyLabel = copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : 'Copy';
+
+    return (
+        <Modal title="Set up a reader" onClose={onClose} initialFocus={generateButton}>
+            <p className="mb-4 text-muted">
+                Articles are read in NetNewsWire or Newsboat. Add a FreshRSS account there with these details.
+            </p>
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2">
+                <dt className="text-muted">Server</dt>
+                <dd className="break-all select-all">{window.location.origin}</dd>
+                <dt className="text-muted">Username</dt>
+                <dd className="break-all select-all">{email}</dd>
+                <dt className="text-muted">Password</dt>
+                <dd>
+                    {issued ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                            <code className="rounded bg-wash px-2 py-1 font-mono text-[13px] break-all text-ink select-all">
+                                {issued.secret}
+                            </code>
+                            {canCopy && (
+                                <button type="button" className={BUTTON} onClick={copySecret}>
+                                    {copyLabel}
+                                </button>
+                            )}
+                        </div>
+                    ) : (
+                        <span className="text-muted">An app password, one for each reader.</span>
+                    )}
+                    <p role="status" className="mt-1.5 text-[13px] text-muted empty:hidden">
+                        {issued ? `Issued as “${issued.label}”. Shown once. Copy it into your reader now.` : null}
+                    </p>
+                </dd>
+            </dl>
+
+            <form noValidate onSubmit={generate} className="mt-4 grid gap-2 border-t border-rule pt-4">
+                <div className="flex flex-wrap items-end gap-2">
+                    <label className={`${LABEL} min-w-0 flex-1 basis-48`}>
+                        Label (optional)
+                        <input
+                            value={create.data.label}
+                            placeholder="e.g. NetNewsWire"
+                            aria-invalid={'label' in create.errors}
+                            onChange={(event) => create.setData('label', event.currentTarget.value)}
+                            className={FIELD}
+                        />
+                    </label>
+                    <Button ref={generateButton} type="submit" className={PRIMARY} unavailable={busy}>
+                        {create.processing ? 'Generating' : 'Generate app password'}
+                    </Button>
+                </div>
+                <FormError>{create.processing ? null : create.errors.label}</FormError>
+            </form>
+
+            {appPasswords === undefined ? (
+                <p className="mt-4 border-t border-rule pt-4 text-muted">Loading app passwords.</p>
+            ) : (
+                appPasswords.length > 0 && (
+                    <div className="mt-4 border-t border-rule pt-4">
+                        <h3 className="mb-2 text-[12px] font-medium text-muted">App passwords</h3>
+                        <ul className="divide-y divide-rule">
+                            {appPasswords.map((password) => (
+                                <li
+                                    key={password.id}
+                                    className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0"
+                                >
+                                    <div className="min-w-0">
+                                        <div className="truncate font-medium">{password.label}</div>
+                                        <div className="text-[12px] text-muted">Created {ago(password.created_at)}</div>
+                                    </div>
+                                    <Button
+                                        className={DANGER}
+                                        aria-label={`Revoke ${password.label}`}
+                                        unavailable={busy}
+                                        onClick={() => revoke(password)}
+                                    >
+                                        {revokingId === password.id ? 'Revoking' : 'Revoke'}
+                                    </Button>
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                )
+            )}
         </Modal>
     );
 }

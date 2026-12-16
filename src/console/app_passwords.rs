@@ -1,7 +1,7 @@
 use laravel::console::{Console, command};
 
 use super::users::account;
-use crate::actions::app_passwords;
+use crate::actions::app_passwords::{self, CreateError, Label};
 use crate::models::AppPassword;
 
 /// Issue an app password for a native client such as NetNewsWire or Newsboat. The secret is printed once.
@@ -17,13 +17,39 @@ pub async fn create_app_password(
         return Ok(1);
     };
 
-    let secret = app_passwords::issue(&user, &label).await?;
+    let Some(label) = Label::parse(&label) else {
+        console.error(format!(
+            "A label can't be empty, can have at most {} characters, and can't contain control characters.",
+            AppPassword::MAX_LABEL_CHARS
+        ));
+        return Ok(1);
+    };
+
+    let issued = match app_passwords::create(&user, Some(&label)).await? {
+        Ok(issued) => issued,
+        Err(CreateError::DuplicateLabel) => {
+            console.error(format!(
+                "`{}` already has an app password labeled `{}`.",
+                user.email,
+                label.as_str()
+            ));
+            return Ok(1);
+        }
+        Err(CreateError::LimitReached) => {
+            console.error(format!(
+                "`{}` already has the maximum of {} app passwords.",
+                user.email,
+                AppPassword::MAX_PER_ACCOUNT
+            ));
+            return Ok(1);
+        }
+    };
 
     console.success(format!(
-        "Issued `{label}` for `{}`. It won't be shown again.",
-        user.email
+        "Issued `{}` for `{}`. It won't be shown again.",
+        issued.label, user.email
     ));
-    console.line(secret);
+    console.line(issued.secret);
     console.info(format!(
         "Sign in with server URL {base} (not {base}/api/greader.php), username {}, and the password above.",
         user.email,
@@ -44,11 +70,7 @@ pub async fn list_app_passwords(
         return Ok(1);
     };
 
-    let passwords = AppPassword::query()
-        .filter(AppPassword::user_id.eq(user.id))
-        .order_by(AppPassword::label)
-        .get()
-        .await?;
+    let passwords = app_passwords::list(user.id).await?;
 
     console.table(
         ["Label", "Created"],

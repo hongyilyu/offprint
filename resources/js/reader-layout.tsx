@@ -2,13 +2,13 @@ import { Link, usePoll } from '@inertiajs/react';
 import { type ReactNode, useState } from 'react';
 
 import { AccentPicker } from './accent';
-import { SubscribeDialog } from './dialogs';
+import { SetupDialog, SubscribeDialog } from './dialogs';
 import { ARTICLES_ID, focusArticles } from './focus';
 import { feedGroups, isFailing, type Library, streamView } from './library';
 import { Chevron, Wordmark } from './marks';
 import { ALL, type Show, STARRED, type Stream, streamHref } from './stream';
 import type { Subscription } from './types';
-import { BUTTON, Modal, PRIMARY, QUIET } from './ui';
+import { BUTTON, PRIMARY, QUIET } from './ui';
 
 const LIBRARY_REFRESH_MS = 60_000;
 
@@ -226,23 +226,5 @@ function FeedNav({
                 );
             })}
         </ul>
-    );
-}
-
-function SetupDialog({ email, onClose }: { email: string; onClose: () => void }) {
-    return (
-        <Modal title="Set up a reader" onClose={onClose}>
-            <p className="mb-4 text-muted">
-                Articles are read in NetNewsWire or Newsboat. Add a FreshRSS account there with these details.
-            </p>
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2">
-                <dt className="text-muted">Server</dt>
-                <dd className="break-all select-all">{window.location.origin}</dd>
-                <dt className="text-muted">Username</dt>
-                <dd className="break-all select-all">{email}</dd>
-                <dt className="text-muted">Password</dt>
-                <dd>An app password. Whoever runs this server issues one for each reader.</dd>
-            </dl>
-        </Modal>
     );
 }

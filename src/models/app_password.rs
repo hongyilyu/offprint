@@ -17,3 +17,11 @@ pub struct AppPassword {
     #[belongs_to]
     pub user: BelongsTo<User>,
 }
+
+impl AppPassword {
+    /// The longest label an app password may have, matching `app_passwords.label`.
+    pub const MAX_LABEL_CHARS: usize = 255;
+
+    /// Maximum app passwords one account may hold at once.
+    pub const MAX_PER_ACCOUNT: usize = 50;
+}
