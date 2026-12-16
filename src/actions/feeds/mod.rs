@@ -256,19 +256,20 @@ async fn fetch_and_store(feed: &Feed) -> Result<(), Failure> {
         last_modified: feed.last_modified.clone(),
     };
 
-    let (parsed, validators) = match outbound::fetch(&feed_url, &validators).await? {
-        Fetched::NotModified => (ParsedFeed::default(), validators),
+    let (parsed, modified, validators) = match outbound::fetch(&feed_url, &validators).await? {
+        Fetched::NotModified => (ParsedFeed::default(), false, validators),
         Fetched::Feed {
             body,
             fetched_from,
             validators,
         } => (
             child::parse(&body, &fetched_from, laravel::now().timestamp()).await?,
+            true,
             validators,
         ),
     };
 
-    store(feed.id, &parsed, &validators).await.map_err(not_stored)
+    store(feed.id, &parsed, modified, &validators).await.map_err(not_stored)
 }
 
 fn not_stored(error: laravel::Error) -> Failure {
@@ -300,9 +301,11 @@ struct EntryRow<'a> {
 }
 
 /// Insert new entries oldest first and update replayed ones only where they changed, so an entry
-/// keeps its id, its arrival time and every account's state for it. A `304` stores no entries, so
-/// only the feed's schedule moves.
-async fn store(feed_id: i64, parsed: &ParsedFeed, validators: &Validators) -> laravel::Result<()> {
+/// keeps its id, its arrival time and every account's state for it. A `304` (`modified` is false)
+/// stores no entries and keeps the declared icon, so only the feed's schedule moves. Unlike its title
+/// and site URL, the icon a feed declares is replaced by every modified document, even with none, so
+/// an icon the feed dropped isn't kept.
+async fn store(feed_id: i64, parsed: &ParsedFeed, modified: bool, validators: &Validators) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
     let next_fetch_at = now + refresh_interval();
 
@@ -313,6 +316,7 @@ async fn store(feed_id: i64, parsed: &ParsedFeed, validators: &Validators) -> la
         db::query!(
             tx,
             "UPDATE feeds SET title = COALESCE({parsed.title}, title), site_url = COALESCE({parsed.site_url}, site_url),
+                 declared_icon = CASE WHEN {modified} THEN {parsed.icon} ELSE declared_icon END,
                  etag = {validators.etag}, last_modified = {validators.last_modified},
                  last_fetched_at = {now}, next_fetch_at = {next_fetch_at}, failure_count = 0, last_error = NULL,
                  failure_kind = NULL

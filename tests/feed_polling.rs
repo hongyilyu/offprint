@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use app::actions::feeds::{self, POLLER_LOCK, backoff};
-use app::actions::subscriptions;
+use app::actions::subscriptions::{self, FeedUrl};
 use app::models::{Enclosure, FailureKind, Feed, Subscription, User};
 use laravel::db;
 use laravel::http::client::{self, Request};
@@ -373,6 +373,78 @@ async fn a_304_moves_only_the_schedule(app: Application) -> laravel::Result<()> 
     assert_eq!(feed.last_fetched_at, Some(now));
     assert_eq!(feed.next_fetch_at, now + 30.minutes());
     assert_eq!(feed.etag.as_deref(), Some("\"v1\""));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_200_replaces_the_icon_a_feed_declares_and_a_304_keeps_it(app: Application) -> laravel::Result<()> {
+    let (feed, _) = due_feed("https://blog.example.org/feed.xml").await;
+    let _parser = parser();
+    let icon = "https://blog.example.org/icon.png";
+    let declaring = format!(
+        r#"<rss version="2.0"><channel><title>Blog</title><link>https://blog.example.org/</link>
+        <image><url>{icon}</url></image><item><guid>a</guid></item></channel></rss>"#
+    );
+    let _http = client::fake().with(
+        "blog.example.org/*",
+        client::sequence()
+            .push(client::response().body(declaring))
+            .push(client::response().status(304))
+            .push(rss(&[("a", "A")])),
+    );
+    let declared_icon = async || reload(&feed).await.declared_icon;
+
+    refresh().await;
+    assert_eq!(declared_icon().await.as_deref(), Some(icon));
+
+    app.travel(31.minutes());
+    refresh().await;
+    assert_eq!(declared_icon().await.as_deref(), Some(icon));
+
+    app.travel(31.minutes());
+    refresh().await;
+    assert_eq!(declared_icon().await, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_new_feeds_icon_is_due_at_the_applications_now(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    // Far from the database's clock, which the column's default reads.
+    app.travel(30.days());
+    let user = User::factory().create().await?;
+    let url = "https://blog.example.org/feed.xml";
+
+    subscriptions::subscribe(user.id, &FeedUrl::parse(url).unwrap(), None).await?;
+
+    let feed = Feed::first_where(Feed::url.eq(url)).await?.unwrap();
+    assert_eq!(feed.icon_due_at, laravel::now().timestamp());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn every_feed_has_its_own_icon_key(_app: Application) -> laravel::Result<()> {
+    let blog = Feed::factory().create().await?;
+    let news = Feed::factory().create().await?;
+
+    assert_ne!(blog.icon_key, news.icon_key);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_feed_deletes_its_icon(app: Application) -> laravel::Result<()> {
+    let feed = Feed::factory().create().await?;
+    db::query!("INSERT INTO feed_icons (feed_id, png) VALUES ({feed.id}, decode('89504e47', 'hex'))")
+        .insert()
+        .await?;
+
+    db::query!("DELETE FROM feeds WHERE id = {feed.id}").delete().await?;
+
+    app.assert_database_empty("feed_icons").await;
 
     Ok(())
 }
