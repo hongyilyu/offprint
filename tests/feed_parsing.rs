@@ -525,15 +525,15 @@ fn an_rss_image_is_the_declared_icon_unless_its_size_is_far_from_square() {
         icon("<image><url>https://site.example.org/badge.gif</url><width>88</width><height>31</height></image>"),
         None
     );
-    let wide = "https://site.example.org/wide.png";
-    for (width, kept) in [(48, true), (49, false)] {
+    let sized = "https://site.example.org/sized.png";
+    for (width, height, kept) in [(48, 32, true), (32, 49, false)] {
         assert_eq!(
             icon(&format!(
-                "<image><url>{wide}</url><width>{width}</width><height>32</height></image>"
+                "<image><url>{sized}</url><width>{width}</width><height>{height}</height></image>"
             ))
             .as_deref(),
-            kept.then_some(wide),
-            "{width}x32"
+            kept.then_some(sized),
+            "{width}x{height}"
         );
     }
 }
@@ -615,15 +615,29 @@ fn a_declared_icon_must_be_a_web_url_of_up_to_2048_bytes() {
 }
 
 #[test]
-fn a_blank_declared_icon_is_not_the_feed_itself() {
-    let json = r#"{"version":"https://jsonfeed.org/version/1.1","title":"J","favicon":"","icon":"https://json.example.org/icon.png","items":[]}"#;
+fn a_blank_or_fragment_only_declared_icon_is_not_the_feed_itself() {
+    let json = |favicon: &str| {
+        format!(
+            r#"{{"version":"https://jsonfeed.org/version/1.1","title":"J","favicon":"{favicon}","icon":"https://json.example.org/icon.png","items":[]}}"#
+        )
+    };
     let podcast = r#"<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>Cast</title><itunes:image href=""/><item><guid>1</guid></item></channel></rss>"#;
     let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title><icon> </icon></feed>"#;
 
+    for (favicon, feed_url) in [
+        ("", "https://json.example.org/feed.json"),
+        ("", "https://json.example.org/feed.json#reader"),
+        ("#top", "https://json.example.org/feed.json"),
+    ] {
+        assert_eq!(
+            parsed_body(&json(favicon), feed_url).icon.as_deref(),
+            Some("https://json.example.org/icon.png"),
+            "favicon {favicon:?} of {feed_url}"
+        );
+    }
+    assert_eq!(parsed_body(podcast, "https://cast.example.org/rss#reader").icon, None);
     assert_eq!(
-        parsed_body(json, "https://json.example.org/feed.json").icon.as_deref(),
-        Some("https://json.example.org/icon.png")
+        parsed_body(atom, "https://atom.example.org/feed.atom#reader").icon,
+        None
     );
-    assert_eq!(parsed_body(podcast, "https://cast.example.org/rss").icon, None);
-    assert_eq!(parsed_body(atom, "https://atom.example.org/feed.atom").icon, None);
 }

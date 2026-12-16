@@ -9,7 +9,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use url::Url;
+use url::{Position, Url};
 
 use super::html::{decoded, sanitize};
 use super::repair;
@@ -121,8 +121,8 @@ fn read(body: &[u8], base: &Url) -> Result<model::Feed, NotAFeed> {
 /// The icon a feed declares: Atom `<icon>` or JSON Feed `favicon`, else a logo whose declared width and
 /// height, when it gives both, are near square (JSON Feed `icon`, RSS `<image>`, `itunes:image`). An Atom
 /// `<logo>` is never one, since RFC 4287 gives it a 2:1 shape. feed-rs resolves an Atom URL against
-/// `xml:base` and leaves the others as written. A blank URL resolves to the feed itself, which is never
-/// its icon.
+/// `xml:base` and leaves the others as written. A blank or fragment-only URL resolves to the feed itself,
+/// which is never its icon.
 fn declared_icon(feed: &model::Feed, fetched_from: &Url) -> Option<String> {
     let logo = feed
         .logo
@@ -133,7 +133,10 @@ fn declared_icon(feed: &model::Feed, fetched_from: &Url) -> Option<String> {
         .iter()
         .chain(logo)
         .filter_map(|image| web_url(&image.uri, fetched_from))
-        .find(|url| url != fetched_from && url.as_str().len() <= Feed::MAX_URL_BYTES)
+        .find(|url| {
+            url[..Position::AfterQuery] != fetched_from[..Position::AfterQuery]
+                && url.as_str().len() <= Feed::MAX_URL_BYTES
+        })
         .map(String::from)
 }
 
