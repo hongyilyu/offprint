@@ -22,8 +22,8 @@ use crate::models::FailureKind;
 const MAX_REDIRECTS: usize = 5;
 pub const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
 const FETCH_TIMEOUT: SignedDuration = SignedDuration::from_secs(30);
-const ACCEPT: &str = "application/rss+xml, application/atom+xml, application/feed+json, application/json;q=0.9, \
-                      application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8";
+const FEED_ACCEPT: &str = "application/rss+xml, application/atom+xml, application/feed+json, application/json;q=0.9, \
+                           application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8";
 const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PAGE_BYTES: usize = 512 * 1024;
 const IMAGE_ACCEPT: &str =
@@ -49,13 +49,13 @@ pub enum Fetched {
     },
 }
 
-/// A site page's answer.
+/// A site page that answered 2xx.
 #[derive(Debug)]
 pub struct Page {
     /// The URL that answered, after redirects.
-    pub answered_from: Url,
-    /// The page's first 512 KiB, or `None` when the answer wasn't 2xx.
-    pub body: Option<Vec<u8>>,
+    pub fetched_from: Url,
+    /// The page's first 512 KiB.
+    pub body: Vec<u8>,
 }
 
 /// What a request asks for at every hop.
@@ -81,7 +81,7 @@ pub fn check(url: &Url) -> Result<(), FailureKind> {
     if public { Ok(()) } else { Err(FailureKind::PrivateHost) }
 }
 
-/// Whether an address is public unicast, so a feed fetch may connect to it.
+/// Whether an address is public unicast, so a fetch here may connect to it.
 pub fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => is_public_v4(ip),
@@ -136,20 +136,21 @@ pub async fn get_image(url: &Url, time_left: SignedDuration) -> Result<Vec<u8>, 
 /// guard's own limit, whichever is shorter.
 pub async fn get_page(url: &Url, time_left: SignedDuration) -> Result<Page, Failure> {
     within(time_left, async {
-        let (response, answered_from) = follow(url.clone(), Ask::Anonymous(PAGE_ACCEPT)).await?;
-        let body = if response.status().is_success() {
-            Some(read_start(response, MAX_PAGE_BYTES).await?)
-        } else {
-            None
-        };
+        let (response, fetched_from) = follow(url.clone(), Ask::Anonymous(PAGE_ACCEPT)).await?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(Failure::of(FailureKind::Status(status.as_u16())));
+        }
 
-        Ok(Page { answered_from, body })
+        let body = read_start(response, MAX_PAGE_BYTES).await?;
+
+        Ok(Page { fetched_from, body })
     })
     .await
 }
 
 async fn within<T>(time_left: SignedDuration, fetch: impl Future<Output = Result<T, Failure>>) -> Result<T, Failure> {
-    task::timeout(FETCH_TIMEOUT.min(time_left), fetch)
+    task::timeout(FETCH_TIMEOUT.min(time_left).max(SignedDuration::ZERO), fetch)
         .await
         .unwrap_or_else(|_| Err(Failure::of(FailureKind::TimedOut)))
 }
@@ -161,7 +162,7 @@ async fn follow(mut url: Url, ask: Ask<'_>) -> Result<(client::StreamedResponse,
     let mut redirects = 0;
     loop {
         if let Ask::Anonymous(_) = ask {
-            // Each fails only for a URL without a host, which `check` refuses.
+            // Each fails only for a URL whose scheme isn't http or https, which `check` refuses.
             let _ = url.set_username("");
             let _ = url.set_password(None);
             url.set_fragment(None);
@@ -171,7 +172,7 @@ async fn follow(mut url: Url, ask: Ask<'_>) -> Result<(client::StreamedResponse,
         let request = feed_client().get(url.as_str());
         let request = match ask {
             Ask::Feed(validators) => {
-                let mut request = request.accept(ACCEPT);
+                let mut request = request.accept(FEED_ACCEPT);
                 if let Some(etag) = &validators.etag {
                     request = request.header("if-none-match", etag);
                 }
@@ -209,16 +210,12 @@ pub fn redirect_target(url: &Url, location: &[u8]) -> Option<Url> {
 }
 
 async fn read_capped(response: client::StreamedResponse, max: usize) -> Result<Vec<u8>, Failure> {
-    let mut body = Vec::new();
-    let mut chunks = response.chunks();
-    while let Some(chunk) = chunks.try_next().await.map_err(network)? {
-        if body.len() + chunk.len() > max {
-            return Err(Failure {
-                kind: FailureKind::TooLarge,
-                reason: format!("the response is larger than {} MiB", max >> 20),
-            });
-        }
-        body.extend_from_slice(&chunk);
+    let body = read_start(response, max + 1).await?;
+    if body.len() > max {
+        return Err(Failure {
+            kind: FailureKind::TooLarge,
+            reason: format!("the response is larger than {} MiB", max >> 20),
+        });
     }
 
     Ok(body)

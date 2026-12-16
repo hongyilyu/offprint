@@ -369,6 +369,7 @@ async fn a_304_moves_only_the_schedule(app: Application) -> laravel::Result<()> 
     refresh().await;
 
     http.assert_sent_count(2);
+    http.assert_not_sent(|request| request.url().contains("elsewhere.example.org"));
     let after = entries_of(&feed).await;
     assert_eq!(format!("{after:?}"), format!("{before:?}"));
     let feed = reload(&feed).await;

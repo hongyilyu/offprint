@@ -4,7 +4,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener};
 
 use app::actions::feeds::outbound::{
-    PublicResolver, check, feed_client, get_image, get_page, is_public, redirect_target,
+    Fetched, PublicResolver, Validators, check, feed_client, fetch, get_image, get_page, is_public, redirect_target,
 };
 use app::models::FailureKind;
 use laravel::http::client::reqwest::dns::Resolve;
@@ -363,6 +363,7 @@ async fn icon_fetches_follow_redirects_only_to_public_addresses(_app: Applicatio
                 .status(302)
                 .header("location", "http://127.0.0.1/favicon.ico"),
         )
+        .with("127.0.0.1/*", "icon")
         .with("loop.example.org/*", |request: &Request| {
             let hop: u32 = request.url().rsplit('/').next().unwrap().parse().unwrap();
             client::response()
@@ -375,9 +376,9 @@ async fn icon_fetches_follow_redirects_only_to_public_addresses(_app: Applicatio
     let page = get_page(&url("https://sneaky.example.org/"), TIME_LEFT).await;
     let looping = get_image(&url("https://loop.example.org/0"), TIME_LEFT).await;
 
+    http.assert_not_sent(|request| request.url().contains("127.0.0.1"));
     assert_eq!(image.unwrap_err().kind, FailureKind::PrivateHost);
     assert_eq!(page.unwrap_err().kind, FailureKind::PrivateHost);
-    http.assert_not_sent(|request| request.url().contains("127.0.0.1"));
     assert_eq!(looping.unwrap_err().kind, FailureKind::Status(307));
     assert_eq!(
         http.sent()
@@ -433,23 +434,44 @@ async fn icon_fetches_identify_offprint_and_ask_for_images_or_html(_app: Applica
         .unwrap();
     get_page(&url("https://site.example.org/"), TIME_LEFT).await.unwrap();
 
-    let sent = http.sent();
-    let accept = |host: &str| {
-        let request = sent.iter().find(|request| request.url().contains(host)).unwrap();
-        assert_eq!(
-            request.header("user-agent"),
-            Some(concat!("offprint/", env!("CARGO_PKG_VERSION")))
-        );
-        request.header("accept").unwrap()
+    let user_agent = Some(concat!("offprint/", env!("CARGO_PKG_VERSION")));
+    http.assert_sent(|request| {
+        request.url().contains("icons.example.org")
+            && request.header("user-agent") == user_agent
+            && request.header("accept").is_some_and(|accept| {
+                accept.starts_with("image/") && !accept.contains("image/avif") && !accept.contains("image/svg+xml")
+            })
+    });
+    http.assert_sent(|request| {
+        request.url().contains("site.example.org")
+            && request.header("user-agent") == user_agent
+            && request
+                .header("accept")
+                .is_some_and(|accept| accept.starts_with("text/html"))
+    });
+}
+
+#[laravel::test]
+async fn feeds_are_read_up_to_ten_mebibytes_and_refused_past_them(_app: Application) {
+    let _http = client::fake()
+        .with("fits.example.org/*", "x".repeat(10 * 1024 * 1024))
+        .with("huge.example.org/*", "x".repeat(10 * 1024 * 1024 + 1))
+        .prevent_stray_requests();
+    let validators = Validators {
+        etag: None,
+        last_modified: None,
     };
-    let image = accept("icons.example.org");
-    assert!(image.starts_with("image/"), "{image}");
-    assert!(
-        !image.contains("image/avif") && !image.contains("image/svg+xml"),
-        "{image}"
-    );
-    let page = accept("site.example.org");
-    assert!(page.starts_with("text/html"), "{page}");
+
+    let fits = fetch(&url("https://fits.example.org/feed.xml"), &validators).await;
+    let huge = fetch(&url("https://huge.example.org/feed.xml"), &validators).await;
+
+    let Fetched::Feed { body, .. } = fits.unwrap() else {
+        panic!("a 200 read as a 304")
+    };
+    assert_eq!(body.len(), 10 * 1024 * 1024);
+    let huge = huge.unwrap_err();
+    assert_eq!(huge.kind, FailureKind::TooLarge);
+    assert_eq!(huge.reason, "the response is larger than 10 MiB");
 }
 
 #[laravel::test]
@@ -463,7 +485,9 @@ async fn icon_images_are_refused_over_two_mebibytes(_app: Application) {
     let huge = get_image(&url("https://huge.example.org/favicon.ico"), TIME_LEFT).await;
 
     assert_eq!(fits.unwrap().len(), 2 * 1024 * 1024);
-    assert_eq!(huge.unwrap_err().kind, FailureKind::TooLarge);
+    let huge = huge.unwrap_err();
+    assert_eq!(huge.kind, FailureKind::TooLarge);
+    assert_eq!(huge.reason, "the response is larger than 2 MiB");
 }
 
 #[laravel::test]
@@ -475,11 +499,11 @@ async fn site_pages_are_cut_at_512_kibibytes(_app: Application) {
 
     let page = get_page(&url("https://site.example.org/"), TIME_LEFT).await.unwrap();
 
-    assert_eq!(page.body.as_deref(), Some(&body.as_bytes()[..512 * 1024]));
+    assert_eq!(page.body, &body.as_bytes()[..512 * 1024]);
 }
 
 #[laravel::test]
-async fn a_site_page_says_which_url_answered_and_whether_it_was_2xx(_app: Application) {
+async fn a_site_page_says_which_url_answered_or_fails_with_its_status(_app: Application) {
     let _http = client::fake()
         .with(
             "old.example.org/*",
@@ -498,10 +522,9 @@ async fn a_site_page_says_which_url_answered_and_whether_it_was_2xx(_app: Applic
         .prevent_stray_requests();
 
     let found = get_page(&url("https://old.example.org/"), TIME_LEFT).await.unwrap();
-    let missing = get_page(&url("https://moved.example.org/"), TIME_LEFT).await.unwrap();
+    let missing = get_page(&url("https://moved.example.org/"), TIME_LEFT).await;
 
-    assert_eq!(found.answered_from.as_str(), "https://www.example.org/home");
-    assert_eq!(found.body.as_deref(), Some(&b"<html></html>"[..]));
-    assert_eq!(missing.answered_from.as_str(), "https://lost.example.org/page");
-    assert_eq!(missing.body, None);
+    assert_eq!(found.fetched_from.as_str(), "https://www.example.org/home");
+    assert_eq!(found.body, b"<html></html>");
+    assert_eq!(missing.unwrap_err().kind, FailureKind::Status(404));
 }
