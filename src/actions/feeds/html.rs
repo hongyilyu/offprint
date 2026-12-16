@@ -109,7 +109,7 @@ fn is_pixel(tag: &str) -> bool {
 /// The value of the attribute `name` in a start tag as the cleaner writes it: ` name="value"`, with
 /// any `"` in the value written `&quot;`. Split at each `"`, the tag alternates between what stands
 /// before a value and the value, so a value that itself ends in ` name=` isn't taken for the name.
-fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+pub(super) fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     let named = format!(" {name}=");
     let mut pieces = tag.split('"');
     while let (Some(before), Some(value)) = (pieces.next(), pieces.next()) {

@@ -3,6 +3,7 @@
 
 pub mod child;
 mod html;
+pub mod icons;
 pub mod outbound;
 pub mod parse;
 mod repair;
