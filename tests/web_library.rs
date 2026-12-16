@@ -11,7 +11,7 @@ use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-use support::{library, parser};
+use support::{library, parser, store_icon};
 
 /// The reader's page for the account, as text and as the status of its first feed.
 async fn first_status(app: &Application, user: &User) -> (String, Value) {
@@ -87,9 +87,8 @@ async fn a_feed_with_a_stored_icon_has_its_path_and_one_without_has_none(app: Ap
         feed: &news
     })
     .await?;
-    db::query!("INSERT INTO feed_icons (feed_id, png) VALUES ({library.blog.id}, decode('89504e47', 'hex'))")
-        .insert()
-        .await?;
+    store_icon(&library.blog, b"\x89PNG").await;
+    let icon_url = format!("/feed-icons/{}", library.blog.icon_key);
 
     app.get("/app")
         .acting_as(&library.alice)
@@ -98,10 +97,12 @@ async fn a_feed_with_a_stored_icon_has_its_path_and_one_without_has_none(app: Ap
         .equals("library.subscriptions.0.feed_id", news.id)
         .equals("library.subscriptions.0.icon_url", json!(null))
         .equals("library.subscriptions.1.feed_id", library.blog.id)
-        .equals(
-            "library.subscriptions.1.icon_url",
-            format!("/feed-icons/{}", library.blog.icon_key),
-        );
+        .equals("library.subscriptions.1.icon_url", &icon_url);
+    app.get(&icon_url)
+        .acting_as(&library.alice)
+        .await
+        .assert_ok()
+        .assert_header("content-type", "image/png");
 
     Ok(())
 }

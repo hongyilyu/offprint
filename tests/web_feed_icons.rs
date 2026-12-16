@@ -8,7 +8,7 @@ use laravel::model::create;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use sha2::{Digest, Sha256};
-use support::{assert_refused, browser_sign_in, inertia_form};
+use support::{assert_refused, browser_sign_in, inertia_form, store_icon};
 
 /// Each stored icon starts as a PNG does, with a byte that is not text.
 const FIRST: &[u8] = b"\x89PNG\r\n\x1a\n\0the first feed's icon";
@@ -27,11 +27,7 @@ async fn alice_signs_in(app: &Application) -> TestResponse {
 
 async fn feed_with_icon(icon: &[u8]) -> Feed {
     let feed = Feed::factory().create().await.unwrap();
-    let png = icon.to_vec();
-    db::query!("INSERT INTO feed_icons (feed_id, png) VALUES ({feed.id}, {png})")
-        .insert()
-        .await
-        .unwrap();
+    store_icon(&feed, icon).await;
 
     feed
 }

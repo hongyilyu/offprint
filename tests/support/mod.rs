@@ -367,6 +367,14 @@ pub async fn reload(feed: &Feed) -> Feed {
     Feed::find(feed.id).await.unwrap().unwrap()
 }
 
+/// Store `png` as the feed's icon, as an icon check does.
+pub async fn store_icon(feed: &Feed, png: &[u8]) {
+    db::query!("INSERT INTO feed_icons (feed_id, png) VALUES ({feed.id}, {png})")
+        .insert()
+        .await
+        .unwrap();
+}
+
 /// Poll once: how many feeds the poll refreshed, or `None` when another poller holds the lock.
 pub async fn refresh() -> Option<usize> {
     feeds::refresh_due_feeds()

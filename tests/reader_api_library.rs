@@ -1,10 +1,9 @@
 mod support;
 
 use app::models::{Feed, Folder, Subscription, User};
-use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use support::{ReaderRequest, sign_in};
+use support::{ReaderRequest, sign_in, store_icon};
 
 #[laravel::test]
 async fn tag_list_shows_every_folder_of_the_account(app: Application) -> laravel::Result<()> {
@@ -88,9 +87,7 @@ async fn subscription_list_shows_the_accounts_own_titles_and_folders(app: Applic
     })
     .await?;
     // A stored icon adds nothing to the list: `iconUrl` isn't part of this API.
-    db::query!("INSERT INTO feed_icons (feed_id, png) VALUES ({blog.id}, decode('89504e47', 'hex'))")
-        .insert()
-        .await?;
+    store_icon(&blog, b"\x89PNG").await;
     let auth = sign_in(&app, &alice).await;
 
     app.get("/reader/api/0/subscription/list?output=json")
