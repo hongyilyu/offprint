@@ -8,7 +8,7 @@ use crate::http::handlers::{
 use crate::http::middleware::pinned_account;
 
 pub fn routes(route: &mut Router) {
-    route.redirect("/", "/app");
+    route.inertia("/", "landing").middleware(RedirectIfAuthenticated);
     route
         .get("/app/login", sessions::create)
         .middleware(RedirectIfAuthenticated)

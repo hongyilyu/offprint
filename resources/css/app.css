@@ -171,6 +171,16 @@
         text-shadow: -0.055em -0.035em 0 #ee8778;
     }
 
+    .wordmark.imprint > span {
+        animation: imprint 0.6s 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+    }
+
+    @keyframes imprint {
+        from {
+            text-shadow: 0 0 0 #ee8778;
+        }
+    }
+
     /* Inertia's progress bar. Inertia would bring these rules as an inline style, which the page's policy
        refuses. It shows the bar as a popover where the browser has them, so the popover's own box goes. */
     #nprogress {

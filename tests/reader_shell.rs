@@ -79,11 +79,20 @@ async fn an_unknown_address_is_the_reader_s_not_found_page(app: Application) {
 }
 
 #[laravel::test]
-async fn the_root_sends_browsers_to_the_reader(app: Application) {
-    let root = app.get("/").await;
+async fn the_root_is_the_landing_page_for_a_guest_and_the_reader_for_an_account(
+    app: Application,
+) -> laravel::Result<()> {
+    let guest = app.get("/").await;
+    guest.assert_ok().assert_inertia().component("landing");
+    guest.assert_head().title("offprint");
+    assert_reader_headers(&guest, "/");
 
-    root.assert_redirect_to("/app");
-    assert_reader_headers(&root, "/");
+    let user = User::factory().create().await?;
+    let signed_in = app.get("/").acting_as(&user).await;
+    signed_in.assert_redirect_to("/app");
+    assert_reader_headers(&signed_in, "/ for an account");
+
+    Ok(())
 }
 
 #[laravel::test]
