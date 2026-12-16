@@ -16,7 +16,7 @@ pub async fn store(
         .await?;
     laravel::abort_unless(subscribed, 404)?;
 
-    feeds::refresh_in_request(feed_id).await?;
+    feeds::refresh_in_request(&[feed_id]).await?;
 
     Ok(Redirect::back())
 }

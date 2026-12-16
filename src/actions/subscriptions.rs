@@ -5,6 +5,7 @@ use url::Url;
 
 use crate::actions::feeds::{self, outbound};
 use crate::actions::folders::{self, FolderName};
+use crate::actions::streams::Scope;
 use crate::models::{FailureKind, Feed, Subscription};
 
 /// One of the account's subscriptions, with its feed's polling state.
@@ -44,6 +45,40 @@ async fn listings(user_id: i64, feed_id: Option<i64>) -> laravel::Result<Vec<Lis
     .await
 }
 
+/// The ids of the account's feeds in `scope`, or `None` when it names a feed the account doesn't subscribe to or
+/// a folder it doesn't have.
+pub async fn feed_ids(user_id: i64, scope: &Scope) -> laravel::Result<Option<Vec<i64>>> {
+    match scope {
+        Scope::All => {
+            let ids = db::query!("SELECT feed_id FROM subscriptions WHERE user_id = {user_id}")
+                .select_as::<i64>()
+                .await?;
+
+            Ok(Some(ids))
+        }
+        Scope::Feed(feed_id) => {
+            let ids = db::query!("SELECT feed_id FROM subscriptions WHERE user_id = {user_id} AND feed_id = {feed_id}")
+                .select_as::<i64>()
+                .await?;
+
+            Ok(Some(ids).filter(|ids| !ids.is_empty()))
+        }
+        Scope::Folder(name) => {
+            let name = name.as_str();
+            // An empty folder is one row with no feed, and a folder the account lacks is none...
+            let rows = db::query!(
+                "SELECT s.feed_id FROM folders fo
+                 LEFT JOIN subscriptions s ON s.folder_id = fo.id
+                 WHERE fo.user_id = {user_id} AND fo.name = {name}"
+            )
+            .select_as::<Option<i64>>()
+            .await?;
+
+            Ok((!rows.is_empty()).then(|| rows.into_iter().flatten().collect()))
+        }
+    }
+}
+
 /// A URL an account may subscribe to: a public `http` or `https` URL short enough for the
 /// unique index on `feeds.url`. Only trimming normalizes it, so the full URL, query string included,
 /// names the shared feed.
@@ -72,8 +107,8 @@ impl FeedUrl {
 pub async fn add(user_id: i64, url: &FeedUrl, folder: Option<&FolderName>) -> laravel::Result<Option<i64>> {
     let (feed_id, first_reader) = shared_feed(url.as_str()).await?;
     if first_reader {
-        match feeds::refresh_in_request(feed_id).await {
-            Ok(Some(FailureKind::NotAFeed)) => return Ok(None),
+        match feeds::refresh_in_request(&[feed_id]).await {
+            Ok(failures) if failures.contains(&FailureKind::NotAFeed) => return Ok(None),
             Ok(_) => {}
             Err(error) => laravel::report(error),
         }

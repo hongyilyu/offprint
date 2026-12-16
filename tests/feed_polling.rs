@@ -613,14 +613,11 @@ async fn a_stale_failure_increments_the_live_count_and_never_overwrites_a_newer_
             .push(503),
     );
 
-    assert_eq!(
-        feeds::refresh_in_request(feed.id).await?,
-        Some(FailureKind::Status(503))
-    );
+    assert_eq!(feeds::refresh_in_request(&[feed.id]).await?, [FailureKind::Status(503)]);
     assert!(feeds::refresh(stale.clone()).await.is_err());
     assert_eq!(reload(&feed).await.failure_count, 2);
 
-    assert_eq!(feeds::refresh_in_request(feed.id).await?, None);
+    assert_eq!(feeds::refresh_in_request(&[feed.id]).await?, []);
     assert!(feeds::refresh(stale).await.is_err());
 
     let feed = reload(&feed).await;
