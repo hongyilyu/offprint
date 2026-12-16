@@ -5,7 +5,12 @@ const PAGE: &str = "https://blog.example.org/about/";
 
 /// The icon links `page_icons` gives for a page served at `PAGE`.
 fn icons(html: &str) -> Vec<String> {
-    page_icons(html, &Url::parse(PAGE).unwrap())
+    icons_on(PAGE, html)
+}
+
+/// The icon links `page_icons` gives for a page served at `page`.
+fn icons_on(page: &str, html: &str) -> Vec<String> {
+    page_icons(html, &Url::parse(page).unwrap())
         .into_iter()
         .map(String::from)
         .collect()
@@ -130,6 +135,12 @@ fn mask_icons_svg_icons_and_links_that_are_not_to_http_are_dropped() {
         <link rel="icon" href="/Y18.SVG?v=2">
         <link rel="icon" type="image/svg+xml" href="/icon.png">
         <link rel="icon" type="IMAGE/SVG+XML" href="/upper-type">
+        <link rel="icon" type=" image/svg+xml " href="/padded-type">
+        <link rel="icon" type="" href="/empty-type.svg">
+        <link rel="icon" type="  " href="/blank-type.svg">
+        <link rel="icon" type="image/svg+xml; charset=utf-8" href="/parameterized-1">
+        <link rel="icon" type="image/svg+xml;charset=utf-8" href="/parameterized-2">
+        <link rel="icon" type=" Image/SVG+XML ; q=1" href="/parameterized-3">
         <link rel="icon" href="data:image/png;base64,iVBORw0KGgo=">
         <link rel="icon" href="ftp://blog.example.org/icon.png">
         <link rel="icon" href="javascript:alert(1)">
@@ -137,6 +148,20 @@ fn mask_icons_svg_icons_and_links_that_are_not_to_http_are_dropped() {
         <link rel="icon" href="/kept.png">"##;
 
     assert_eq!(icons(html), ["https://blog.example.org/kept.png"]);
+}
+
+#[test]
+fn an_icon_link_to_the_page_itself_is_dropped_whatever_the_fragments() {
+    let html = r##"
+        <link rel="icon" href="">
+        <link rel="icon" href="  ">
+        <link rel="shortcut icon" href="#">
+        <link rel="icon" href="#top">
+        <link rel="icon" href="/kept.png">"##;
+
+    for page in [PAGE, "https://blog.example.org/about/#comments"] {
+        assert_eq!(icons_on(page, html), ["https://blog.example.org/kept.png"], "on {page}");
+    }
 }
 
 #[test]
@@ -223,6 +248,20 @@ fn a_link_anywhere_in_the_page_counts_but_not_one_in_text_or_inert_markup() {
 }
 
 #[test]
+fn markup_in_an_attribute_value_adds_no_icon() {
+    let smuggled =
+        r#"x > " rel="icon" href="https://evil.example/x.png" <link rel="icon" href="https://evil.example/y.png">"#;
+    let html = format!(
+        r#"
+        <link rel="stylesheet" title='{smuggled}' href="/site.css">
+        <link rel="alternate" media='{smuggled}' href="/feed/">
+        <link rel="icon" title='{smuggled}' media='{smuggled}' href="/kept.png">"#
+    );
+
+    assert_eq!(icons(&html), ["https://blog.example.org/kept.png"]);
+}
+
+#[test]
 fn a_document_cut_mid_tag_keeps_the_links_before_the_cut() {
     let whole = r#"<link rel="icon" href="/first.png"><link rel="icon" href="/second.png">"#;
     let cut_in_value = &whole[..whole.len() - 8];
@@ -250,12 +289,12 @@ fn binary_garbage_gives_no_links() {
 }
 
 #[test]
-fn a_url_linked_twice_counts_once_at_its_better_rank() {
+fn a_url_linked_twice_counts_once_at_its_better_rank_and_without_its_fragment() {
     let html = r#"
         <link rel="icon" href="/a.png" sizes="16x16">
-        <link rel="icon" href="/b.png">
+        <link rel="icon" href="/b.png#light">
         <link rel="apple-touch-icon" href="/a.png">
-        <link rel="shortcut icon" href="/b.png">
+        <link rel="shortcut icon" href="/b.png#dark">
         <link rel="icon" href="/c.png">"#;
 
     assert_eq!(
