@@ -3,7 +3,8 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
 import { focusArticles } from './focus';
-import { ago, describeStatus, FETCHING } from './format';
+import { ago, describeStatus } from './format';
+import { leavesPage } from './http';
 import { isFailing } from './library';
 import type { AppPassword, IssuedAppPassword, Subscription } from './types';
 import { Button, BUTTON, DANGER, FIELD, FolderInput, FormError, LABEL, Modal, PRIMARY } from './ui';
@@ -70,7 +71,7 @@ export function SubscribeDialog({ folders, onClose }: { folders: string[]; onClo
     );
 }
 
-/** Rename a feed, move it to a folder, fetch it now, or unsubscribe.
+/** Rename a feed, move it to a folder, or unsubscribe.
  *
  * A field the user hasn't touched follows the feed, whose title and folder can change while the dialog is
  * open: a first fetch names it, and a native reader can move it. Only a field the user edited is saved. */
@@ -84,9 +85,6 @@ export function FeedSettingsDialog({
     onClose: () => void;
 }) {
     const edits = useForm<{ title: string | null; folder: string | null }>({ title: null, folder: null });
-    // The server answers a fetch once it is done, or after about 10 seconds, and the library then says where the
-    // feed stands.
-    const fetchNow = useForm({});
     const unsubscribe = useForm({});
     const name = useRef<HTMLInputElement>(null);
     const address = `/app/subscriptions/${feed.feed_id}`;
@@ -136,8 +134,8 @@ export function FeedSettingsDialog({
                     Address
                     <span className="text-[14px] font-normal break-all text-ink select-all">{feed.url}</span>
                 </div>
-                <p role="status" className={!fetchNow.processing && isFailing(feed) ? 'text-alert' : 'text-muted'}>
-                    {fetchNow.processing ? FETCHING : describeStatus(feed.status)}
+                <p role="status" className={isFailing(feed) ? 'text-alert' : 'text-muted'}>
+                    {describeStatus(feed.status)}
                 </p>
                 <FormError>{edits.processing ? null : (edits.errors.title ?? edits.errors.folder)}</FormError>
 
@@ -151,14 +149,7 @@ export function FeedSettingsDialog({
                     >
                         Unsubscribe
                     </Button>
-                    <Button
-                        className={`${BUTTON} ml-auto`}
-                        unavailable={fetchNow.processing || unsubscribe.processing}
-                        onClick={() => fetchNow.post(`${address}/refresh`, { only: ['library'], preserveScroll: true })}
-                    >
-                        Fetch now
-                    </Button>
-                    <Button type="submit" className={PRIMARY} unavailable={!savable}>
+                    <Button type="submit" className={`${PRIMARY} ml-auto`} unavailable={!savable}>
                         Save changes
                     </Button>
                 </div>
@@ -255,12 +246,7 @@ export function SetupDialog({ email, onClose }: { email: string; onClose: () => 
                     router.reload({ only: ['app_passwords'] });
                 },
                 onHttpException: (response) => {
-                    const location = response.headers['x-inertia-location'];
-                    if (response.status === 409 && location) {
-                        window.location.href = location;
-                    } else if (response.status === 401) {
-                        window.location.href = '/app/login';
-                    } else {
+                    if (!leavesPage(response)) {
                         create.setError('label', 'Could not generate an app password. Please try again.');
                     }
                 },

@@ -6,6 +6,7 @@ import { SetupDialog, SubscribeDialog } from './dialogs';
 import { ARTICLES_ID, focusArticles } from './focus';
 import { feedGroups, isFailing, type Library, streamView } from './library';
 import { Chevron, Wordmark } from './marks';
+import { RefreshButton, RefreshProvider } from './refresh';
 import { ALL, type Show, STARRED, type Stream, streamHref } from './stream';
 import type { Subscription } from './types';
 import { BUTTON, PRIMARY, QUIET } from './ui';
@@ -39,78 +40,81 @@ export function ReaderLayout({
     }
 
     return (
-        <div className="min-h-screen bg-bg font-ui text-[14px] text-ink max-md:flex max-md:flex-col md:grid md:h-screen md:grid-cols-[18rem_minmax(0,1fr)]">
-            <a
-                href={`#${ARTICLES_ID}`}
-                className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-20 focus:rounded-md focus:bg-surface focus:px-3 focus:py-2"
-                onClick={(event) => {
-                    event.preventDefault();
-                    showArticles();
-                }}
-            >
-                Skip to articles
-            </a>
+        <RefreshProvider library={library} stream={stream}>
+            <div className="min-h-screen bg-bg font-ui text-[14px] text-ink max-md:flex max-md:flex-col md:grid md:h-screen md:grid-cols-[18rem_minmax(0,1fr)]">
+                <a
+                    href={`#${ARTICLES_ID}`}
+                    className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-20 focus:rounded-md focus:bg-surface focus:px-3 focus:py-2"
+                    onClick={(event) => {
+                        event.preventDefault();
+                        showArticles();
+                    }}
+                >
+                    Skip to articles
+                </a>
 
-            <nav
-                aria-label="Feeds"
-                className="flex flex-col border-rule max-md:border-b md:overflow-y-auto md:border-r"
-            >
-                <div className="flex items-center justify-between px-4 pt-5 pb-4">
-                    <Wordmark className="text-[1.9rem]" />
-                    <button
-                        type="button"
-                        className={`${BUTTON} md:hidden`}
-                        aria-expanded={menuOpen}
-                        onClick={() => setMenuOpen(!menuOpen)}
-                    >
-                        Menu
-                    </button>
-                </div>
-                <div className="px-3 pb-4">
-                    <button type="button" className={`${PRIMARY} w-full`} onClick={() => setDialog('subscribe')}>
-                        Subscribe to a feed
-                    </button>
-                </div>
-
-                <div className={`flex-1 pb-3 ${menuOpen ? '' : 'max-md:hidden'}`}>
-                    <FeedNav library={library} current={stream} show={show} onNavigate={showArticles} />
-                </div>
-
-                <div className={`border-t border-rule px-2 py-2 ${menuOpen ? '' : 'max-md:hidden'}`}>
-                    <div className="flex items-center justify-between gap-2 pr-1">
-                        <button type="button" className={QUIET} onClick={() => setDialog('setup')}>
-                            Set up a reader
+                <nav
+                    aria-label="Feeds"
+                    className="flex flex-col border-rule max-md:border-b md:overflow-y-auto md:border-r"
+                >
+                    <div className="flex items-center justify-between px-4 pt-5 pb-4">
+                        <Wordmark className="text-[1.9rem]" />
+                        <button
+                            type="button"
+                            className={`${BUTTON} md:hidden`}
+                            aria-expanded={menuOpen}
+                            onClick={() => setMenuOpen(!menuOpen)}
+                        >
+                            Menu
                         </button>
-                        <AccentPicker />
                     </div>
-                    <div className="flex items-center justify-between gap-2">
-                        <span className="min-w-0 truncate pl-3 text-[13px] text-muted" title={user.email}>
-                            {user.email}
-                        </span>
-                        <Link href="/app/session" method="delete" as="button" className={QUIET}>
-                            Sign out
-                        </Link>
+                    <div className="flex gap-2 px-3 pb-4">
+                        <button type="button" className={`${PRIMARY} flex-1`} onClick={() => setDialog('subscribe')}>
+                            Subscribe to a feed
+                        </button>
+                        <RefreshButton target={ALL} />
                     </div>
-                </div>
-            </nav>
 
-            <main
-                id={ARTICLES_ID}
-                tabIndex={-1}
-                scroll-region=""
-                className="min-w-0 bg-surface focus:outline-none max-md:flex-1 md:overflow-y-auto"
-            >
-                {children}
-            </main>
+                    <div className={`flex-1 pb-3 ${menuOpen ? '' : 'max-md:hidden'}`}>
+                        <FeedNav library={library} current={stream} show={show} onNavigate={showArticles} />
+                    </div>
 
-            {dialog === 'subscribe' && (
-                <SubscribeDialog
-                    folders={library.folders.map((folder) => folder.name)}
-                    onClose={() => setDialog(null)}
-                />
-            )}
-            {dialog === 'setup' && <SetupDialog email={user.email} onClose={() => setDialog(null)} />}
-        </div>
+                    <div className={`border-t border-rule px-2 py-2 ${menuOpen ? '' : 'max-md:hidden'}`}>
+                        <div className="flex items-center justify-between gap-2 pr-1">
+                            <button type="button" className={QUIET} onClick={() => setDialog('setup')}>
+                                Set up a reader
+                            </button>
+                            <AccentPicker />
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="min-w-0 truncate pl-3 text-[13px] text-muted" title={user.email}>
+                                {user.email}
+                            </span>
+                            <Link href="/app/session" method="delete" as="button" className={QUIET}>
+                                Sign out
+                            </Link>
+                        </div>
+                    </div>
+                </nav>
+
+                <main
+                    id={ARTICLES_ID}
+                    tabIndex={-1}
+                    scroll-region=""
+                    className="min-w-0 bg-surface focus:outline-none max-md:flex-1 md:overflow-y-auto"
+                >
+                    {children}
+                </main>
+
+                {dialog === 'subscribe' && (
+                    <SubscribeDialog
+                        folders={library.folders.map((folder) => folder.name)}
+                        onClose={() => setDialog(null)}
+                    />
+                )}
+                {dialog === 'setup' && <SetupDialog email={user.email} onClose={() => setDialog(null)} />}
+            </div>
+        </RefreshProvider>
     );
 }
 

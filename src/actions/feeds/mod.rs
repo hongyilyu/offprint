@@ -8,7 +8,7 @@ pub mod parse;
 mod repair;
 
 use std::convert::Infallible;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use laravel::db::{self, Transaction, col};
 use laravel::prelude::*;
@@ -25,9 +25,9 @@ use crate::models::{Enclosure, FailureKind, Feed};
 /// The most feeds one poll refreshes.
 const BATCH_SIZE: usize = 50;
 const CONCURRENT_FETCHES: usize = 8;
-/// How long a request waits for the refresh it asked for. A fetch and a parse may each take longer, and
-/// the refresh then finishes after the answer.
-const REQUEST_REFRESH_SECONDS: i64 = 10;
+/// How long a request waits for the refreshes it asked for. A fetch and a parse may each take longer, and
+/// the refreshes under way then finish after the answer.
+pub const REQUEST_REFRESH_SECONDS: u64 = 10;
 /// The key of the advisory lock that lets one process at a time poll. Its bytes spell `offprint`.
 pub const POLLER_LOCK: i64 = 0x6f66_6670_7269_6e74;
 /// The most bytes one INSERT's rows carry, counting their entries' text and files' JSON and their
@@ -163,20 +163,67 @@ pub async fn refresh_due_feeds() -> laravel::Result<Option<Vec<Result<(), Failur
     Ok(Some(refreshed))
 }
 
-/// Refresh one feed while a request waits, at most `REQUEST_REFRESH_SECONDS`: for the first subscriber of
-/// a feed, so its first sync finds the feed's entries, or for a reader's "Fetch now". It answers the kind of
-/// failure the refresh ended with, if it ended within the wait with one.
-pub async fn refresh_in_request(feed_id: i64) -> laravel::Result<Option<FailureKind>> {
-    // A task of its own, so the request ending first can't cut the refresh short...
-    let refresh = task::spawn(async move {
-        let feed = Feed::find(feed_id).await?.expect("feeds are never deleted");
+/// Refresh these feeds while a request waits, at most `REQUEST_REFRESH_SECONDS`: for the first subscriber of a
+/// feed, so its first sync finds the feed's entries, or for a reader refreshing a feed, a folder or every feed.
+/// The longest due go first, `CONCURRENT_FETCHES` at a time, and none starts once the wait is over: those under
+/// way finish after the answer, and the rest are made due for the next poll. It answers the kinds of failure the
+/// refreshes ended with when every one ended within the wait, and none otherwise or when the feeds can't be read.
+pub async fn refresh_in_request(feed_ids: &[i64]) -> laravel::Result<Vec<FailureKind>> {
+    let wait = Duration::from_secs(REQUEST_REFRESH_SECONDS);
+    // The application's clock stands still in tests, and the request's wait runs on real time...
+    let started = Instant::now();
+    let feed_ids = feed_ids.to_vec();
+    // A task of its own, so the request ending first can't cut the refreshes short. Nothing awaits it past the wait,
+    // so it reports its own error...
+    let refreshes = task::spawn(async move {
+        let feeds = match Feed::query()
+            .filter(Feed::id.is_in(feed_ids))
+            .order_by(Feed::next_fetch_at)
+            .order_by(Feed::id)
+            .get()
+            .await
+        {
+            Ok(feeds) => feeds,
+            Err(error) => {
+                laravel::report(error);
+                return Vec::new();
+            }
+        };
 
-        Ok(refresh(feed).await.err().map(|failure| failure.kind))
+        let Ok(failures) = task::map(feeds, CONCURRENT_FETCHES, |feed| {
+            let reached = started.elapsed() < wait;
+            async move {
+                if !reached {
+                    make_due(&feed).await;
+                    return Ok::<_, Infallible>(None);
+                }
+
+                Ok(refresh(feed).await.err().map(|failure| failure.kind))
+            }
+        })
+        .await;
+
+        failures.into_iter().flatten().collect()
     });
 
-    match task::timeout(REQUEST_REFRESH_SECONDS.seconds(), refresh).await {
-        Ok(finished) => finished.map_err(laravel::Error::from)?,
-        Err(_) => Ok(None),
+    match task::timeout(wait, refreshes).await {
+        Ok(finished) => Ok(finished?),
+        Err(_) => Ok(Vec::new()),
+    }
+}
+
+/// Make a feed the wait never reached due now. The update matches the `next_fetch_at` the request loaded, so a
+/// refresh since then keeps its newer interval or backoff, and a feed already due is left alone.
+async fn make_due(feed: &Feed) {
+    let now = laravel::now().timestamp();
+    let made_due = db::query!(
+        "UPDATE feeds SET next_fetch_at = {now}
+         WHERE id = {feed.id} AND next_fetch_at = {feed.next_fetch_at} AND next_fetch_at > {now}"
+    )
+    .update()
+    .await;
+    if let Err(error) = made_due {
+        laravel::report(error);
     }
 }
 

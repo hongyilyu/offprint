@@ -6,6 +6,9 @@ export type Stream =
     | { kind: 'feed'; feed_id: number }
     | { kind: 'folder'; name: string };
 
+/** Starred names no feeds of its own, so a refresh can't fetch it. */
+export type Refreshable = Extract<Stream, { kind: 'all' | 'feed' | 'folder' }>;
+
 export type Show = 'all' | 'unread';
 
 export const ALL = { kind: 'all' } as const satisfies Stream;
@@ -26,7 +29,8 @@ export function streamHref(stream: Stream, show: Show): string {
     }
 }
 
-export function streamToMark(stream: Stream) {
+/** A stream named in a write's body, as `stream-reads` and `feed-refreshes` read it. */
+export function streamBody(stream: Stream) {
     switch (stream.kind) {
         case 'all':
             return { all: true };
