@@ -10,12 +10,8 @@
 //! A body that took over a parser could open no new descriptor once the child has limited itself, so no
 //! file or socket, and would keep only those the child already holds: its standard streams and its
 //! runtime's own. Every offprint process makes itself non-dumpable, which hides its environment, memory and
-//! descriptors from any process of its user without `CAP_SYS_PTRACE`, the child included. The child can
-//! still signal or `prlimit` any process of its user, which can stop the server. Where the host lets a
-//! process trace others of its user (`kernel.yama.ptrace_scope` 0), it can also read or take over a
-//! dumpable process of that user, such as a shell opened in the container, and, when the binary is
-//! readable, another offprint process between its start and its `main()`. The image's binary is
-//! execute-only for the user it runs as, so Linux starts each offprint process of that user non-dumpable.
+//! descriptors from any process of its user without `CAP_SYS_PTRACE`, the child included. What such a body
+//! could still do is in the README's Security section.
 //!
 //! The child needs Linux, as the production image is: it starts as `/proc/self/exe`, reads its own
 //! `/proc/self/status` and counts every mapping against `RLIMIT_DATA`, which Linux does since 4.7.

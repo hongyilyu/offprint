@@ -105,10 +105,11 @@ jobs:
                   timeout 30 sh -c "until curl -fs -o /dev/null -H 'Host: healthcheck.railway.app' http://127.0.0.1:8000/up; do sleep 1; done"
                   [[ $(curl -fsS http://127.0.0.1:8000/app/login) == */vendor/reader/* ]]
                   test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: attacker.example' http://127.0.0.1:8000/app/login)" = 400
-                  # The image runs as an unprivileged user that can execute the binary but not read it, and the
-                  # parse child still starts from it and limits itself through /proc as that user.
+                  # The image runs as an unprivileged user, and the binary is root's and execute-only, so that
+                  # user can run it but not read it or make it readable. The parse command still starts from
+                  # it and limits itself through /proc as that user.
                   test "$(docker exec offprint id -u)" = 10001
-                  docker exec offprint sh -c 'test -x /app/offprint && ! test -r /app/offprint'
+                  test "$(docker exec offprint stat -c %u:%a /app/offprint)" = 0:111
                   printf '%s\n' https://feeds.example/a 0 \
                       '<rss version="2.0"><channel><title>A</title><item><title>one</title><guid>1</guid></item></channel></rss>' \
                       | docker exec -i offprint /app/offprint feeds:parse | grep -q '"one"'

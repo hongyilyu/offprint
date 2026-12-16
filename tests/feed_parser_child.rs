@@ -502,7 +502,7 @@ fn the_parser_child_limits_its_cpu_time_memory_and_descriptors_and_dumps_no_core
 
 #[test]
 fn another_process_of_its_user_cant_read_a_parser_childs_environment_or_descriptors() {
-    // Root usually holds CAP_SYS_PTRACE, with which a process reads even a non-dumpable process's /proc entries.
+    // Root may read any process's /proc entries.
     if rustix::process::geteuid().is_root() {
         return;
     }
@@ -548,6 +548,10 @@ async fn a_parser_child_writes_nothing_to_standard_error_for_html_that_html5ever
 
 #[test]
 fn a_parser_child_started_from_a_binary_its_user_can_execute_but_not_read_answers_as_usual() {
+    // Root reads past the mode.
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("execute-only-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let binary = dir.join("offprint");
@@ -560,6 +564,7 @@ fn a_parser_child_started_from_a_binary_its_user_can_execute_but_not_read_answer
         .status()
         .unwrap();
     assert!(installed.success(), "{installed}");
+    let opened = std::fs::File::open(&binary).err().map(|error| error.kind());
     let url = Url::parse("https://blog.example.org/feed.xml").unwrap();
     let input = child::request(rss(&[("a", "A")]).as_bytes(), &url, Timestamp::UNIX_EPOCH);
 
@@ -567,6 +572,11 @@ fn a_parser_child_started_from_a_binary_its_user_can_execute_but_not_read_answer
     std::fs::remove_file(&binary).unwrap();
     std::fs::remove_dir(&dir).unwrap();
 
+    assert_eq!(
+        opened,
+        Some(io::ErrorKind::PermissionDenied),
+        "this user can read the copy"
+    );
     assert!(
         run.status.success(),
         "{}: {}",

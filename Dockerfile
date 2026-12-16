@@ -17,9 +17,11 @@ COPY build.rs ./
 COPY database ./database
 COPY src ./src
 COPY --from=reader /src/dist ./dist
-# `laravel::embed!` compiles dist/ into the binary.
+# `laravel::embed!` compiles dist/ into the binary. The binary is left execute-only, so Linux starts each
+# offprint process non-dumpable rather than only from `main()` on: see Security in the README.
 RUN touch src/main.rs src/lib.rs \
-    && cargo build --release --locked
+    && cargo build --release --locked \
+    && chmod 0111 target/release/offprint
 
 FROM debian:trixie-slim
 RUN apt-get update \
@@ -28,8 +30,7 @@ RUN apt-get update \
 RUN groupadd --system --gid 10001 offprint \
     && useradd --system --uid 10001 --gid offprint --no-create-home --shell /usr/sbin/nologin offprint
 WORKDIR /app
-# Execute-only, so Linux starts each offprint process non-dumpable rather than only from `main()` on.
-COPY --from=server --chmod=0111 /src/target/release/offprint /app/offprint
+COPY --from=server /src/target/release/offprint /app/offprint
 USER 10001:10001
 # The container's network is the boundary: publish the port on 127.0.0.1 locally, or put a platform's proxy in front.
 ENV APP_NAME=offprint \
