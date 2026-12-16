@@ -118,10 +118,11 @@ fn read(body: &[u8], base: &Url) -> Result<model::Feed, NotAFeed> {
         .map_err(|error| NotAFeed(format!("the response isn't a feed: {error}")))
 }
 
-/// The icon a feed declares: Atom `<icon>` or JSON Feed `favicon`, else a logo whose declared size, if
-/// it gives one, is near square (JSON Feed `icon`, RSS `<image>`, `itunes:image`). An Atom `<logo>` is
-/// never one, since RFC 4287 gives it a 2:1 shape. feed-rs resolves an Atom URL against `xml:base` and
-/// leaves the others as written.
+/// The icon a feed declares: Atom `<icon>` or JSON Feed `favicon`, else a logo whose declared width and
+/// height, when it gives both, are near square (JSON Feed `icon`, RSS `<image>`, `itunes:image`). An Atom
+/// `<logo>` is never one, since RFC 4287 gives it a 2:1 shape. feed-rs resolves an Atom URL against
+/// `xml:base` and leaves the others as written. A blank URL resolves to the feed itself, which is never
+/// its icon.
 fn declared_icon(feed: &model::Feed, fetched_from: &Url) -> Option<String> {
     let logo = feed
         .logo
@@ -131,7 +132,8 @@ fn declared_icon(feed: &model::Feed, fetched_from: &Url) -> Option<String> {
     feed.icon
         .iter()
         .chain(logo)
-        .find_map(|image| web_url(&image.uri, fetched_from).filter(|url| url.as_str().len() <= Feed::MAX_URL_BYTES))
+        .filter_map(|image| web_url(&image.uri, fetched_from))
+        .find(|url| url != fetched_from && url.as_str().len() <= Feed::MAX_URL_BYTES)
         .map(String::from)
 }
 
