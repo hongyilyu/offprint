@@ -89,10 +89,11 @@ fn rank(tag: &str) -> Option<(Bucket, bool, u32)> {
     Some((bucket, media, side.map_or(0, |side| side.abs_diff(TARGET_PX))))
 }
 
-/// The URL an icon link's start tag points to, or `None` when it's not one offprint could fetch. A
+/// The URL an icon link's start tag points to, or `None` when it's not one offprint could use. A
 /// link is to SVG when the essence of its `type`, the part before any `;`, is `image/svg+xml`, or when
-/// it has no `type` and its path ends in `.svg`. A link with a raster `type` is kept whatever its path.
-/// The `type` is read as written, since none of the cleaner's escapes is in a valid one.
+/// it has no `type`, or an empty one, and its path ends in `.svg`. A link with any other `type` is kept
+/// whatever its path. The `type` is read as written, since none of the cleaner's escapes is in a valid
+/// one.
 fn icon_url(tag: &str, base: &Url) -> Option<Url> {
     let mut url = web_url(&decoded(attribute(tag, "href")?), base)?;
     url.set_fragment(None);

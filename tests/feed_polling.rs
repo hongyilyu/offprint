@@ -368,8 +368,8 @@ async fn a_304_moves_only_the_schedule(app: Application) -> laravel::Result<()> 
     app.travel(31.minutes());
     refresh().await;
 
-    http.assert_sent_count(2);
     http.assert_not_sent(|request| request.url().contains("elsewhere.example.org"));
+    http.assert_sent_count(2);
     let after = entries_of(&feed).await;
     assert_eq!(format!("{after:?}"), format!("{before:?}"));
     let feed = reload(&feed).await;
@@ -405,6 +405,7 @@ async fn a_200_replaces_the_icon_a_feed_declares_and_a_304_keeps_it(app: Applica
     app.travel(31.minutes());
     refresh().await;
     assert_eq!(declared_icon().await.as_deref(), Some(icon));
+    assert_eq!(reload(&feed).await.failure_count, 0, "the 304 is a poll that worked");
 
     app.travel(31.minutes());
     refresh().await;

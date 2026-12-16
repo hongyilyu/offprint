@@ -635,6 +635,13 @@ fn a_blank_or_fragment_only_declared_icon_is_not_the_feed_itself() {
             "favicon {favicon:?} of {feed_url}"
         );
     }
+    assert_eq!(
+        parsed_body(&json("?size=64"), "https://json.example.org/feed.json")
+            .icon
+            .as_deref(),
+        Some("https://json.example.org/feed.json?size=64"),
+        "another query is another resource"
+    );
     assert_eq!(parsed_body(podcast, "https://cast.example.org/rss#reader").icon, None);
     assert_eq!(
         parsed_body(atom, "https://atom.example.org/feed.atom#reader").icon,

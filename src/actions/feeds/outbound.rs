@@ -150,7 +150,7 @@ pub async fn get_page(url: &Url, time_left: SignedDuration) -> Result<Page, Fail
 }
 
 async fn within<T>(time_left: SignedDuration, fetch: impl Future<Output = Result<T, Failure>>) -> Result<T, Failure> {
-    task::timeout(FETCH_TIMEOUT.min(time_left).max(SignedDuration::ZERO), fetch)
+    task::timeout(time_left.clamp(SignedDuration::ZERO, FETCH_TIMEOUT), fetch)
         .await
         .unwrap_or_else(|_| Err(Failure::of(FailureKind::TimedOut)))
 }
