@@ -158,8 +158,9 @@
         cursor: pointer;
     }
 
-    /* The wordmark: lowercase Old Standard italic, thickened a little so its hairlines hold at this size, with
-       a salmon second impression behind "off" that sits up and to the left so it reads as a misprint. */
+    /* The wordmark: lowercase Old Standard italic, thickened a little so its hairlines hold at the reader's small
+       sizes, with a salmon second impression behind "off" that sits up and to the left so it reads as a misprint.
+       The landing page shows it at display size, where the hairlines hold without the thickening, so it drops it. */
     .wordmark {
         font-family: var(--font-wordmark);
         font-style: italic;
@@ -169,6 +170,16 @@
 
     .wordmark > span {
         text-shadow: -0.055em -0.035em 0 #ee8778;
+    }
+
+    .wordmark.imprint > span {
+        animation: imprint 0.6s 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+    }
+
+    @keyframes imprint {
+        from {
+            text-shadow: 0 0 0 #ee8778;
+        }
     }
 
     /* Inertia's progress bar. Inertia would bring these rules as an inline style, which the page's policy
