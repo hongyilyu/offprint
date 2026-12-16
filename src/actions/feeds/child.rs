@@ -7,9 +7,15 @@
 //! bounds only what it models. The operating system bounds a process whatever runs in it, so a body
 //! that goes past the child's limits ends the child, and its feed backs off like any failure.
 //!
-//! A body that took over a parser would gain little. Once limited, the child can open no file or socket,
-//! so it reaches nothing beyond the standard streams it started with. Every offprint process makes itself
-//! non-dumpable, so the child can't read the server's environment or memory either.
+//! A body that took over a parser could open no new descriptor once the child has limited itself, so no
+//! file or socket, and would keep only those the child already holds: its standard streams and its
+//! runtime's own. Every offprint process makes itself non-dumpable, which hides its environment, memory and
+//! descriptors from any process of its user without `CAP_SYS_PTRACE`, the child included. The child can
+//! still signal or `prlimit` any process of its user, which can stop the server. Where the host lets a
+//! process trace others of its user (`kernel.yama.ptrace_scope` 0), it can also read or take over a
+//! dumpable process of that user, such as a shell opened in the container, and, when the binary is
+//! readable, another offprint process between its start and its `main()`. The image's binary is
+//! execute-only for the user it runs as, so Linux starts each offprint process of that user non-dumpable.
 //!
 //! The child needs Linux, as the production image is: it starts as `/proc/self/exe`, reads its own
 //! `/proc/self/status` and counts every mapping against `RLIMIT_DATA`, which Linux does since 4.7.
@@ -50,7 +56,8 @@ static PARSING: Semaphore = Semaphore::const_new(MAX_CHILDREN);
 ///
 /// The child's own environment holds no secret: it gets none of this process's environment, so not
 /// `DATABASE_URL` or `APP_KEY`, and it runs from `/`, so it reads no `.env`. It runs as the same user as
-/// the server, but the server is non-dumpable, so the child can't read the server's `/proc/<pid>/environ`.
+/// the server, and the server is non-dumpable, so without `CAP_SYS_PTRACE` the child can't read the
+/// server's `/proc/<pid>/environ`.
 ///
 /// Its one variable turns its logging off: html5ever logs a warning for each piece of content it finds
 /// misplaced in a table, and writing those would spend the child's CPU seconds on lines the poller drops.

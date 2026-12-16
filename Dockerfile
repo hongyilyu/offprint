@@ -28,7 +28,8 @@ RUN apt-get update \
 RUN groupadd --system --gid 10001 offprint \
     && useradd --system --uid 10001 --gid offprint --no-create-home --shell /usr/sbin/nologin offprint
 WORKDIR /app
-COPY --from=server /src/target/release/offprint /app/offprint
+# Execute-only, so Linux starts each offprint process non-dumpable rather than only from `main()` on.
+COPY --from=server --chmod=0111 /src/target/release/offprint /app/offprint
 USER 10001:10001
 # The container's network is the boundary: publish the port on 127.0.0.1 locally, or put a platform's proxy in front.
 ENV APP_NAME=offprint \

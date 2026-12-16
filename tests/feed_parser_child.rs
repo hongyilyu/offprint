@@ -14,6 +14,7 @@ use app::models::{Entry, FailureKind, Feed};
 use laravel::http::client::{self, HttpFake};
 use laravel::process::{self, FakeResult, Invocation, ProcessFake};
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use support::{due_feed, entries_of, fixture, parser, refresh, reload, rss};
 use url::Url;
 
@@ -105,7 +106,7 @@ fn binary_parser(inputs: impl IntoIterator<Item = Vec<u8>>) -> (ProcessFake, Arc
                 loop {
                     let next = queue.lock().unwrap().next();
                     let Some(input) = next else { break };
-                    let run = run_parser(input);
+                    let run = run_parser(env!("CARGO_BIN_EXE_offprint"), input);
                     runs.lock().unwrap().push(run);
                 }
             });
@@ -134,9 +135,10 @@ fn binary_parser(inputs: impl IntoIterator<Item = Vec<u8>>) -> (ProcessFake, Arc
     (fake, runs)
 }
 
-/// Run the real binary's `feeds:parse` from `/` with only `PARSER_ENV`, writing `input` to it.
-fn run_parser(input: Vec<u8>) -> ParserRun {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_offprint"))
+/// Run `feeds:parse` of `program`, a build of offprint, from `/` with only `PARSER_ENV`, writing `input`
+/// to it.
+fn run_parser(program: impl AsRef<OsStr>, input: Vec<u8>) -> ParserRun {
+    let mut child = Command::new(program)
         .arg("feeds:parse")
         .current_dir("/")
         .env_clear()
@@ -500,11 +502,11 @@ fn the_parser_child_limits_its_cpu_time_memory_and_descriptors_and_dumps_no_core
 
 #[test]
 fn another_process_of_its_user_cant_read_a_parser_childs_environment_or_descriptors() {
-    // Root may read any process's /proc entries.
+    // Root usually holds CAP_SYS_PTRACE, with which a process reads even a non-dumpable process's /proc entries.
     if rustix::process::geteuid().is_root() {
         return;
     }
-    let child = waiting_parser();
+    let mut child = waiting_parser();
     let environ = format!("/proc/{}/environ", child.id());
     let denied =
         |read: &io::Result<Vec<u8>>| matches!(read, Err(error) if error.kind() == io::ErrorKind::PermissionDenied);
@@ -515,6 +517,8 @@ fn another_process_of_its_user_cant_read_a_parser_childs_environment_or_descript
         read = std::fs::read(&environ);
     }
     let descriptor = std::fs::read_link(format!("/proc/{}/fd/0", child.id()));
+    // A dead child's /proc entries deny both reads as well, so only a running child proves the flag.
+    assert_eq!(child.try_wait().unwrap(), None, "the parser child stopped");
     stop(child);
 
     assert_eq!(
@@ -534,12 +538,42 @@ async fn a_parser_child_writes_nothing_to_standard_error_for_html_that_html5ever
     let (feed, _) = due_feed("https://blog.example.org/feed.xml").await;
     let body = rss_item("https://blog.example.org/post", "<table><i>x</i></table>");
 
-    let run = run_parser(parser_input(&feed, body.as_bytes()));
+    let run = run_parser(env!("CARGO_BIN_EXE_offprint"), parser_input(&feed, body.as_bytes()));
 
     assert_eq!(String::from_utf8_lossy(&run.errors), "");
     assert!(run.status.success(), "{}", run.status);
 
     Ok(())
+}
+
+#[test]
+fn a_parser_child_started_from_a_binary_its_user_can_execute_but_not_read_answers_as_usual() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("execute-only-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let binary = dir.join("offprint");
+    // `install` writes the copy in a process of its own. Had this process written it, a child that another
+    // test forked meanwhile would hold it open for writing until that child execs, and running the copy then
+    // would fail with ETXTBSY.
+    let installed = Command::new("install")
+        .args(["-m", "0111", env!("CARGO_BIN_EXE_offprint")])
+        .arg(&binary)
+        .status()
+        .unwrap();
+    assert!(installed.success(), "{installed}");
+    let url = Url::parse("https://blog.example.org/feed.xml").unwrap();
+    let input = child::request(rss(&[("a", "A")]).as_bytes(), &url, Timestamp::UNIX_EPOCH);
+
+    let run = run_parser(&binary, input.clone());
+    std::fs::remove_file(&binary).unwrap();
+    std::fs::remove_dir(&dir).unwrap();
+
+    assert!(
+        run.status.success(),
+        "{}: {}",
+        run.status,
+        String::from_utf8_lossy(&run.errors)
+    );
+    assert_eq!(run.output, child::answer(&input).unwrap());
 }
 
 /// A feed as large as the biggest real ones, with the markup real entries hold.
