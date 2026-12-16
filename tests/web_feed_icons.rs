@@ -1,10 +1,14 @@
 //! A feed's stored icon, which the reader loads by the feed's `icon_key` for a signed-in account only.
 
+mod support;
+
 use app::models::{Feed, Subscription, User};
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
+use serde_json::json;
+use support::inertia_form;
 
 /// The route serves the stored bytes whatever they are, so the server's own icon stands in for a feed's.
 const PNG: &[u8] = include_bytes!("../public/apple-touch-icon.png");
@@ -119,23 +123,35 @@ async fn the_icon_sets_no_cookie_the_reader_s_pages_do_not(app: Application) {
 }
 
 #[laravel::test]
-async fn a_guest_gets_no_icon(app: Application) {
+async fn a_guest_gets_the_answer_an_unknown_key_gets_and_signing_in_next_opens_the_reader(app: Application) {
     let (alice, feed) = stored_icon().await;
-    let etag = app
-        .get(icon_path(&feed))
+    let stored = app.get(icon_path(&feed)).acting_as(&alice).await;
+    let etag = stored.header("etag").unwrap().to_owned();
+    let unknown = app
+        .get(format!("/feed-icons/{}", laravel::str::uuid()))
         .acting_as(&alice)
-        .await
-        .header("etag")
-        .unwrap()
-        .to_owned();
+        .await;
 
     for guest in [
         app.get(icon_path(&feed)).await,
         app.get(icon_path(&feed)).header("if-none-match", &etag).await,
     ] {
-        guest.assert_redirect_to("/app/login").assert_header_missing("etag");
-        assert_ne!(guest.header("content-type"), Some("image/png"));
+        assert_eq!(guest.status(), StatusCode::NOT_FOUND);
+        assert_eq!(headers(&guest), headers(&unknown));
+        assert_eq!(guest.text(), unknown.text());
     }
+
+    create!(User::factory() { email: "bob@example.org", password: "browser password" })
+        .await
+        .unwrap();
+    let guest = app.get(icon_path(&feed)).await;
+    inertia_form(
+        app.post("/app/login"),
+        json!({ "email": "bob@example.org", "password": "browser password" }),
+    )
+    .with_cookies_from(&guest)
+    .await
+    .assert_redirect_to("/app");
 }
 
 #[laravel::test]

@@ -42,11 +42,11 @@ pub fn routes(route: &mut Router) {
         route.delete("/app/app-passwords/{app_password}", app_passwords::destroy);
     });
 
-    // An `<img>` can't send the header `pinned_account` checks, and the reader's `no-store` would make the
-    // browser fetch every icon again on every page.
+    // The reader's `no-store` would make the browser fetch every icon again on every page. The handler
+    // checks the session itself.
     route
         .get("/feed-icons/{key}", feed_icons::show)
-        .middleware((Authenticate, CacheHeaders::new().private().max_age(24.hours()).etag()))
+        .middleware(CacheHeaders::new().private().max_age(24.hours()).etag())
         .without_middleware::<reader_headers>();
 
     route.fallback(async || laravel::abort(404));
