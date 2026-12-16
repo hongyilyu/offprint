@@ -1,10 +1,9 @@
 mod support;
 
 use std::ffi::OsStr;
-use std::io::{self, Write};
-use std::os::unix::process::ExitStatusExt;
+use std::io;
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -12,10 +11,13 @@ use app::actions::feeds::parse::ParsedEntry;
 use app::actions::feeds::{backoff, child, parse};
 use app::models::{Entry, FailureKind, Feed};
 use laravel::http::client::{self, HttpFake};
-use laravel::process::{self, FakeResult, Invocation, ProcessFake};
+use laravel::process::{self, Invocation, ProcessFake};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
-use support::{due_feed, entries_of, fixture, parser, refresh, reload, rss};
+use support::{
+    CHILD_ENV, ChildRun, due_feed, entries_of, faked, fixture, limit, limits_of, parser, refresh, reload, rss,
+    run_child, stop, waiting_child,
+};
 use url::Url;
 
 /// The input the poller gives a parser child for `body`, fetched from the feed's own URL at the
@@ -28,7 +30,7 @@ fn parser_input(feed: &Feed, body: &[u8]) -> Vec<u8> {
 
 /// Fake each feed's URL answering with its body, and the parser child with runs of the real binary on
 /// the inputs the poller will send it.
-fn served_through_the_real_child(bodies: &[(Feed, impl AsRef<[u8]>)]) -> (HttpFake, ProcessFake, Arc<Vec<ParserRun>>) {
+fn served_through_the_real_child(bodies: &[(Feed, impl AsRef<[u8]>)]) -> (HttpFake, ProcessFake, Arc<Vec<ChildRun>>) {
     let mut http = client::fake();
     for (feed, body) in bodies {
         http = http.with(
@@ -68,20 +70,8 @@ fn assert_stored_as_parsed(stored: &[Entry], parsed: &[ParsedEntry]) {
     }
 }
 
-/// How one run of the real `offprint feeds:parse` went.
-#[derive(Debug)]
-struct ParserRun {
-    input: Vec<u8>,
-    status: ExitStatus,
-    output: Vec<u8>,
-    errors: Vec<u8>,
-    /// The child's own peak RSS, from its `VmHWM`. `wait4`'s maximum RSS can't stand in: a forked
-    /// child's starts at its parent's RSS.
-    peak_rss_bytes: u64,
-}
-
-impl ParserRun {
-    /// The answering URL, the first line of the input.
+impl ChildRun {
+    /// The answering URL, the first line of a parser's input.
     fn feed_url(&self) -> String {
         let line = self.input.split(|byte| *byte == b'\n').next().unwrap_or_default();
 
@@ -89,15 +79,12 @@ impl ParserRun {
     }
 }
 
-/// The environment the poller gives a parser child, and nothing else.
-const PARSER_ENV: [(&str, &str); 1] = [("LOG_LEVEL", "off")];
-
-/// Fake the feed parser child with runs of the real `offprint` binary, made by `run_parser` on each
+/// Fake the feed parser child with runs of the real `offprint` binary, made by `run_child` on each
 /// input before the poll: a run can take seconds, longer than the test database's one connection lets
 /// a query wait (5 s), so it can't happen inside the poll. The fake answers the poller with the run
 /// made on exactly the input it sent, to a child started as the runs were. At most
 /// `child::MAX_CHILDREN` runs go at once, as in production.
-fn binary_parser(inputs: impl IntoIterator<Item = Vec<u8>>) -> (ProcessFake, Arc<Vec<ParserRun>>) {
+fn binary_parser(inputs: impl IntoIterator<Item = Vec<u8>>) -> (ProcessFake, Arc<Vec<ChildRun>>) {
     let queue = Mutex::new(inputs.into_iter().collect::<Vec<_>>().into_iter());
     let runs = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
@@ -106,7 +93,7 @@ fn binary_parser(inputs: impl IntoIterator<Item = Vec<u8>>) -> (ProcessFake, Arc
                 loop {
                     let next = queue.lock().unwrap().next();
                     let Some(input) = next else { break };
-                    let run = run_parser(env!("CARGO_BIN_EXE_offprint"), input);
+                    let run = run_child(env!("CARGO_BIN_EXE_offprint"), "feeds:parse", input);
                     runs.lock().unwrap().push(run);
                 }
             });
@@ -120,7 +107,7 @@ fn binary_parser(inputs: impl IntoIterator<Item = Vec<u8>>) -> (ProcessFake, Arc
             "a parser child must not see the server's environment"
         );
         assert_eq!(child.path(), Path::new("/"));
-        for (name, value) in PARSER_ENV {
+        for (name, value) in CHILD_ENV {
             assert_eq!(child.env(name).and_then(OsStr::to_str), Some(value), "{name}");
         }
         let input = child.input().unwrap_or_default();
@@ -133,72 +120,6 @@ fn binary_parser(inputs: impl IntoIterator<Item = Vec<u8>>) -> (ProcessFake, Arc
     });
 
     (fake, runs)
-}
-
-/// Run `feeds:parse` of `program`, a build of offprint, from `/` with only `PARSER_ENV`, writing `input`
-/// to it.
-fn run_parser(program: impl AsRef<OsStr>, input: Vec<u8>) -> ParserRun {
-    let mut child = Command::new(program)
-        .arg("feeds:parse")
-        .current_dir("/")
-        .env_clear()
-        .envs(PARSER_ENV)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let pid = child.id();
-    let mut stdin = child.stdin.take().unwrap();
-    let written = input.clone();
-
-    let writer = std::thread::spawn(move || {
-        // A child that dies at its limit stops reading, which isn't the test's failure.
-        let _ = stdin.write_all(&written);
-    });
-    let sampler = std::thread::spawn(move || peak_rss(pid));
-    let finished = child.wait_with_output().unwrap();
-    writer.join().unwrap();
-
-    ParserRun {
-        input,
-        status: finished.status,
-        output: finished.stdout,
-        errors: finished.stderr,
-        peak_rss_bytes: sampler.join().unwrap(),
-    }
-}
-
-/// The highest `VmHWM` a process reports before its memory is gone, polled every half millisecond.
-fn peak_rss(pid: u32) -> u64 {
-    let mut peak = 0;
-    loop {
-        let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/status")) else {
-            return peak;
-        };
-        let Some(kib) = status
-            .lines()
-            .find_map(|line| line.strip_prefix("VmHWM:"))
-            .and_then(|kib| kib.trim().strip_suffix("kB")?.trim().parse::<u64>().ok())
-        else {
-            return peak;
-        };
-        peak = peak.max(kib * 1024);
-        std::thread::sleep(Duration::from_micros(500));
-    }
-}
-
-/// A run as the poller would have seen it, with a signal as a shell reports it, 128 plus its number.
-fn faked(run: &ParserRun) -> FakeResult {
-    let code = run
-        .status
-        .code()
-        .unwrap_or_else(|| 128 + run.status.signal().expect("a run with no exit code ended by a signal"));
-
-    process::result()
-        .output(run.output.clone())
-        .error_output(run.errors.clone())
-        .exit_code(code)
 }
 
 #[laravel::test]
@@ -428,7 +349,7 @@ async fn the_parser_child_gets_the_body_on_stdin_and_none_of_the_servers_environ
             && child.arguments() == ["feeds:parse"]
             && child.path() == Path::new("/")
             && !child.inherits_env()
-            && PARSER_ENV
+            && CHILD_ENV
                 .iter()
                 .all(|(name, value)| child.env(name) == Some(OsStr::new(value)))
             && child.env("DATABASE_URL").is_none()
@@ -443,60 +364,21 @@ async fn the_parser_child_gets_the_body_on_stdin_and_none_of_the_servers_environ
     Ok(())
 }
 
-/// A soft and hard limit as `/proc/<pid>/limits` lists them, such as `["10", "11"]` for `Max cpu time`.
-fn limit(limits: &str, name: &str) -> Vec<String> {
-    limits
-        .lines()
-        .find_map(|line| line.strip_prefix(name))
-        .map_or_else(Vec::new, |values| {
-            values.split_whitespace().take(2).map(str::to_owned).collect()
-        })
-}
-
-/// The real binary's `feeds:parse`, started as the poller starts it, waiting for its input.
-fn waiting_parser() -> Child {
-    Command::new(env!("CARGO_BIN_EXE_offprint"))
-        .arg("feeds:parse")
-        .current_dir("/")
-        .env_clear()
-        .envs(PARSER_ENV)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap()
-}
-
-fn stop(mut child: Child) {
-    drop(child.stdin.take());
-    let _ = child.kill();
-    child.wait().unwrap();
-}
-
 #[test]
 fn the_parser_child_limits_its_cpu_time_memory_and_descriptors_and_dumps_no_core_before_it_reads_a_body() {
-    let child = waiting_parser();
     let expected = [
         ("Max cpu time", ["10", "11"]),
         ("Max core file size", ["0", "0"]),
         ("Max open files", ["0", "0"]),
     ];
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut limits = String::new();
-    while Instant::now() < deadline && !expected.iter().all(|(name, values)| limit(&limits, name) == values) {
-        limits = std::fs::read_to_string(format!("/proc/{}/limits", child.id())).unwrap_or_default();
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    stop(child);
+    let (limits, budget) = limits_of("feeds:parse", &expected);
 
     for (name, values) in expected {
         assert_eq!(limit(&limits, name), values, "{limits}");
     }
-    let data = limit(&limits, "Max data size");
-    let bytes: u64 = data[0].parse().unwrap();
     assert!(
-        data[0] == data[1] && (256 << 20..512 << 20).contains(&bytes),
-        "a child maps what it maps once started plus 256 MiB: {limits}"
+        budget.abs_diff(256 << 20) <= 1 << 20,
+        "the parser may map {budget} bytes more than it maps once started, not 256 MiB: {limits}"
     );
 }
 
@@ -506,7 +388,7 @@ fn another_process_of_its_user_cant_read_a_parser_childs_environment_or_descript
     if rustix::process::geteuid().is_root() {
         return;
     }
-    let mut child = waiting_parser();
+    let mut child = waiting_child("feeds:parse");
     let environ = format!("/proc/{}/environ", child.id());
     let denied =
         |read: &io::Result<Vec<u8>>| matches!(read, Err(error) if error.kind() == io::ErrorKind::PermissionDenied);
@@ -538,7 +420,11 @@ async fn a_parser_child_writes_nothing_to_standard_error_for_html_that_html5ever
     let (feed, _) = due_feed("https://blog.example.org/feed.xml").await;
     let body = rss_item("https://blog.example.org/post", "<table><i>x</i></table>");
 
-    let run = run_parser(env!("CARGO_BIN_EXE_offprint"), parser_input(&feed, body.as_bytes()));
+    let run = run_child(
+        env!("CARGO_BIN_EXE_offprint"),
+        "feeds:parse",
+        parser_input(&feed, body.as_bytes()),
+    );
 
     assert_eq!(String::from_utf8_lossy(&run.errors), "");
     assert!(run.status.success(), "{}", run.status);
@@ -568,7 +454,7 @@ fn a_parser_child_started_from_a_binary_its_user_can_execute_but_not_read_answer
     let url = Url::parse("https://blog.example.org/feed.xml").unwrap();
     let input = child::request(rss(&[("a", "A")]).as_bytes(), &url, Timestamp::UNIX_EPOCH);
 
-    let run = run_parser(&binary, input.clone());
+    let run = run_child(&binary, "feeds:parse", input.clone());
     std::fs::remove_file(&binary).unwrap();
     std::fs::remove_dir(&dir).unwrap();
 

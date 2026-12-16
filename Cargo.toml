@@ -13,6 +13,7 @@ name = "app"
 ammonia = "4"
 feed-rs = "2"
 hex = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "webp"] }
 laravel-rust = { version = "0.3", default-features = false, features = ["database-postgres", "inertia"] }
 quick-xml = "0.41"
 # Only enables gzip decoding in laravel-rust's HTTP client, through feature unification.
