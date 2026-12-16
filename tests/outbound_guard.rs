@@ -3,11 +3,14 @@ mod support;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener};
 
-use app::actions::feeds::outbound::{PublicResolver, check, feed_client, is_public, redirect_target};
+use app::actions::feeds::outbound::{
+    Fetched, PublicResolver, Validators, check, feed_client, fetch, get_image, get_page, is_public, redirect_target,
+};
 use app::models::FailureKind;
 use laravel::http::client::reqwest::dns::Resolve;
 use laravel::http::client::{self, Request};
 use laravel::testing::prelude::*;
+use laravel::time::SignedDuration;
 use support::{due_feed, entries_of, parser, refresh, reload, rss};
 use url::Url;
 
@@ -149,6 +152,26 @@ async fn the_feed_client_never_connects_to_a_name_that_resolves_to_loopback(_app
     let sent = feed_client().get(format!("http://localhost:{port}/feed.xml")).await;
 
     assert!(sent.is_err(), "{sent:?}");
+    let accepted = listener.accept();
+    assert!(
+        accepted
+            .as_ref()
+            .is_err_and(|error| error.kind() == ErrorKind::WouldBlock),
+        "the listener on 127.0.0.1:{port} saw a connection: {accepted:?}"
+    );
+}
+
+#[laravel::test]
+async fn icon_fetches_never_connect_to_a_name_that_resolves_to_loopback(_app: Application) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    let image = get_image(&url(&format!("http://localhost:{port}/favicon.ico")), TIME_LEFT).await;
+    let page = get_page(&url(&format!("http://localhost:{port}/")), TIME_LEFT).await;
+
+    assert_eq!(image.unwrap_err().kind, FailureKind::Unreachable);
+    assert_eq!(page.unwrap_err().kind, FailureKind::Unreachable);
     let accepted = listener.accept();
     assert!(
         accepted
@@ -323,4 +346,185 @@ async fn fetches_identify_offprint_ask_for_feeds_and_stop_at_ten_mebibytes(_app:
     assert!(entries_of(&huge).await.is_empty());
 
     Ok(())
+}
+
+const TIME_LEFT: SignedDuration = SignedDuration::from_secs(30);
+
+fn url(url: &str) -> Url {
+    Url::parse(url).unwrap()
+}
+
+#[laravel::test]
+async fn icon_fetches_follow_redirects_only_to_public_addresses(_app: Application) {
+    let http = client::fake()
+        .with(
+            "sneaky.example.org/*",
+            client::response()
+                .status(302)
+                .header("location", "http://127.0.0.1/favicon.ico"),
+        )
+        .with("127.0.0.1/*", "icon")
+        .with("loop.example.org/*", |request: &Request| {
+            let hop: u32 = request.url().rsplit('/').next().unwrap().parse().unwrap();
+            client::response()
+                .status(307)
+                .header("location", &format!("/{}", hop + 1))
+        })
+        .prevent_stray_requests();
+
+    let image = get_image(&url("https://sneaky.example.org/favicon.ico"), TIME_LEFT).await;
+    let page = get_page(&url("https://sneaky.example.org/"), TIME_LEFT).await;
+    let looping = get_image(&url("https://loop.example.org/0"), TIME_LEFT).await;
+
+    http.assert_not_sent(|request| request.url().contains("127.0.0.1"));
+    assert_eq!(image.unwrap_err().kind, FailureKind::PrivateHost);
+    assert_eq!(page.unwrap_err().kind, FailureKind::PrivateHost);
+    assert_eq!(looping.unwrap_err().kind, FailureKind::Status(307));
+    assert_eq!(
+        http.sent()
+            .iter()
+            .filter(|request| request.url().contains("loop.example.org"))
+            .count(),
+        6
+    );
+}
+
+#[laravel::test]
+async fn icon_fetches_send_no_userinfo_or_fragment_at_any_hop(_app: Application) {
+    let http = client::fake()
+        .with(
+            "example.org/*",
+            client::response()
+                .status(302)
+                .header("location", "https://admin:secret@cdn.example.net/icon.png#large"),
+        )
+        .with("cdn.example.net/*", "icon")
+        .with("site.example.com/*", "<html></html>")
+        .prevent_stray_requests();
+
+    get_image(&url("https://user:pw@example.org/favicon.ico#top"), TIME_LEFT)
+        .await
+        .unwrap();
+    get_page(&url("https://user:pw@site.example.com/#top"), TIME_LEFT)
+        .await
+        .unwrap();
+
+    let sent = http.sent();
+    let urls: Vec<&str> = sent.iter().map(Request::url).collect();
+    assert_eq!(
+        urls,
+        [
+            "https://example.org/favicon.ico",
+            "https://cdn.example.net/icon.png",
+            "https://site.example.com/"
+        ]
+    );
+    assert!(sent.iter().all(|request| request.header("authorization").is_none()));
+}
+
+#[laravel::test]
+async fn icon_fetches_identify_offprint_and_ask_for_images_or_html(_app: Application) {
+    let http = client::fake()
+        .with("icons.example.org/*", "icon")
+        .with("site.example.org/*", "<html></html>")
+        .prevent_stray_requests();
+
+    get_image(&url("https://icons.example.org/favicon.ico"), TIME_LEFT)
+        .await
+        .unwrap();
+    get_page(&url("https://site.example.org/"), TIME_LEFT).await.unwrap();
+
+    let user_agent = Some(concat!("offprint/", env!("CARGO_PKG_VERSION")));
+    http.assert_sent(|request| {
+        request.url().contains("icons.example.org")
+            && request.header("user-agent") == user_agent
+            && request.header("accept").is_some_and(|accept| {
+                accept.starts_with("image/") && !accept.contains("image/avif") && !accept.contains("image/svg+xml")
+            })
+    });
+    http.assert_sent(|request| {
+        request.url().contains("site.example.org")
+            && request.header("user-agent") == user_agent
+            && request
+                .header("accept")
+                .is_some_and(|accept| accept.starts_with("text/html"))
+    });
+}
+
+#[laravel::test]
+async fn feeds_are_read_up_to_ten_mebibytes_and_refused_past_them(_app: Application) {
+    let _http = client::fake()
+        .with("fits.example.org/*", "x".repeat(10 * 1024 * 1024))
+        .with("huge.example.org/*", "x".repeat(10 * 1024 * 1024 + 1))
+        .prevent_stray_requests();
+    let validators = Validators {
+        etag: None,
+        last_modified: None,
+    };
+
+    let fits = fetch(&url("https://fits.example.org/feed.xml"), &validators).await;
+    let huge = fetch(&url("https://huge.example.org/feed.xml"), &validators).await;
+
+    let Fetched::Feed { body, .. } = fits.unwrap() else {
+        panic!("a 200 read as a 304")
+    };
+    assert_eq!(body.len(), 10 * 1024 * 1024);
+    let huge = huge.unwrap_err();
+    assert_eq!(huge.kind, FailureKind::TooLarge);
+    assert_eq!(huge.reason, "the response is larger than 10 MiB");
+}
+
+#[laravel::test]
+async fn icon_images_are_refused_over_two_mebibytes(_app: Application) {
+    let _http = client::fake()
+        .with("fits.example.org/*", "x".repeat(2 * 1024 * 1024))
+        .with("huge.example.org/*", "x".repeat(2 * 1024 * 1024 + 1))
+        .prevent_stray_requests();
+
+    let fits = get_image(&url("https://fits.example.org/favicon.ico"), TIME_LEFT).await;
+    let huge = get_image(&url("https://huge.example.org/favicon.ico"), TIME_LEFT).await;
+
+    assert_eq!(fits.unwrap().len(), 2 * 1024 * 1024);
+    let huge = huge.unwrap_err();
+    assert_eq!(huge.kind, FailureKind::TooLarge);
+    assert_eq!(huge.reason, "the response is larger than 2 MiB");
+}
+
+#[laravel::test]
+async fn site_pages_are_cut_at_512_kibibytes(_app: Application) {
+    let body = format!("<p>{}</p>\n", "x".repeat(993)).repeat(600);
+    let _http = client::fake()
+        .with("site.example.org/*", body.as_str())
+        .prevent_stray_requests();
+
+    let page = get_page(&url("https://site.example.org/"), TIME_LEFT).await.unwrap();
+
+    assert_eq!(page.body, &body.as_bytes()[..512 * 1024]);
+}
+
+#[laravel::test]
+async fn a_site_page_says_which_url_answered_or_fails_with_its_status(_app: Application) {
+    let _http = client::fake()
+        .with(
+            "old.example.org/*",
+            client::response()
+                .status(301)
+                .header("location", "https://www.example.org/home"),
+        )
+        .with("www.example.org/*", "<html></html>")
+        .with(
+            "moved.example.org/*",
+            client::response()
+                .status(302)
+                .header("location", "https://lost.example.org/page"),
+        )
+        .with("lost.example.org/*", client::response().status(404).body("not here"))
+        .prevent_stray_requests();
+
+    let found = get_page(&url("https://old.example.org/"), TIME_LEFT).await.unwrap();
+    let missing = get_page(&url("https://moved.example.org/"), TIME_LEFT).await;
+
+    assert_eq!(found.fetched_from.as_str(), "https://www.example.org/home");
+    assert_eq!(found.body, b"<html></html>");
+    assert_eq!(missing.unwrap_err().kind, FailureKind::Status(404));
 }

@@ -1,4 +1,5 @@
-//! Requests to the publishers of user-supplied feed URLs, which may reach only public addresses.
+//! Requests to the publishers of user-supplied feeds, for the feeds, their site pages and their icons,
+//! which may reach only public addresses.
 //!
 //! Every hop is checked twice: its URL before it's sent, which covers IP-literal hosts that skip DNS,
 //! and every address its host name resolves to when the transport connects, so a name that resolves
@@ -21,8 +22,13 @@ use crate::models::FailureKind;
 const MAX_REDIRECTS: usize = 5;
 pub const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
 const FETCH_TIMEOUT: SignedDuration = SignedDuration::from_secs(30);
-const ACCEPT: &str = "application/rss+xml, application/atom+xml, application/feed+json, application/json;q=0.9, \
-                      application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8";
+const FEED_ACCEPT: &str = "application/rss+xml, application/atom+xml, application/feed+json, application/json;q=0.9, \
+                           application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8";
+const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_PAGE_BYTES: usize = 512 * 1024;
+const IMAGE_ACCEPT: &str =
+    "image/webp, image/png, image/jpeg, image/x-icon, image/vnd.microsoft.icon, image/*;q=0.8, */*;q=0.5";
+const PAGE_ACCEPT: &str = "text/html, application/xhtml+xml;q=0.9, */*;q=0.8";
 
 /// The validators of a stored response, sent back so an unchanged feed answers `304`.
 #[derive(Debug)]
@@ -43,6 +49,24 @@ pub enum Fetched {
     },
 }
 
+/// A site page that answered 2xx.
+#[derive(Debug)]
+pub struct Page {
+    /// The URL that answered, after redirects.
+    pub fetched_from: Url,
+    /// The page's first 512 KiB.
+    pub body: Vec<u8>,
+}
+
+/// What a request asks for at every hop.
+#[derive(Clone, Copy)]
+enum Ask<'a> {
+    Feed(&'a Validators),
+    /// An icon or a site page, with this `Accept`. Its URL may come from a publisher or from the
+    /// subscriber's feed URL, so it's sent without userinfo, and so without a credential.
+    Anonymous(&'static str),
+}
+
 /// Check what can be known about a URL without resolving it: an `http` or `https` scheme, and a host
 /// that is a name, whose addresses `PublicResolver` checks, or a public IP literal.
 pub fn check(url: &Url) -> Result<(), FailureKind> {
@@ -57,7 +81,7 @@ pub fn check(url: &Url) -> Result<(), FailureKind> {
     if public { Ok(()) } else { Err(FailureKind::PrivateHost) }
 }
 
-/// Whether an address is public unicast, so a feed fetch may connect to it.
+/// Whether an address is public unicast, so a fetch here may connect to it.
 pub fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => is_public_v4(ip),
@@ -68,30 +92,102 @@ pub fn is_public(ip: IpAddr) -> bool {
 /// Fetch a feed, following redirects, with its body size limited after decompression and its time
 /// limited overall.
 pub async fn fetch(url: &Url, validators: &Validators) -> Result<Fetched, Failure> {
-    task::timeout(FETCH_TIMEOUT, follow(url.clone(), validators))
-        .await
-        .unwrap_or_else(|_| Err(Failure::of(FailureKind::TimedOut)))
-}
-
-async fn follow(mut url: Url, validators: &Validators) -> Result<Fetched, Failure> {
-    let mut redirects = 0;
-    loop {
-        check(&url).map_err(Failure::of)?;
-
-        let mut request = feed_client().get(url.as_str()).accept(ACCEPT);
-        if let Some(etag) = &validators.etag {
-            request = request.header("if-none-match", etag);
-        }
-        if let Some(last_modified) = &validators.last_modified {
-            request = request.header("if-modified-since", last_modified);
-        }
-        let response = request.stream().await.map_err(network)?;
-
+    within(FETCH_TIMEOUT, async {
+        let (response, fetched_from) = follow(url.clone(), Ask::Feed(validators)).await?;
         let status = response.status();
         if status == StatusCode::NOT_MODIFIED {
             return Ok(Fetched::NotModified);
         }
+        if !status.is_success() {
+            return Err(Failure::of(FailureKind::Status(status.as_u16())));
+        }
+
+        let validators = Validators {
+            etag: response.header("etag").map(str::to_owned),
+            last_modified: response.header("last-modified").map(str::to_owned),
+        };
+        let body = read_capped(response, MAX_BODY_BYTES).await?;
+
+        Ok(Fetched::Feed {
+            body,
+            fetched_from,
+            validators,
+        })
+    })
+    .await
+}
+
+/// Fetch an icon image, following redirects, refused over 2 MiB after decompression, and given up
+/// after `time_left` or the guard's own limit, whichever is shorter.
+pub async fn get_image(url: &Url, time_left: SignedDuration) -> Result<Vec<u8>, Failure> {
+    within(time_left, async {
+        let (response, _) = follow(url.clone(), Ask::Anonymous(IMAGE_ACCEPT)).await?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(Failure::of(FailureKind::Status(status.as_u16())));
+        }
+
+        read_capped(response, MAX_IMAGE_BYTES).await
+    })
+    .await
+}
+
+/// Fetch a site page, following redirects, cut at 512 KiB, and given up after `time_left` or the
+/// guard's own limit, whichever is shorter.
+pub async fn get_page(url: &Url, time_left: SignedDuration) -> Result<Page, Failure> {
+    within(time_left, async {
+        let (response, fetched_from) = follow(url.clone(), Ask::Anonymous(PAGE_ACCEPT)).await?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(Failure::of(FailureKind::Status(status.as_u16())));
+        }
+
+        let body = read_start(response, MAX_PAGE_BYTES).await?;
+
+        Ok(Page { fetched_from, body })
+    })
+    .await
+}
+
+async fn within<T>(time_left: SignedDuration, fetch: impl Future<Output = Result<T, Failure>>) -> Result<T, Failure> {
+    task::timeout(FETCH_TIMEOUT.min(time_left).max(SignedDuration::ZERO), fetch)
+        .await
+        .unwrap_or_else(|_| Err(Failure::of(FailureKind::TimedOut)))
+}
+
+/// Send `ask` to `url`, and on to each redirect's target, up to `MAX_REDIRECTS`, checking every hop
+/// before it's sent. Returns the first answer that isn't a redirect it follows, with the URL that
+/// gave it.
+async fn follow(mut url: Url, ask: Ask<'_>) -> Result<(client::StreamedResponse, Url), Failure> {
+    let mut redirects = 0;
+    loop {
+        if let Ask::Anonymous(_) = ask {
+            // Each fails only for a URL whose scheme isn't http or https, which `check` refuses.
+            let _ = url.set_username("");
+            let _ = url.set_password(None);
+            url.set_fragment(None);
+        }
+        check(&url).map_err(Failure::of)?;
+
+        let request = feed_client().get(url.as_str());
+        let request = match ask {
+            Ask::Feed(validators) => {
+                let mut request = request.accept(FEED_ACCEPT);
+                if let Some(etag) = &validators.etag {
+                    request = request.header("if-none-match", etag);
+                }
+                if let Some(last_modified) = &validators.last_modified {
+                    request = request.header("if-modified-since", last_modified);
+                }
+                request
+            }
+            Ask::Anonymous(accept) => request.accept(accept),
+        };
+        let response = request.stream().await.map_err(network)?;
+
+        let status = response.status();
         if status.is_redirection()
+            && status != StatusCode::NOT_MODIFIED
             && redirects < MAX_REDIRECTS
             && let Some(next) = response
                 .headers()
@@ -102,21 +198,8 @@ async fn follow(mut url: Url, validators: &Validators) -> Result<Fetched, Failur
             redirects += 1;
             continue;
         }
-        if !status.is_success() {
-            return Err(Failure::of(FailureKind::Status(status.as_u16())));
-        }
 
-        let validators = Validators {
-            etag: response.header("etag").map(str::to_owned),
-            last_modified: response.header("last-modified").map(str::to_owned),
-        };
-        let body = read_capped(response).await?;
-
-        return Ok(Fetched::Feed {
-            body,
-            fetched_from: url,
-            validators,
-        });
+        return Ok((response, url));
     }
 }
 
@@ -126,20 +209,31 @@ pub fn redirect_target(url: &Url, location: &[u8]) -> Option<Url> {
     url.join(std::str::from_utf8(location).ok()?).ok()
 }
 
-async fn read_capped(response: client::StreamedResponse) -> Result<Vec<u8>, Failure> {
-    let mut body = Vec::new();
-    let mut chunks = response.chunks();
-    while let Some(chunk) = chunks.try_next().await.map_err(network)? {
-        if body.len() + chunk.len() > MAX_BODY_BYTES {
-            return Err(Failure::of(FailureKind::TooLarge));
-        }
-        body.extend_from_slice(&chunk);
+async fn read_capped(response: client::StreamedResponse, max: usize) -> Result<Vec<u8>, Failure> {
+    let body = read_start(response, max + 1).await?;
+    if body.len() > max {
+        return Err(Failure {
+            kind: FailureKind::TooLarge,
+            reason: format!("the response is larger than {} MiB", max >> 20),
+        });
     }
 
     Ok(body)
 }
 
-/// The client every feed fetch uses: no redirects of its own (each hop is checked here), no proxy
+async fn read_start(response: client::StreamedResponse, max: usize) -> Result<Vec<u8>, Failure> {
+    let mut body = Vec::new();
+    let mut chunks = response.chunks();
+    while body.len() < max
+        && let Some(chunk) = chunks.try_next().await.map_err(network)?
+    {
+        body.extend_from_slice(&chunk[..chunk.len().min(max - body.len())]);
+    }
+
+    Ok(body)
+}
+
+/// The client every fetch here uses: no redirects of its own (each hop is checked here), no proxy
 /// from the environment, and only public addresses from DNS.
 pub fn feed_client() -> &'static Client {
     static CLIENT: LazyLock<Client> = LazyLock::new(|| {
