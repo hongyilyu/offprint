@@ -9,9 +9,7 @@
 //!
 //! A body that took over a parser could open no new descriptor once the child has limited itself, so no
 //! file or socket, and would keep only those the child already holds: its standard streams and its
-//! runtime's own. Every offprint process makes itself non-dumpable, which hides its environment, memory and
-//! descriptors from any process of its user without `CAP_SYS_PTRACE`, the child included. What such a body
-//! could still do is in the README's Security section.
+//! runtime's own. What such a body could still do is in the README's Security section.
 //!
 //! The child needs Linux, as the production image is: it starts as `/proc/self/exe`, reads its own
 //! `/proc/self/status` and counts every mapping against `RLIMIT_DATA`, which Linux does since 4.7.

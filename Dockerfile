@@ -17,8 +17,7 @@ COPY build.rs ./
 COPY database ./database
 COPY src ./src
 COPY --from=reader /src/dist ./dist
-# `laravel::embed!` compiles dist/ into the binary. The binary is left execute-only, so Linux starts each
-# offprint process non-dumpable rather than only from `main()` on: see Security in the README.
+# `laravel::embed!` compiles dist/ into the binary. Security in the README says why it is left execute-only.
 RUN touch src/main.rs src/lib.rs \
     && cargo build --release --locked \
     && chmod 0111 target/release/offprint
