@@ -8,8 +8,8 @@
 //! that goes past the child's limits ends the child, and its feed backs off like any failure.
 //!
 //! A body that took over a parser could open no new descriptor once the child has limited itself, so no
-//! file or socket, and would keep only those the child already holds: its standard streams and its
-//! runtime's own. What such a body could still do is in the README's Security section.
+//! file or socket. It would keep those the child already holds, its standard streams and its runtime's
+//! own among them. What such a body could still do is in the README's Security section.
 //!
 //! The child needs Linux, as the production image is: it starts as `/proc/self/exe`, reads its own
 //! `/proc/self/status` and counts every mapping against `RLIMIT_DATA`, which Linux does since 4.7.
@@ -50,7 +50,7 @@ static PARSING: Semaphore = Semaphore::const_new(MAX_CHILDREN);
 ///
 /// The child's own environment holds no secret: it gets none of this process's environment, so not
 /// `DATABASE_URL` or `APP_KEY`, and it runs from `/`, so it reads no `.env`. It runs as the same user as
-/// the server, and the server is non-dumpable, so without `CAP_SYS_PTRACE` the child can't read the
+/// the server, and the server is non-dumpable, so without `CAP_SYS_PTRACE` the child can't open the
 /// server's `/proc/<pid>/environ`.
 ///
 /// Its one variable turns its logging off: html5ever logs a warning for each piece of content it finds
@@ -176,7 +176,7 @@ fn read_request(input: &[u8]) -> Option<Request<'_>> {
 
 /// Let this process map at most `MEMORY_BUDGET_BYTES` more than it maps now, run for at most
 /// `PARSE_SECONDS` of CPU time, dump no core, which would hold its memory for as long as writing the
-/// dump takes, and open no file or socket, while the standard streams it started with keep working.
+/// dump takes, and open no new descriptor.
 fn limit_self() -> Result<(), String> {
     let mapped = mapped_data().ok_or_else(|| "the feed parser can't read how much memory it maps".to_owned())?;
     let data = mapped + MEMORY_BUDGET_BYTES;
