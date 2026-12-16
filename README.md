@@ -1,6 +1,6 @@
 # offprint
 
-offprint is a self-hosted, multi-user feed reader. NetNewsWire and Newsboat sync with it through the Google Reader API. Its web reader in the browser manages subscriptions and folders, and lists articles by title to mark read, star or open on the publisher's site. Each feed URL is fetched once and its articles are stored once. Every account keeps its own subscriptions, folders, read state and stars, so marking an article read on your phone shows up in Newsboat and in the browser.
+offprint is a self-hosted, multi-user feed reader. NetNewsWire and Newsboat sync with it through the Google Reader API. Its web reader in the browser manages subscriptions and folders, and lists articles by title to mark read, star or open on the publisher's site. Its sidebar shows each feed's icon beside the feed's name. offprint fetches that icon itself and serves its own small re-encoded copy, so the browser never loads an image from the publisher. Each feed URL is fetched once and its articles are stored once. Every account keeps its own subscriptions, folders, read state and stars, so marking an article read on your phone shows up in Newsboat and in the browser.
 
 It ships as one binary, or one container image, with the web reader and the database migrations compiled in. Its only dependency is PostgreSQL 15 or later. The server polls feeds itself, so it needs no queue, cron job or cache server. Polling works only on Linux, so on macOS or Windows run the Docker image.
 

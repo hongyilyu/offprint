@@ -124,6 +124,7 @@ function NavItem({
     show,
     name,
     unread,
+    icon,
     failing = false,
     className = '',
     onNavigate,
@@ -133,6 +134,7 @@ function NavItem({
     show: Show;
     name: string;
     unread: number | null;
+    icon?: string | null;
     failing?: boolean;
     className?: string;
     onNavigate: () => void;
@@ -148,11 +150,35 @@ function NavItem({
             aria-label={[name, failing && 'failing', counted && `${unread} unread`].filter(Boolean).join(', ')}
             className="flex h-[30px] w-full items-center gap-2 rounded-md pr-2 pl-7 hover:bg-wash aria-[current=page]:bg-selected aria-[current=page]:font-semibold"
         >
+            {icon && <FeedIcon src={icon} />}
             <span className={`min-w-0 truncate ${className}`}>{name}</span>
             {/* Beside the name, not inside it, so a name too long to fit doesn't cut the mark off. */}
             {failing && <span className="size-1.5 shrink-0 rounded-full bg-alert" />}
             {counted && <span className="ml-auto text-[12px] font-medium tabular-nums">{unread}</span>}
         </Link>
+    );
+}
+
+/** A feed's icon in its row's left padding, centred under a folder's chevron, so a feed's name starts at the same
+ * place with or without one. It is placed against the row's `<li>`, not the link, because a positioned link would
+ * paint over a folder row's chevron. */
+function FeedIcon({ src }: { src: string }) {
+    const [failed, setFailed] = useState(false);
+    if (failed) {
+        return null;
+    }
+
+    return (
+        <img
+            src={src}
+            alt=""
+            width={16}
+            height={16}
+            loading="lazy"
+            decoding="async"
+            onError={() => setFailed(true)}
+            className="absolute top-[7px] left-1.5 size-4 rounded-xs bg-tile"
+        />
     );
 }
 
@@ -173,12 +199,13 @@ function FeedNav({
     const item = { currentHref: current && streamHref(current, show), show, onNavigate };
 
     const feed = (subscription: Subscription) => (
-        <li key={subscription.feed_id}>
+        <li key={subscription.feed_id} className="relative">
             <NavItem
                 {...item}
                 stream={{ kind: 'feed', feed_id: subscription.feed_id }}
                 name={subscription.title}
                 unread={subscription.unread}
+                icon={subscription.icon_url}
                 failing={isFailing(subscription)}
             />
         </li>
