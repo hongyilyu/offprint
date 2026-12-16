@@ -1,5 +1,5 @@
 //! The web reader's pages, each rendered into the HTML shell Vite builds into `dist/shell/`. The binary embeds
-//! the shell apart from the scripts, styles and icon it loads (`dist/reader/`, served as assets), so the shell
+//! the shell apart from the scripts, styles and icons it loads (`dist/reader/`, served as assets), so the shell
 //! is only ever served as a page.
 
 use laravel::inertia::{self, Props, RootPage, props};

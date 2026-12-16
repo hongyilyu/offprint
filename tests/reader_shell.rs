@@ -124,8 +124,8 @@ async fn the_document_loads_its_script_stylesheet_and_icon_from_the_embedded_bui
 }
 
 #[laravel::test]
-async fn the_document_offers_a_180px_png_touch_icon(app: Application) {
-    let document = app.get("/app/login").await.text();
+async fn the_root_offers_a_guest_a_180px_png_touch_icon(app: Application) {
+    let document = app.get("/").await.text();
     let href = attribute_after(&document, "<link rel=\"apple-touch-icon\" href=\"");
     assert!(href.starts_with("/vendor/reader/assets/"), "{href}");
 
