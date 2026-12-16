@@ -38,3 +38,29 @@ export function Chevron({ open }: { open: boolean }) {
         </svg>
     );
 }
+
+export function RefreshGlyph({ spinning, className }: { spinning: boolean; className: string }) {
+    return (
+        <svg
+            viewBox="0 0 16 16"
+            aria-hidden="true"
+            className={`${className} ${spinning ? 'motion-safe:animate-spin' : ''}`}
+        >
+            <path
+                d="M13.25 8a5.25 5.25 0 1 1-1.54-3.71"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+            />
+            <path
+                d="M12.25 1.75v2.9h-2.9"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+            />
+        </svg>
+    );
+}

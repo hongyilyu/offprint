@@ -2,8 +2,9 @@ import { useState } from 'react';
 
 import { Articles } from '../articles';
 import { FeedSettingsDialog, FolderSettingsDialog } from '../dialogs';
-import { type Library, streamView } from '../library';
+import { fetchingLine, type Library, streamView } from '../library';
 import { ReaderLayout } from '../reader-layout';
+import { RefreshButton, useRefresh } from '../refresh';
 import type { Show, Stream } from '../stream';
 import type { Entry } from '../types';
 import { BUTTON, NotFound } from '../ui';
@@ -22,9 +23,11 @@ export default function StreamPage({
     library: Library;
 }) {
     const [settingsOpen, setSettingsOpen] = useState(false);
+    const { running } = useRefresh();
     const view = streamView(library, stream);
     if (!view) return <NotFound />;
 
+    const fetching = fetchingLine(library, running, stream);
     const folders = library.folders.map((folder) => folder.name);
     const closeSettings = () => setSettingsOpen(false);
 
@@ -35,13 +38,18 @@ export default function StreamPage({
                     <h1 className="text-[24px] leading-tight font-semibold tracking-[-0.015em] wrap-anywhere">
                         {view.title}
                     </h1>
-                    <p className={`mt-1 ${view.problem ? 'text-alert' : 'text-muted'}`}>{view.summary}</p>
+                    <p className={`mt-1 ${!fetching && view.problem ? 'text-alert' : 'text-muted'}`}>
+                        {fetching ?? view.summary}
+                    </p>
                 </div>
-                {view.settings && (
-                    <button type="button" className={BUTTON} onClick={() => setSettingsOpen(true)}>
-                        {view.settings.kind === 'feed' ? 'Feed settings' : 'Folder settings'}
-                    </button>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                    {(stream.kind === 'feed' || stream.kind === 'folder') && <RefreshButton target={stream} />}
+                    {view.settings && (
+                        <button type="button" className={BUTTON} onClick={() => setSettingsOpen(true)}>
+                            {view.settings.kind === 'feed' ? 'Feed settings' : 'Folder settings'}
+                        </button>
+                    )}
+                </div>
             </div>
 
             <Articles stream={stream} show={show} articles={articles.data} as_of={as_of} view={view} />

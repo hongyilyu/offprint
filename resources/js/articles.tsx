@@ -2,9 +2,9 @@ import { InfiniteScroll, router } from '@inertiajs/react';
 import { useState } from 'react';
 
 import { ago, byDay, entryLink } from './format';
-import type { StreamView } from './library';
+import { FIRST_PAGE, type StreamView } from './library';
 import { Star } from './marks';
-import { type Show, type Stream, streamHref, streamToMark } from './stream';
+import { type Show, type Stream, streamBody, streamHref } from './stream';
 import type { Entry } from './types';
 import { Button, BUTTON, Segmented } from './ui';
 
@@ -27,10 +27,9 @@ export function Articles({
     const markAllRead = () =>
         router.post(
             '/app/stream-reads',
-            { ...streamToMark(stream), cutoff: as_of },
+            { ...streamBody(stream), cutoff: as_of },
             {
-                only: ['articles', 'as_of', 'library'],
-                reset: ['articles'],
+                ...FIRST_PAGE,
                 preserveScroll: true,
                 onStart: () => setMarking(true),
                 onFinish: () => setMarking(false),

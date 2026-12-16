@@ -1,6 +1,6 @@
 //! The reader's changes to its library: renaming, refiling and unsubscribing from feeds, and renaming and
-//! removing folders, for the signed-in account only. Subscribing is in web_subscribing.rs and "Fetch now" in
-//! web_fetch_now.rs.
+//! removing folders, for the signed-in account only. Subscribing is in web_subscribing.rs and refreshing in
+//! web_feed_refreshes.rs.
 
 mod support;
 

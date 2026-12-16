@@ -94,7 +94,7 @@ freshrss-passwordfile "~/.newsboat/offprint-password"
 freshrss-flag-star "s"
 ```
 
-**Browser.** Open `/app` on the origin and sign in with the account email and browser password. A feed's page and its Feed settings dialog say where its polling stands, and the sidebar marks a failing feed. Fetch now, in Feed settings, refreshes a feed while you wait.
+**Browser.** Open `/app` on the origin and sign in with the account email and browser password. A feed's page and its Feed settings dialog say where its polling stands, and the sidebar marks a failing feed. Refresh, on a feed's or a folder's page, refreshes its feeds while you wait, and the button beside Subscribe to a feed refreshes every feed.
 
 ## Configuration
 

@@ -3,8 +3,7 @@ use laravel::head::Head;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    app_passwords, entry_states, feed_refreshes, folders, sessions, stream_reads, streams, subscription_refreshes,
-    subscriptions,
+    app_passwords, entry_states, feed_refreshes, folders, sessions, stream_reads, streams, subscriptions,
 };
 use crate::http::middleware::pinned_account;
 
@@ -30,7 +29,6 @@ pub fn routes(route: &mut Router) {
         route.post("/app/subscriptions", subscriptions::store);
         route.patch("/app/subscriptions/{feed}", subscriptions::update);
         route.delete("/app/subscriptions/{feed}", subscriptions::destroy);
-        route.post("/app/subscriptions/{feed}/refresh", subscription_refreshes::store);
 
         route.patch("/app/folders/{folder}", folders::update);
         route.delete("/app/folders/{folder}", folders::destroy);

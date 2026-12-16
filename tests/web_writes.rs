@@ -25,7 +25,7 @@ fn writes(app: &Application, library: &Library, app_password_id: i64) -> Vec<Tes
             json!({ "title": "Renamed" }),
         ),
         inertia_form(app.delete(format!("/app/subscriptions/{feed}")), json!({})),
-        inertia_form(app.post(format!("/app/subscriptions/{feed}/refresh")), json!({})),
+        inertia_form(app.post("/app/feed-refreshes"), json!({ "feed": feed })),
         inertia_form(app.patch("/app/folders/Tech"), json!({ "name": "Renamed" })),
         inertia_form(app.delete("/app/folders/Tech"), json!({})),
         inertia_form(

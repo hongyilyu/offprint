@@ -1,6 +1,6 @@
 import type { Folder, Subscription } from './types';
-import { describeStatus, plural } from './format';
-import type { Stream } from './stream';
+import { describeStatus, FETCHING, plural } from './format';
+import type { Refreshable, Stream } from './stream';
 
 export type Library = { subscriptions: Subscription[]; folders: Folder[] };
 
@@ -94,4 +94,62 @@ export function streamView(library: Library, stream: Stream): StreamView | null 
             };
         }
     }
+}
+
+/** A refresh under way: the stream it fetches, and that stream's feeds when it started, so a feed moved or a folder
+ * renamed meanwhile still shows as being fetched. */
+export type Refresh = { target: Refreshable; feedIds: number[] };
+
+/** The ids of the feeds whose articles a page lists. Starred has none, since a refresh adds nothing starred. */
+export function feedsOf(library: Library, stream: Stream): number[] {
+    const ids = (feeds: Subscription[]) => feeds.map((feed) => feed.feed_id);
+
+    switch (stream.kind) {
+        case 'all':
+            return ids(library.subscriptions);
+        case 'starred':
+            return [];
+        case 'feed':
+            return ids(library.subscriptions.filter((feed) => feed.feed_id === stream.feed_id));
+        case 'folder':
+            return ids(feedsIn(library, stream.name));
+    }
+}
+
+/** The page's feeds the refresh under way fetches: what the line under the title and the reload at the end read. */
+export function coveredFeeds(library: Library, running: Refresh | null, page: Stream): number[] {
+    if (!running) return [];
+
+    return feedsOf(library, page).filter((id) => running.feedIds.includes(id));
+}
+
+/** The reload that shows a stream's page afresh from its first page, after a write that changes what it lists. */
+export const FIRST_PAGE = { only: ['articles', 'as_of', 'library'], reset: ['articles'] };
+
+/** What the page shown when a refresh ends reloads: a page it covered shows what arrived from its first page, and
+ * any other page only its library. An error page has no stream. */
+export function reloadAfter(library: Library, running: Refresh, page: Stream | undefined) {
+    return page && coveredFeeds(library, running, page).length > 0 ? FIRST_PAGE : { only: ['library'] };
+}
+
+/** Whether a refresh under way fetches every feed of `target`, so its button shows it running. */
+export function refreshes(library: Library, running: Refresh | null, target: Refreshable): boolean {
+    const feeds = feedsOf(library, target);
+
+    return running !== null && feeds.length > 0 && feeds.every((id) => running.feedIds.includes(id));
+}
+
+/** What a screen reader hears as a refresh starts. */
+export function refreshingAnnouncement(library: Library, target: Refreshable): string {
+    return target.kind === 'all'
+        ? 'Refreshing all feeds.'
+        : `Refreshing ${streamView(library, target)?.title ?? 'feeds'}.`;
+}
+
+/** The line under a page's title while the refresh under way fetches any of the page's feeds. */
+export function fetchingLine(library: Library, running: Refresh | null, page: Stream): string | null {
+    const covered = coveredFeeds(library, running, page).length;
+    if (covered === 0) return null;
+
+    return page.kind === 'feed' ? FETCHING : `Fetching ${plural(covered, 'feed')}.`;
 }
