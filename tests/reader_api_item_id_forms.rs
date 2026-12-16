@@ -48,11 +48,10 @@ async fn item_contents_reads_bare_hex_ids_and_skips_signed_or_zero_led_decimals(
         .post("/reader/api/0/stream/items/contents")
         .reader(&auth)
         .form_body(format!(
-            "i={}&i={}&i=%2B{}&i=0{}",
-            bare_hex_id(one.id),
-            bare_hex_id(two.id),
-            four.id,
-            four.id
+            "i={one}&i={two}&i=%2B{four}&i=0{four}",
+            one = bare_hex_id(one.id),
+            two = bare_hex_id(two.id),
+            four = four.id,
         ))
         .await;
 
@@ -63,7 +62,9 @@ async fn item_contents_reads_bare_hex_ids_and_skips_signed_or_zero_led_decimals(
 }
 
 #[laravel::test]
-async fn edit_tag_marks_items_named_by_decimal_or_bare_hex_ids(app: Application) -> laravel::Result<()> {
+async fn edit_tag_marks_decimal_and_bare_hex_ids_and_skips_signed_or_zero_led_decimals(
+    app: Application,
+) -> laravel::Result<()> {
     let lib = library().await;
     let auth = sign_in(&app, &lib.alice).await;
     let t = action_token(&app, &auth).await;
@@ -75,11 +76,10 @@ async fn edit_tag_marks_items_named_by_decimal_or_bare_hex_ids(app: Application)
         .post("/reader/api/0/edit-tag")
         .reader(&auth)
         .form_body(format!(
-            "T={t}&i={}&i={}&i=%2B{}&i=0{}&a={READ}",
-            one.id,
-            bare_hex_id(two.id),
-            four.id,
-            four.id
+            "T={t}&i={one}&i={two}&i=%2B{four}&i=0{four}&a={READ}",
+            one = one.id,
+            two = bare_hex_id(two.id),
+            four = four.id,
         ))
         .await;
 

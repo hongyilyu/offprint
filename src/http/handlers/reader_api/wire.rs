@@ -1,4 +1,5 @@
-//! Google Reader identifiers and JSON shapes, as NetNewsWire and Newsboat read and send them.
+//! Google Reader identifiers and JSON shapes, as NetNewsWire, Newsboat and other Google Reader clients read and
+//! send them.
 
 use laravel::time::Timestamp;
 use serde::Serialize;
@@ -79,9 +80,11 @@ pub fn window(form: &Form) -> Window {
     }
 }
 
-/// A positive item id in any form clients send: the long form with hex digits, padded or not, as NetNewsWire
-/// and Newsboat send it; 16 bare hex digits, as Reeder sends; or the decimal form `itemRefs` lists. Sixteen
-/// digits always read as hex, so `0000000000000042` is 66. Any other id with a leading zero reads neither way.
+/// A positive item id in any form a client sends. NetNewsWire and Newsboat send the long form, whose hex digits
+/// may lack padding. Reeder sends 16 bare hex digits, and Liferea sends the decimal form that `itemRefs` lists.
+/// Sixteen bare digits always read as hex, as in Miniflux, because decimal ids reach 16 digits only at 10^15. So
+/// `0000000000000042` is 66. Any other id with a leading zero is skipped, because FreshRSS reads it as hex and
+/// Miniflux reads it as decimal.
 pub fn item_id(raw: &str) -> Option<i64> {
     let (digits, radix) = match raw.strip_prefix(LONG_ITEM_ID_PREFIX) {
         Some(hex) => (hex, 16),
