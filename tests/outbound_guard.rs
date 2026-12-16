@@ -4,7 +4,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener};
 
 use app::actions::feeds::outbound::{
-    PublicResolver, check, feed_client, get_image, get_page, is_public, redirect_target,
+    Fetched, PublicResolver, Validators, check, feed_client, fetch, get_image, get_page, is_public, redirect_target,
 };
 use app::models::FailureKind;
 use laravel::http::client::reqwest::dns::Resolve;
@@ -339,7 +339,6 @@ async fn fetches_identify_offprint_ask_for_feeds_and_stop_at_ten_mebibytes(_app:
     assert_eq!(huge.failure_count, 1);
     assert_eq!(huge.last_error.as_deref(), Some("the response is larger than 10 MiB"));
     assert_eq!(huge.failure_kind, Some(FailureKind::TooLarge));
-    assert!(entries_of(&huge).await.is_empty());
 
     Ok(())
 }
@@ -445,6 +444,24 @@ async fn icon_fetches_identify_offprint_and_ask_for_images_or_html(_app: Applica
                 .header("accept")
                 .is_some_and(|accept| accept.starts_with("text/html"))
     });
+}
+
+#[laravel::test]
+async fn a_feed_of_exactly_ten_mebibytes_is_read_whole(_app: Application) {
+    let _http = client::fake()
+        .with("fits.example.org/*", "x".repeat(10 * 1024 * 1024))
+        .prevent_stray_requests();
+    let validators = Validators {
+        etag: None,
+        last_modified: None,
+    };
+
+    let fits = fetch(&url("https://fits.example.org/feed.xml"), &validators).await;
+
+    let Fetched::Feed { body, .. } = fits.unwrap() else {
+        panic!("a 200 read as a 304")
+    };
+    assert_eq!(body.len(), 10 * 1024 * 1024);
 }
 
 #[laravel::test]

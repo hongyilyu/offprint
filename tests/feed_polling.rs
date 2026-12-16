@@ -397,10 +397,8 @@ async fn a_200_replaces_the_icon_a_feed_declares_and_a_304_keeps_it(app: Applica
             .push(client::response().status(304))
             .push(rss(&[("a", "A")])),
     );
-    let declared_icon = async || reload(&feed).await.declared_icon;
-
     refresh().await;
-    assert_eq!(declared_icon().await.as_deref(), Some(icon));
+    assert_eq!(reload(&feed).await.declared_icon.as_deref(), Some(icon));
 
     app.travel(31.minutes());
     refresh().await;
@@ -413,7 +411,7 @@ async fn a_200_replaces_the_icon_a_feed_declares_and_a_304_keeps_it(app: Applica
 
     app.travel(31.minutes());
     refresh().await;
-    assert_eq!(declared_icon().await, None);
+    assert_eq!(reload(&feed).await.declared_icon, None);
 
     Ok(())
 }
