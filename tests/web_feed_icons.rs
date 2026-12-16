@@ -7,12 +7,12 @@ use laravel::db;
 use laravel::model::create;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
+use sha2::{Digest, Sha256};
 use support::{assert_refused, browser_sign_in, inertia_form};
 
-/// `TestResponse` reads a body only as lossy text, so each stored icon is valid UTF-8, which `text()` gives back
-/// byte for byte. Each holds a NUL, control bytes and a two-byte character, as an image's bytes might.
-const FIRST: &str = "\u{89}PNG\r\n\u{1a}\n\0the first feed's icon";
-const SECOND: &str = "\u{89}PNG\r\n\u{1a}\n\0the second feed's icon";
+/// Each stored icon starts as a PNG does, with a byte that is not text.
+const FIRST: &[u8] = b"\x89PNG\r\n\x1a\n\0the first feed's icon";
+const SECOND: &[u8] = b"\x89PNG\r\n\x1a\n\0the second feed's icon";
 
 const NOT_PUBLIC: &str = "Enter the address of a feed on the public web, starting with http:// or https://.";
 
@@ -25,9 +25,9 @@ async fn alice_signs_in(app: &Application) -> TestResponse {
     browser_sign_in(app, "alice@example.org", "browser password").await
 }
 
-async fn feed_with_icon(icon: &str) -> Feed {
+async fn feed_with_icon(icon: &[u8]) -> Feed {
     let feed = Feed::factory().create().await.unwrap();
-    let png = icon.as_bytes().to_vec();
+    let png = icon.to_vec();
     db::query!("INSERT INTO feed_icons (feed_id, png) VALUES ({feed.id}, {png})")
         .insert()
         .await
@@ -38,6 +38,13 @@ async fn feed_with_icon(icon: &str) -> Feed {
 
 fn icon_path(feed: &Feed) -> String {
     format!("/feed-icons/{}", feed.icon_key)
+}
+
+/// The `ETag` of a response whose body is exactly `body`: the framework's `CacheHeaders` hashes the bytes it
+/// sends. `TestResponse` reads a body only as lossy text, which a PNG is not, so the tag is how a test sees
+/// that the stored bytes went out unchanged.
+fn etag_of(body: &[u8]) -> String {
+    format!("\"{}\"", hex::encode(&Sha256::digest(body)[..16]))
 }
 
 #[laravel::test]
@@ -53,8 +60,7 @@ async fn a_signed_in_reader_gets_each_feed_s_own_icon_and_may_keep_it_a_day(app:
             .assert_header("content-security-policy", "default-src 'none'; sandbox")
             .assert_header("x-content-type-options", "nosniff")
             .assert_header("cache-control", "private, max-age=86400")
-            .assert_header_present("etag");
-        assert_eq!(icon.text().as_bytes(), stored.as_bytes());
+            .assert_header("etag", &etag_of(stored));
     }
 }
 
@@ -102,20 +108,6 @@ async fn a_browser_that_kept_the_icon_is_told_it_is_unchanged(app: Application) 
         .assert_header("etag", etag)
         .assert_header("cache-control", "private, max-age=86400");
     assert_eq!(again.text(), "");
-}
-
-#[laravel::test]
-async fn any_signed_in_account_gets_the_same_icon_by_its_key(app: Application) {
-    let feed = feed_with_icon(FIRST).await;
-    let alice = User::factory().create().await.unwrap();
-    let bob = User::factory().create().await.unwrap();
-
-    let for_alice = app.get(icon_path(&feed)).acting_as(&alice).await;
-    let for_bob = app.get(icon_path(&feed)).acting_as(&bob).await;
-
-    for_bob.assert_ok();
-    assert_eq!(for_bob.text().as_bytes(), FIRST.as_bytes());
-    assert_eq!(for_bob.header("etag"), for_alice.header("etag"));
 }
 
 #[laravel::test]

@@ -9,7 +9,7 @@ use crate::models::User;
 
 /// The icon offprint stored for a feed, named by the feed's random `icon_key` so an account can't walk feed ids
 /// to learn which feeds other accounts read. A guest, an unknown key and a feed with no icon get the same empty
-/// `404`, and a key that isn't a UUID gets the framework's own; the reader's headers mark each `no-store`.
+/// `404`.
 ///
 /// The session is checked here rather than by `Authenticate`, which would send a guest to the sign-in page
 /// and remember the icon as the page to return to.
