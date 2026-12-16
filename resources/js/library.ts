@@ -1,6 +1,6 @@
 import type { Folder, Subscription } from './types';
 import { describeStatus, FETCHING, plural } from './format';
-import type { Refreshable, Stream } from './stream';
+import { type Refreshable, type Stream, streamHref } from './stream';
 
 export type Library = { subscriptions: Subscription[]; folders: Folder[] };
 
@@ -132,11 +132,14 @@ export function reloadAfter(library: Library, running: Refresh, page: Stream | u
     return page && coveredFeeds(library, running, page).length > 0 ? FIRST_PAGE : { only: ['library'] };
 }
 
-/** Whether a refresh under way fetches every feed of `target`, so its button shows it running. */
+/** Whether `target`'s button shows a refresh running: the refresh's own target does until it ends, even once its
+ * scope gains a feed, and any other target does while the refresh fetches every one of its feeds. */
 export function refreshes(library: Library, running: Refresh | null, target: Refreshable): boolean {
+    if (!running) return false;
+    if (streamHref(running.target, 'all') === streamHref(target, 'all')) return true;
     const feeds = feedsOf(library, target);
 
-    return running !== null && feeds.length > 0 && feeds.every((id) => running.feedIds.includes(id));
+    return feeds.length > 0 && feeds.every((id) => running.feedIds.includes(id));
 }
 
 /** What a screen reader hears as a refresh starts. */

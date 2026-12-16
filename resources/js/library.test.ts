@@ -107,3 +107,12 @@ test('a refresh button shows it running while the refresh under way fetches ever
     expect(refreshes(library, refreshing(ALL), { kind: 'folder', name: 'Empty' })).toBe(false);
     expect(refreshes(library, null, feed(1))).toBe(false);
 });
+
+test('the refresh under way keeps its own button running after its scope gains a feed, and starts no other', () => {
+    const grown: Library = { ...library, subscriptions: [...library.subscriptions, subscription(4, 'Tech')] };
+
+    expect(refreshes(grown, refreshing(ALL), ALL)).toBe(true);
+    expect(refreshes(grown, refreshing(tech), tech)).toBe(true);
+    expect(refreshes(grown, refreshing(ALL), feed(4))).toBe(false);
+    expect(refreshes(grown, refreshing(ALL), tech)).toBe(false);
+});

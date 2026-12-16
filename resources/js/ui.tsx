@@ -4,9 +4,9 @@ import { type ComponentProps, type ReactNode, type RefObject, useEffect, useId, 
 const BASE =
     'inline-flex h-8 shrink-0 items-center justify-center rounded-md text-[13px] font-medium whitespace-nowrap aria-disabled:cursor-default aria-disabled:opacity-45';
 const CONTROL = `${BASE} px-3`;
-export const BUTTON = `${CONTROL} border border-rule bg-surface hover:bg-wash aria-disabled:hover:bg-surface`;
+export const BUTTON = `${CONTROL} border border-rule bg-surface not-aria-disabled:hover:bg-wash`;
 /** A square button holding only a glyph. Name it with `aria-label`. */
-export const ICON = `${BASE} w-8 border border-rule bg-surface hover:bg-wash aria-disabled:hover:bg-surface`;
+export const ICON = `${BASE} w-8 border border-rule bg-surface not-aria-disabled:hover:bg-wash`;
 export const PRIMARY = `${CONTROL} border border-accent bg-accent text-accent-ink hover:opacity-90`;
 export const QUIET = `${CONTROL} text-muted hover:bg-wash hover:text-ink`;
 export const DANGER = `${BUTTON} text-alert`;
