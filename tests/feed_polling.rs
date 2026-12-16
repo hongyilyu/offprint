@@ -404,8 +404,12 @@ async fn a_200_replaces_the_icon_a_feed_declares_and_a_304_keeps_it(app: Applica
 
     app.travel(31.minutes());
     refresh().await;
-    assert_eq!(declared_icon().await.as_deref(), Some(icon));
-    assert_eq!(reload(&feed).await.failure_count, 0, "the 304 is a poll that worked");
+    let kept = reload(&feed).await;
+    assert_eq!(
+        (kept.declared_icon.as_deref(), kept.failure_count),
+        (Some(icon), 0),
+        "the 304 is a poll that worked"
+    );
 
     app.travel(31.minutes());
     refresh().await;

@@ -90,10 +90,9 @@ fn rank(tag: &str) -> Option<(Bucket, bool, u32)> {
 }
 
 /// The URL an icon link's start tag points to, or `None` when it's not one offprint could use. A
-/// link is to SVG when the essence of its `type`, the part before any `;`, is `image/svg+xml`, or when
-/// it has no `type`, or an empty one, and its path ends in `.svg`. A link with any other `type` is kept
-/// whatever its path. The `type` is read as written, since none of the cleaner's escapes is in a valid
-/// one.
+/// link is to SVG when its `type`, up to any `;` and trimmed, is `image/svg+xml` in any case, or when
+/// that is empty and its path ends in `.svg`. A link with any other `type` is kept whatever its path.
+/// The `type` is read as written, since none of the cleaner's escapes is in a valid one.
 fn icon_url(tag: &str, base: &Url) -> Option<Url> {
     let mut url = web_url(&decoded(attribute(tag, "href")?), base)?;
     url.set_fragment(None);

@@ -163,7 +163,7 @@ fn an_icon_link_to_the_page_itself_is_dropped_whatever_the_fragments() {
         assert_eq!(icons_on(page, html), ["https://blog.example.org/kept.png"], "on {page}");
     }
     assert_eq!(
-        icons_on(PAGE, r#"<link rel="icon" href="?icon=1">"#),
+        icons(r#"<link rel="icon" href="?icon=1">"#),
         ["https://blog.example.org/about/?icon=1"],
         "another query is another resource"
     );
