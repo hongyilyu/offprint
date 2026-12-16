@@ -1,6 +1,6 @@
 use laravel::auth::Auth;
 use laravel::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, REFERRER_POLICY};
-use laravel::http::{Next, middleware};
+use laravel::http::{HeaderValue, Next, middleware};
 use laravel::inertia;
 use laravel::prelude::*;
 
@@ -13,14 +13,23 @@ const POLICY: &str = "default-src 'self'; object-src 'none'; frame-src 'none'; b
 /// The reader's headers, on everything the `web` group answers: pages and their JSON, redirects, error pages
 /// and Inertia's reload for a new build. `no-store` keeps a page out of the back-forward cache, so Back after
 /// signing out can't repaint it. `same-origin` sends the `Referer` that a form's redirect back needs, and
-/// still none to other sites.
+/// still none to other sites. Each is set only when the response has none, as the framework's `SecurityHeaders`
+/// and `CacheHeaders` do, so a route that answers with its own, as a feed's icon does, keeps it.
 #[middleware]
 pub async fn reader_headers(request: Request, next: Next) -> Response {
-    next.run(request).await.with_headers([
+    let mut response = next.run(request).await;
+    for (name, value) in [
         (CACHE_CONTROL, "no-store"),
         (CONTENT_SECURITY_POLICY, POLICY),
         (REFERRER_POLICY, "same-origin"),
-    ])
+    ] {
+        response
+            .headers_mut()
+            .entry(name)
+            .or_insert(HeaderValue::from_static(value));
+    }
+
+    response
 }
 
 /// Send a tab back to `/app`, drawn afresh, when its request names another account than the one signed in:

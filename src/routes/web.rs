@@ -6,7 +6,7 @@ use laravel::prelude::*;
 use crate::http::handlers::{
     app_passwords, entry_states, feed_icons, feed_refreshes, folders, sessions, stream_reads, streams, subscriptions,
 };
-use crate::http::middleware::{pinned_account, reader_headers};
+use crate::http::middleware::{HandleInertiaRequests, pinned_account};
 
 pub fn routes(route: &mut Router) {
     route.inertia("/", "landing").middleware(RedirectIfAuthenticated);
@@ -42,12 +42,13 @@ pub fn routes(route: &mut Router) {
         route.delete("/app/app-passwords/{app_password}", app_passwords::destroy);
     });
 
-    // The reader's `no-store` would make the browser fetch every icon again on every page. The handler
-    // checks the session itself.
+    // The browser keeps an icon for a day rather than asking again on every page. An icon is not a page, so it
+    // skips Inertia, which would load the account's props for it, answer it with a reload when the build changes,
+    // and render its errors as the reader's page.
     route
         .get("/feed-icons/{key}", feed_icons::show)
         .middleware(CacheHeaders::new().private().max_age(24.hours()).etag())
-        .without_middleware::<reader_headers>();
+        .without_middleware::<HandleInertiaRequests>();
 
     route.fallback(async || laravel::abort(404));
 }
