@@ -158,8 +158,9 @@
         cursor: pointer;
     }
 
-    /* The wordmark: lowercase Old Standard italic, thickened a little so its hairlines hold at this size, with
-       a salmon second impression behind "off" that sits up and to the left so it reads as a misprint. */
+    /* The wordmark: lowercase Old Standard italic, thickened a little so its hairlines hold at the reader's small
+       sizes, with a salmon second impression behind "off" that sits up and to the left so it reads as a misprint.
+       The landing page shows it at display size, where the hairlines hold without the thickening, so it drops it. */
     .wordmark {
         font-family: var(--font-wordmark);
         font-style: italic;
