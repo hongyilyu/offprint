@@ -1,5 +1,6 @@
 use laravel::db;
 use laravel::prelude::*;
+use laravel::str::Uuid;
 use laravel::time::{Span, Timestamp};
 use url::Url;
 
@@ -20,6 +21,8 @@ pub struct Listing {
     pub next_fetch_at: Timestamp,
     pub failure_count: i32,
     pub failure_kind: Option<FailureKind>,
+    /// The feed's `icon_key`, when offprint stores an icon for it.
+    pub icon_key: Option<Uuid>,
 }
 
 pub async fn list(user_id: i64) -> laravel::Result<Vec<Listing>> {
@@ -34,7 +37,8 @@ pub async fn find(user_id: i64, feed_id: i64) -> laravel::Result<Option<Listing>
 async fn listings(user_id: i64, feed_id: Option<i64>) -> laravel::Result<Vec<Listing>> {
     db::query!(
         "SELECT s.feed_id, COALESCE(s.title, f.title) AS title, f.url, f.site_url, fo.name AS folder,
-                f.last_fetched_at, f.next_fetch_at, f.failure_count, f.failure_kind
+                f.last_fetched_at, f.next_fetch_at, f.failure_count, f.failure_kind,
+                CASE WHEN EXISTS (SELECT 1 FROM feed_icons fi WHERE fi.feed_id = f.id) THEN f.icon_key END AS icon_key
          FROM subscriptions s
          JOIN feeds f ON f.id = s.feed_id
          LEFT JOIN folders fo ON fo.id = s.folder_id

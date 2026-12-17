@@ -10,8 +10,9 @@ pub struct Library {
     folders: Vec<FolderRow>,
 }
 
-/// A subscription with its unread count, and where its feed's polling stands so the reader can say why a
-/// feed is failing and when it's tried again.
+/// A subscription with its unread count, where its feed's polling stands so the reader can say why a
+/// feed is failing and when it's tried again, and the path of its feed's icon when offprint stores one, so
+/// the sidebar never asks for an icon that isn't there.
 #[derive(Serialize)]
 struct SubscriptionRow {
     feed_id: i64,
@@ -20,6 +21,7 @@ struct SubscriptionRow {
     folder: Option<String>,
     unread: i64,
     status: Status,
+    icon_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -41,6 +43,7 @@ pub async fn for_user(user_id: i64) -> laravel::Result<Library> {
             title: listing.title,
             url: listing.url,
             folder: listing.folder,
+            icon_url: listing.icon_key.map(|key| format!("/feed-icons/{key}")),
         })
         .collect();
     let folders = counts

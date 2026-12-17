@@ -1,5 +1,5 @@
 //! The reader's library, on every page beside the account's articles: its feeds with their folders, unread
-//! counts and where their polling stands, and every folder it has, for the signed-in account only.
+//! counts, where their polling stands and their icons, and every folder it has, for the signed-in account only.
 
 mod support;
 
@@ -11,7 +11,7 @@ use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-use support::{library, parser};
+use support::{library, parser, store_icon};
 
 /// The reader's page for the account, as text and as the status of its first feed.
 async fn first_status(app: &Application, user: &User) -> (String, Value) {
@@ -38,6 +38,7 @@ async fn the_library_lists_the_accounts_own_feeds_with_folders_and_unread_counts
                 "folder": "Tech",
                 "unread": 4,
                 "status": { "state": "waiting" },
+                "icon_url": null,
             }]),
         )
         .equals(
@@ -75,6 +76,35 @@ async fn a_shared_feed_counts_only_the_accounts_own_unread_articles(app: Applica
             "library.folders",
             json!([{ "name": "Empty", "unread": 0 }, { "name": "Tech", "unread": 4 }]),
         );
+}
+
+#[laravel::test]
+async fn a_feed_with_a_stored_icon_has_its_path_and_one_without_has_none(app: Application) -> laravel::Result<()> {
+    let library = library().await;
+    let news = Feed::factory().create().await?;
+    create!(Subscription {
+        user: &library.alice,
+        feed: &news
+    })
+    .await?;
+    store_icon(&library.blog, b"\x89PNG").await;
+    let icon_url = format!("/feed-icons/{}", library.blog.icon_key);
+
+    app.get("/app")
+        .acting_as(&library.alice)
+        .await
+        .assert_inertia()
+        .equals("library.subscriptions.0.feed_id", news.id)
+        .equals("library.subscriptions.0.icon_url", json!(null))
+        .equals("library.subscriptions.1.feed_id", library.blog.id)
+        .equals("library.subscriptions.1.icon_url", &icon_url);
+    app.get(&icon_url)
+        .acting_as(&library.alice)
+        .await
+        .assert_ok()
+        .assert_header("content-type", "image/png");
+
+    Ok(())
 }
 
 #[laravel::test]

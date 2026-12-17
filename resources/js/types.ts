@@ -5,6 +5,8 @@ export type Subscription = {
     folder: string | null;
     unread: number;
     status: FeedStatus;
+    /** The feed's icon on offprint's own origin, or `null` when offprint stores none. */
+    icon_url: string | null;
 };
 
 /** Where a feed's polling stands. `waiting` has never been fetched. */

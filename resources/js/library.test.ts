@@ -14,7 +14,14 @@ import { ALL, STARRED, type Stream } from './stream';
 import type { FeedStatus } from './types';
 
 test("a failing feed's own page is marked as a problem", () => {
-    const feed = { feed_id: 7, title: 'Feed', url: 'https://example.com/feed', folder: null, unread: 0 };
+    const feed = {
+        feed_id: 7,
+        title: 'Feed',
+        url: 'https://example.com/feed',
+        folder: null,
+        unread: 0,
+        icon_url: null,
+    };
     const view = (status: FeedStatus) =>
         streamView({ subscriptions: [{ ...feed, status }], folders: [] }, { kind: 'feed', feed_id: 7 });
 
@@ -32,6 +39,7 @@ const subscription = (feed_id: number, folder: string | null) => ({
     folder,
     unread: 0,
     status,
+    icon_url: null,
 });
 const library: Library = {
     subscriptions: [subscription(1, null), subscription(2, 'Tech'), subscription(3, 'Tech')],

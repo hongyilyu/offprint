@@ -12,6 +12,7 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use support::{
     ReaderRequest, due_feed, entries_of, fixture, item_refs, logged, parser, refresh, reload, rss, set_state, sign_in,
+    store_icon,
 };
 
 #[laravel::test]
@@ -445,9 +446,7 @@ async fn every_feed_has_its_own_icon_key(_app: Application) -> laravel::Result<(
 #[laravel::test]
 async fn deleting_a_feed_deletes_its_icon(app: Application) -> laravel::Result<()> {
     let feed = Feed::factory().create().await?;
-    db::query!("INSERT INTO feed_icons (feed_id, png) VALUES ({feed.id}, decode('89504e47', 'hex'))")
-        .insert()
-        .await?;
+    store_icon(&feed, b"\x89PNG").await;
 
     db::query!("DELETE FROM feeds WHERE id = {feed.id}").delete().await?;
 
