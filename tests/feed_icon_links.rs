@@ -330,3 +330,29 @@ fn a_page_with_more_than_three_icon_links_gives_the_best_three() {
         ]
     );
 }
+
+#[test]
+fn a_link_whose_url_is_over_2048_bytes_is_dropped_and_leaves_its_place_to_the_next() {
+    let url_of = |bytes: usize| {
+        let prefix = "https://blog.example.org/";
+        format!("{prefix}{}", "a".repeat(bytes - prefix.len()))
+    };
+    let html = format!(
+        r#"
+        <link rel="icon" href="{}" sizes="192x192">
+        <link rel="icon" href="{}">
+        <link rel="icon" href="/1.png">
+        <link rel="icon" href="/2.png">"#,
+        url_of(2_049),
+        url_of(2_048)
+    );
+
+    assert_eq!(
+        icons(&html),
+        [
+            url_of(2_048),
+            "https://blog.example.org/1.png".to_owned(),
+            "https://blog.example.org/2.png".to_owned(),
+        ]
+    );
+}

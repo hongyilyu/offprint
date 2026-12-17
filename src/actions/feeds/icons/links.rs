@@ -5,20 +5,24 @@ use url::{Position, Url};
 use crate::actions::feeds::html::{attribute, decoded};
 use crate::actions::feeds::icons::TARGET_PX;
 use crate::actions::feeds::parse::web_url;
+use crate::models::Feed;
 
 /// The most icon links one page gives.
-const MOST_LINKS: usize = 3;
+pub const MOST_LINKS: usize = 3;
 
 /// The icon links a site page declares, best first and at most three, resolved against `base`, the URL
 /// that answered the page. A `<link>` anywhere in the page counts, and `<base href>` is ignored. Links
-/// to SVG, `mask-icon` links and links that aren't to http(s) are left out.
+/// to SVG, `mask-icon` links, links that aren't to http(s) and links whose URL is over
+/// `Feed::MAX_URL_BYTES` are left out. One of the last kind would make the server refuse the child's
+/// whole answer.
 ///
 /// An icon URL is given without its fragment, and one that is then the page's own URL is left out: a
 /// browser fetches nothing for an empty `href`, and the page is never its own icon. So `href="#top"`
 /// gives nothing, and `/a.png#1` and `/a.png#2` are one icon.
 ///
-/// Call this only in an icon child, never in the server. The cleaner builds the page's whole tree
-/// before it drops anything, and a hostile page can make that tree cost gigabytes.
+/// Call this only in an icon child, never in the server, which asks for it with `child::page_icons`.
+/// The cleaner builds the page's whole tree before it drops anything, and a hostile page can make that
+/// tree cost gigabytes.
 pub fn page_icons(html: &str, base: &Url) -> Vec<Url> {
     let mut cleaner = ammonia::Builder::empty();
     cleaner
@@ -67,8 +71,8 @@ enum Bucket {
 
 /// Where a `<link>` start tag, as the cleaner writes it, ranks among the page's icon links, or `None`
 /// when it isn't one: by bucket, then a link without `media` before one with it, since that one is
-/// meant for some screens only, then the size closest to 64 px. Values are read as written, since none
-/// of the cleaner's escapes is in a valid rel token or size.
+/// meant for some screens only, then the size closest to 64 px. Values aren't decoded, since no escape
+/// can make or unmake a rel token or a size.
 fn rank(tag: &str) -> Option<(Bucket, bool, u32)> {
     let rel = attribute(tag, "rel")?;
     let touch = has_token(rel, &["apple-touch-icon", "apple-touch-icon-precomposed"]);
@@ -96,7 +100,7 @@ fn rank(tag: &str) -> Option<(Bucket, bool, u32)> {
 fn icon_url(tag: &str, base: &Url) -> Option<Url> {
     let mut url = web_url(&decoded(attribute(tag, "href")?), base)?;
     url.set_fragment(None);
-    if url[..Position::AfterQuery] == base[..Position::AfterQuery] {
+    if url[..Position::AfterQuery] == base[..Position::AfterQuery] || url.as_str().len() > Feed::MAX_URL_BYTES {
         return None;
     }
 

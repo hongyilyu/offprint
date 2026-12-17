@@ -15,8 +15,8 @@ use laravel::process::{self, Invocation, ProcessFake};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use support::{
-    CHILD_ENV, ChildRun, due_feed, entries_of, faked, fixture, limit, limits_of, parser, refresh, reload, rss,
-    run_child, stop, waiting_child,
+    CHILD_ENV, ChildRun, assert_limits, due_feed, entries_of, faked, fixture, parser, refresh, reload, rss, run_child,
+    stop, waiting_child,
 };
 use url::Url;
 
@@ -371,15 +371,8 @@ fn the_parser_child_limits_its_cpu_time_memory_and_descriptors_and_dumps_no_core
         ("Max core file size", ["0", "0"]),
         ("Max open files", ["0", "0"]),
     ];
-    let (limits, budget) = limits_of("feeds:parse", &expected);
 
-    for (name, values) in expected {
-        assert_eq!(limit(&limits, name), values, "{limits}");
-    }
-    assert!(
-        budget.abs_diff(256 << 20) <= 1 << 20,
-        "the parser may map {budget} bytes more than it maps once started, not 256 MiB: {limits}"
-    );
+    assert_limits("feeds:parse", &expected, 256 << 20);
 }
 
 #[test]

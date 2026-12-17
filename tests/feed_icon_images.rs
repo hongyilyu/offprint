@@ -4,7 +4,7 @@ use app::actions::feeds::icons::image::{Refusal, normalize};
 use image::codecs::ico::IcoEncoder;
 use image::codecs::webp::WebPEncoder;
 use image::{ExtendedColorType, ImageEncoder, Rgba, RgbaImage};
-use support::{bmp_ico, jpeg, opaque, pixels, png, png_declaring, zlib_zeros};
+use support::{blank_png, bmp_ico, jpeg, opaque, pixels, png, png_declaring, zlib_zeros};
 
 #[test]
 fn a_512_px_png_gives_a_64_px_icon() {
@@ -93,7 +93,7 @@ fn banners_tiny_or_blank_images_and_other_formats_give_no_icon() {
         ),
         (
             "a transparent image of runs of zeros",
-            png_declaring(64, &zlib_zeros((1 + 64 * 4) * 64)),
+            blank_png(64),
             Refusal::Transparent,
         ),
         ("a GIF", gif.to_vec(), Refusal::NotAnImage),
@@ -116,15 +116,13 @@ fn an_image_at_1_5_to_1_gives_an_icon() {
 
 #[test]
 fn a_png_over_3072_px_a_side_is_refused_before_it_decodes_and_one_of_3072_px_is_read() {
-    let blank = |side: u32| png_declaring(side, &zlib_zeros((1 + side as usize * 4) * side as usize));
-
     for (name, body) in [
         ("a PNG declaring 100000 px", png_declaring(100_000, &zlib_zeros(1))),
-        ("a blank 3073 px PNG, which fits the memory limit", blank(3073)),
+        ("a blank 3073 px PNG, which fits the memory limit", blank_png(3073)),
     ] {
         assert_eq!(normalize(&body), Err(Refusal::Undecodable), "{name}");
     }
-    assert_eq!(normalize(&blank(3072)), Err(Refusal::Transparent));
+    assert_eq!(normalize(&blank_png(3072)), Err(Refusal::Transparent));
 }
 
 #[test]

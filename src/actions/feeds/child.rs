@@ -1,6 +1,6 @@
 //! Reading a fetched body in a short-lived child process of this same executable, which limits its own
 //! memory, CPU time and descriptors before it reads the body: the hidden `feeds:parse` command parses a
-//! feed, and the hidden `feeds:icon` command re-encodes an icon.
+//! feed, and the hidden `feeds:icon` command re-encodes an icon or reads a site page's icon links.
 //!
 //! Every parser a body passes through has been measured spending memory or time out of all proportion
 //! to the body: feed-rs's recursion, quick-xml's namespace lookups, html5ever's rebuilt elements and
@@ -8,7 +8,7 @@
 //! with no limits at all. A timeout can't stop work on a thread, and a check in front of a parser
 //! bounds only what it models. The operating system bounds a process whatever runs in it, so a body
 //! that goes past the child's limits ends the child. Its feed then backs off like any failure, or its
-//! icon is a miss.
+//! icon or page is a miss.
 //!
 //! A body that took over a child could open no new descriptor once the child has limited itself, so no
 //! file or socket. It would keep those the child already holds, its standard streams and its runtime's
@@ -32,9 +32,10 @@ use url::Url;
 use super::Failure;
 use super::icons::TARGET_PX;
 use super::icons::image::{self, Icon, MAX_PNG_BYTES, MIN_SOURCE_PX, Refusal};
+use super::icons::links::{self, MOST_LINKS};
 use super::outbound::MAX_BODY_BYTES;
 use super::parse::{self, NotAFeed, ParsedFeed};
-use crate::models::FailureKind;
+use crate::models::{FailureKind, Feed};
 
 /// How long a body may take to parse: CPU seconds in the child, and wall-clock seconds the poller waits.
 const PARSE_SECONDS: u64 = 10;
@@ -74,8 +75,10 @@ pub static PARSER: Kind = Kind {
     slots: Semaphore::const_new(MAX_CHILDREN),
 };
 
-/// The icon reader, one at a time, so a hostile icon can slow only other icons and never feed parsing.
-/// Its answer is a line of at most 32 bytes, then offprint's own PNG.
+/// The icon reader, one at a time, so a hostile icon or page can slow only other icons and pages and
+/// never feed parsing. Its answer to an image is a line of at most 32 bytes, then offprint's own PNG.
+/// Its answer to a page lists at most three URLs of at most 2,048 bytes, so at most 12,298 bytes of
+/// JSON. A serialized URL is printable ASCII, of which JSON escapes only `"` and `\`, each to two bytes.
 pub static ICON_READER: Kind = Kind {
     command: "feeds:icon",
     name: "the icon reader",
@@ -279,18 +282,43 @@ pub async fn icon(body: &[u8]) -> Result<Icon, Refusal> {
         .unwrap_or(Err(Refusal::NoAnswer))
 }
 
+/// The icon links of a site page fetched from `fetched_from`, the URL that answered after redirects,
+/// read in a child process. An empty list is a page that links to no icon. `None` is a page the child
+/// couldn't read: it gave no answer, as when the page ended it, or one that isn't a list of at most
+/// three http(s) URLs of at most `Feed::MAX_URL_BYTES`.
+pub async fn page_icons(page: &[u8], fetched_from: &Url) -> Option<Vec<Url>> {
+    ICON_READER
+        .ask(|| page_request(page, fetched_from), read_page_icons)
+        .await
+        .ok()
+        .flatten()
+}
+
 /// The icon reader's request for an image: the kind, `image`, on a line, then the body.
 pub fn image_request(body: &[u8]) -> Vec<u8> {
     [b"image\n", body].concat()
 }
 
-/// The icon reader's answer to a request: a line of JSON with the source's width and height or why it
-/// gives no icon, then the PNG. `Err` says why there's no answer: the input isn't a request.
-pub fn icon_answer(input: &[u8]) -> Result<Vec<u8>, String> {
-    let body = input
-        .strip_prefix(b"image\n")
-        .ok_or_else(|| "the icon reader's input isn't a request".to_owned())?;
+/// The icon reader's request for a site page: the kind, `page`, and the URL that answered, a line each,
+/// then the page.
+pub fn page_request(page: &[u8], fetched_from: &Url) -> Vec<u8> {
+    [format!("page\n{fetched_from}\n").as_bytes(), page].concat()
+}
 
+/// The icon reader's answer to a request, by the kind on its first line. To an image: a line of JSON
+/// with the source's width and height or why it gives no icon, then the PNG. To a page: a JSON list of
+/// the icon links it declares. `Err` says why there's no answer: the input isn't a request.
+pub fn icon_answer(input: &[u8]) -> Result<Vec<u8>, String> {
+    let answer = match first_line(input) {
+        Some((b"image", body)) => Some(image_answer(body)),
+        Some((b"page", request)) => page_answer(request),
+        _ => None,
+    };
+
+    answer.ok_or_else(|| "the icon reader's input isn't a request".to_owned())
+}
+
+fn image_answer(body: &[u8]) -> Vec<u8> {
     let (header, png) = match image::normalize(body) {
         Ok(Icon { png, width, height }) => (Ok((width, height)), png),
         Err(refusal) => (Err(refusal), Vec::new()),
@@ -299,15 +327,30 @@ pub fn icon_answer(input: &[u8]) -> Result<Vec<u8>, String> {
     answer.push(b'\n');
     answer.extend(png);
 
-    Ok(answer)
+    answer
+}
+
+/// A page's icon links as JSON. The page is read as UTF-8 whatever its charset, which reads a `<link>`
+/// to an ASCII URL as written in any charset built on ASCII.
+fn page_answer(request: &[u8]) -> Option<Vec<u8>> {
+    let (line, page) = first_line(request)?;
+    let base = Url::parse(std::str::from_utf8(line).ok()?).ok()?;
+    let icons: Vec<String> = links::page_icons(&String::from_utf8_lossy(page), &base)
+        .into_iter()
+        .map(String::from)
+        .collect();
+
+    Some(serde_json::to_vec(&icons).expect("a list of URLs serializes to JSON"))
+}
+
+fn first_line(input: &[u8]) -> Option<(&[u8], &[u8])> {
+    let line_end = input.iter().position(|byte| *byte == b'\n')?;
+
+    Some((&input[..line_end], &input[line_end + 1..]))
 }
 
 fn answered_icon(output: &[u8]) -> Result<Icon, Refusal> {
-    let line_end = output
-        .iter()
-        .position(|byte| *byte == b'\n')
-        .ok_or(Refusal::BadAnswer)?;
-    let (header, png) = (&output[..line_end], &output[line_end + 1..]);
+    let (header, png) = first_line(output).ok_or(Refusal::BadAnswer)?;
     let (width, height) =
         serde_json::from_slice::<Result<(u32, u32), Refusal>>(header).map_err(|_| Refusal::BadAnswer)??;
     if !is_offprint_png(png) {
@@ -319,6 +362,24 @@ fn answered_icon(output: &[u8]) -> Result<Icon, Refusal> {
         width,
         height,
     })
+}
+
+/// The icon links in the icon reader's answer to a page. A taken-over child could answer anything, so
+/// only a list of at most three http(s) URLs within `Feed::MAX_URL_BYTES` counts.
+fn read_page_icons(output: &[u8]) -> Option<Vec<Url>> {
+    let icons = serde_json::from_slice::<Vec<String>>(output).ok()?;
+    if icons.len() > MOST_LINKS {
+        return None;
+    }
+
+    icons
+        .iter()
+        .map(|icon| {
+            Url::parse(icon)
+                .ok()
+                .filter(|url| matches!(url.scheme(), "http" | "https") && url.as_str().len() <= Feed::MAX_URL_BYTES)
+        })
+        .collect()
 }
 
 /// Whether `png` starts as offprint's own icon does: the PNG signature, then a first `IHDR` chunk for a
