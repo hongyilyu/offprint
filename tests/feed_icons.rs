@@ -8,7 +8,7 @@ use app::actions::feeds::icons::image::normalize;
 use app::actions::feeds::icons::{Rule, discover};
 use app::models::{FailureKind, Feed, Subscription, User};
 use laravel::db;
-use laravel::http::client::{self, Request};
+use laravel::http::client::{self, HttpFake, Request};
 use laravel::model::create;
 use laravel::process::{self, Invocation, ProcessFake};
 use laravel::task;
@@ -56,6 +56,13 @@ async fn with_icon_due_at(feed: &Feed, at: Timestamp) -> Feed {
     reload(feed).await
 }
 
+async fn store_icon(feed: &Feed, png: &[u8]) {
+    db::query!("INSERT INTO feed_icons (feed_id, png) VALUES ({feed.id}, {png})")
+        .insert()
+        .await
+        .unwrap();
+}
+
 async fn stored_icon(feed: &Feed) -> Option<Vec<u8>> {
     db::query!("SELECT png FROM feed_icons WHERE feed_id = {feed.id}")
         .scalar::<Vec<u8>>()
@@ -73,6 +80,11 @@ fn image(body: &[u8]) -> client::FakeResponse {
 
 fn not_found() -> client::FakeResponse {
     client::response().status(404).body("not found")
+}
+
+/// The URLs `http` was asked for, in order.
+fn asked(http: &HttpFake) -> Vec<String> {
+    http.sent().iter().map(|request| request.url().to_owned()).collect()
 }
 
 const HELD_IMAGE: &[u8] = b"another check's image";
@@ -109,6 +121,27 @@ fn held_icon_reader(app: &Application) -> (ProcessFake, impl FnOnce()) {
     })
 }
 
+/// The icon reader, except that it fails, as a child that ran out of memory does, on a body that ends
+/// with `crash`.
+fn crashing_icon_reader() -> ProcessFake {
+    process::fake().with("* feeds:icon", |child: &Invocation| {
+        let input = child.input().unwrap_or_default();
+        if input.ends_with(b"crash") {
+            return process::result()
+                .error_output("memory allocation of 136 bytes failed\n")
+                .exit_code(134);
+        }
+        process::result().output(child::icon_answer(input).unwrap())
+    })
+}
+
+/// A site page whose head holds `links`.
+fn page(links: &str) -> client::FakeResponse {
+    client::response().body(format!(
+        "<!doctype html><html><head><title>Blog</title>{links}</head><body></body></html>"
+    ))
+}
+
 #[laravel::test]
 async fn a_declared_icon_of_64_px_or_more_is_stored_and_nothing_else_is_fetched(
     app: Application,
@@ -125,7 +158,15 @@ async fn a_declared_icon_of_64_px_or_more_is_stored_and_nothing_else_is_fetched(
 
     app.tick("refresh-due-icons").await?;
 
-    http.assert_sent_count(2);
+    let mut asked = asked(&http);
+    asked.sort();
+    assert_eq!(
+        asked,
+        [
+            "https://exact.example.org/icon.png",
+            "https://larger.example.org/icon.png"
+        ]
+    );
     assert_eq!(stored_icon(&exact).await, Some(reencoded(&icon)));
     assert_eq!(stored_icon(&larger).await, Some(reencoded(&large)));
     assert_eq!(
@@ -142,13 +183,22 @@ async fn a_declared_32_px_icon_loses_to_a_64_px_favicon(app: Application) -> lar
     let feed = icon_due_feed("blog.example.org", Some("https://cdn.example.org/icon.png")).await;
     let favicon = bmp_ico(&opaque(64, 64));
     let _reader = icon_reader();
-    let _http = client::fake()
+    let http = client::fake()
         .with("cdn.example.org/icon.png", image(&png(&opaque(32, 32))))
+        .with("blog.example.org/", page(""))
         .with("blog.example.org/favicon.ico", image(&favicon))
-        .prevent_stray_requests();
+        .with("*", not_found());
 
     app.tick("refresh-due-icons").await?;
 
+    assert_eq!(
+        asked(&http),
+        [
+            "https://cdn.example.org/icon.png",
+            "https://blog.example.org/",
+            "https://blog.example.org/favicon.ico"
+        ]
+    );
     assert_eq!(stored_icon(&feed).await, Some(reencoded(&favicon)));
 
     Ok(())
@@ -161,12 +211,19 @@ async fn a_32_px_icon_is_kept_when_no_later_rule_gives_one(app: Application) -> 
     let _reader = icon_reader();
     let http = client::fake()
         .with("cdn.example.org/icon.png", image(&small))
-        .with("blog.example.org/favicon.ico", not_found())
-        .prevent_stray_requests();
+        .with("blog.example.org/", page(""))
+        .with("*", not_found());
 
     app.tick("refresh-due-icons").await?;
 
-    http.assert_sent_count(2);
+    assert_eq!(
+        asked(&http),
+        [
+            "https://cdn.example.org/icon.png",
+            "https://blog.example.org/",
+            "https://blog.example.org/favicon.ico"
+        ]
+    );
     assert_eq!(stored_icon(&feed).await, Some(reencoded(&small)));
 
     Ok(())
@@ -180,18 +237,25 @@ async fn a_feed_whose_candidates_are_all_missing_or_html_stores_nothing_and_is_d
     let feed = icon_due_feed("blog.example.org", Some("https://cdn.example.org/icon.png")).await;
     let _reader = icon_reader();
     let http = client::fake()
-        .with("cdn.example.org/icon.png", not_found())
+        .with("blog.example.org/", page(""))
         .with(
             "blog.example.org/favicon.ico",
             client::response()
                 .header("content-type", "image/x-icon")
                 .body("<!doctype html><title>Home</title>"),
         )
-        .prevent_stray_requests();
+        .with("*", not_found());
 
     app.tick("refresh-due-icons").await?;
 
-    http.assert_sent_count(2);
+    assert_eq!(
+        asked(&http),
+        [
+            "https://cdn.example.org/icon.png",
+            "https://blog.example.org/",
+            "https://blog.example.org/favicon.ico"
+        ]
+    );
     app.assert_database_empty("feed_icons").await;
     assert_eq!(reload(&feed).await.icon_due_at, laravel::now().timestamp() + 48.hours());
 
@@ -209,6 +273,7 @@ async fn a_failed_later_check_keeps_the_earlier_icon(app: Application) -> larave
             "cdn.example.org/icon.png",
             client::sequence().push(image(&icon)).push(not_found()),
         )
+        .with("blog.example.org/", page(""))
         .with("blog.example.org/favicon.ico", not_found())
         .prevent_stray_requests();
 
@@ -236,8 +301,10 @@ async fn of_two_icons_under_64_px_on_the_short_side_the_larger_is_stored_and_a_t
     let _reader = icon_reader();
     let _http = client::fake()
         .with("larger.example.org/icon.png", image(&long))
+        .with("larger.example.org/", page(""))
         .with("larger.example.org/favicon.ico", image(&bigger))
         .with("tied.example.org/icon.png", image(&small))
+        .with("tied.example.org/", page(""))
         .with("tied.example.org/favicon.ico", image(&wide))
         .prevent_stray_requests();
 
@@ -277,9 +344,17 @@ async fn the_favicon_is_asked_at_the_origin_of_the_site_or_else_of_the_feed(app:
 
     app.tick("refresh-due-icons").await?;
 
-    http.assert_sent(|request| request.url() == "https://www.example.org/favicon.ico");
-    http.assert_sent(|request| request.url() == "https://news.example.net/favicon.ico");
-    http.assert_sent_count(2);
+    let mut asked = asked(&http);
+    asked.sort();
+    assert_eq!(
+        asked,
+        [
+            "https://news.example.net/",
+            "https://news.example.net/favicon.ico",
+            "https://www.example.org/blog/",
+            "https://www.example.org/favicon.ico"
+        ]
+    );
 
     Ok(())
 }
@@ -299,13 +374,20 @@ async fn a_candidate_redirecting_to_a_private_address_is_refused_and_the_next_is
                 .header("location", "http://127.0.0.1/icon.png"),
         )
         .with("127.0.0.1/*", image(&png(&opaque(128, 128))))
+        .with("blog.example.org/", page(""))
         .with("blog.example.org/favicon.ico", image(&favicon))
-        .prevent_stray_requests();
+        .with("*", not_found());
 
     app.tick("refresh-due-icons").await?;
 
-    http.assert_sent(|request| request.url() == "https://cdn.example.org/icon.png");
-    http.assert_not_sent(|request| request.url().contains("127.0.0.1"));
+    assert_eq!(
+        asked(&http),
+        [
+            "https://cdn.example.org/icon.png",
+            "https://blog.example.org/",
+            "https://blog.example.org/favicon.ico"
+        ]
+    );
     assert_eq!(stored_icon(&feed).await, Some(reencoded(&favicon)));
 
     Ok(())
@@ -316,12 +398,15 @@ async fn a_declared_icon_at_the_favicon_url_is_fetched_once(app: Application) ->
     icon_due_feed("blog.example.org", Some("https://blog.example.org/favicon.ico")).await;
     let _reader = icon_reader();
     let http = client::fake()
-        .with("blog.example.org/favicon.ico", not_found())
-        .prevent_stray_requests();
+        .with("blog.example.org/", page(""))
+        .with("*", not_found());
 
     app.tick("refresh-due-icons").await?;
 
-    http.assert_sent_count(1);
+    assert_eq!(
+        asked(&http),
+        ["https://blog.example.org/favicon.ico", "https://blog.example.org/"]
+    );
 
     Ok(())
 }
@@ -365,7 +450,7 @@ async fn one_tick_checks_the_ten_feeds_due_longest(app: Application) -> laravel:
 
     app.tick("refresh-due-icons").await?;
 
-    http.assert_sent_count(10);
+    http.assert_sent_count(20);
     for (minutes, feed) in &feeds {
         let claimed = *minutes > 2;
         let expected = if claimed { now + 48.hours() } else { feed.icon_due_at };
@@ -385,15 +470,7 @@ async fn an_icon_reader_that_fails_for_one_feed_doesnt_stop_the_batch(app: Appli
     let failing = icon_due_feed("crash.example.org", Some("https://crash.example.org/icon.png")).await;
     let working = icon_due_feed("blog.example.org", Some("https://blog.example.org/icon.png")).await;
     let icon = png(&opaque(64, 64));
-    let _reader = process::fake().with("* feeds:icon", |child: &Invocation| {
-        let input = child.input().unwrap_or_default();
-        if input.ends_with(b"crash") {
-            return process::result()
-                .error_output("memory allocation of 136 bytes failed\n")
-                .exit_code(134);
-        }
-        process::result().output(child::icon_answer(input).unwrap())
-    });
+    let _reader = crashing_icon_reader();
     let _http = client::fake()
         .with("crash.example.org/*", "crash")
         .with("blog.example.org/icon.png", image(&icon))
@@ -455,21 +532,20 @@ async fn a_rule_left_out_of_the_list_is_never_tried(_app: Application) -> larave
     let http = client::fake()
         .with("cdn.example.org/icon.png", image(&png(&opaque(128, 128))))
         .with("blog.example.org/favicon.ico", image(&favicon))
-        .prevent_stray_requests();
+        .with("*", not_found());
 
     let found = discover(&feed, &[Rule::Favicon]).await;
     let nothing = discover(&feed, &[]).await;
 
-    assert_eq!(found.map(|icon| icon.png), Some(reencoded(&favicon)));
-    assert_eq!(nothing, None);
-    http.assert_sent_count(1);
-    http.assert_not_sent(|request| request.url().contains("cdn.example.org"));
+    assert_eq!(found.icon.map(|icon| icon.png), Some(reencoded(&favicon)));
+    assert_eq!(nothing.icon, None);
+    assert_eq!(asked(&http), ["https://blog.example.org/favicon.ico"]);
 
     Ok(())
 }
 
 #[laravel::test]
-async fn a_check_whose_time_has_run_out_sends_no_further_fetch_and_keeps_its_best_icon(
+async fn a_check_whose_time_has_run_out_sends_no_further_fetch_and_stores_its_best_icon_but_not_over_a_stored_one(
     app: Application,
 ) -> laravel::Result<()> {
     let feed = icon_due_feed("blog.example.org", Some("https://cdn.example.org/icon.png")).await;
@@ -482,12 +558,24 @@ async fn a_check_whose_time_has_run_out_sends_no_further_fetch_and_keeps_its_bes
     let http = client::fake()
         .with("cdn.example.org/icon.png", image(&small))
         .with("blog.example.org/favicon.ico", image(&bmp_ico(&opaque(64, 64))))
-        .prevent_stray_requests();
+        .with("*", not_found());
 
     app.tick("refresh-due-icons").await?;
 
-    http.assert_sent_count(1);
+    assert_eq!(asked(&http), ["https://cdn.example.org/icon.png"]);
     assert_eq!(stored_icon(&feed).await, Some(reencoded(&small)));
+
+    // The same check again, over a stored 64 px icon: its site page couldn't be asked, so that one stays.
+    let stored = reencoded(&png(&opaque(64, 64)));
+    db::query!("UPDATE feed_icons SET png = {stored} WHERE feed_id = {feed.id}")
+        .update()
+        .await?;
+    with_icon_due_at(&feed, laravel::now().timestamp() - 1.hour()).await;
+
+    app.tick("refresh-due-icons").await?;
+
+    assert_eq!(asked(&http), ["https://cdn.example.org/icon.png"; 2]);
+    assert_eq!(stored_icon(&feed).await, Some(stored));
 
     Ok(())
 }
@@ -508,7 +596,209 @@ async fn a_check_whose_time_has_run_out_stops_waiting_for_the_icon_reader(app: A
 
     release();
     http.assert_sent_count(1);
-    assert_eq!(found?, None);
+    assert_eq!(found?.icon, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn after_a_declared_32_px_icon_the_site_page_is_read_and_its_192_px_icon_is_stored(
+    app: Application,
+) -> laravel::Result<()> {
+    let an_hour_ago = laravel::now().timestamp() - 1.hour();
+    let feed = create!(Feed::factory() {
+        url: "https://feeds.example.net/blog.xml",
+        site_url: "https://www.example.org/blog/",
+        declared_icon: "https://cdn.example.org/icon.png",
+        last_fetched_at: an_hour_ago,
+        icon_due_at: an_hour_ago,
+    })
+    .await?;
+    subscribe(&feed).await;
+    let large = png(&opaque(192, 192));
+    let _reader = icon_reader();
+    let http = client::fake()
+        .with("cdn.example.org/icon.png", image(&png(&opaque(32, 32))))
+        .with(
+            "www.example.org/blog/",
+            page(r#"<link rel="icon" sizes="192x192" href="/icon-192.png">"#),
+        )
+        .with("www.example.org/icon-192.png", image(&large))
+        .with("*", not_found());
+
+    app.tick("refresh-due-icons").await?;
+
+    assert_eq!(
+        asked(&http),
+        [
+            "https://cdn.example.org/icon.png",
+            "https://www.example.org/blog/",
+            "https://www.example.org/icon-192.png"
+        ]
+    );
+    assert_eq!(stored_icon(&feed).await, Some(reencoded(&large)));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_favicon_is_asked_at_the_origin_a_redirected_site_page_answered_from(
+    app: Application,
+) -> laravel::Result<()> {
+    let feed = icon_due_feed("blog.example.org", None).await;
+    let favicon = bmp_ico(&opaque(64, 64));
+    let _reader = icon_reader();
+    let http = client::fake()
+        .with(
+            "blog.example.org/",
+            client::response()
+                .status(301)
+                .header("location", "https://www.example.net/"),
+        )
+        .with("www.example.net/", page(r#"<link rel="icon" href="icon.png">"#))
+        .with("www.example.net/favicon.ico", image(&favicon))
+        .with("*", not_found());
+
+    app.tick("refresh-due-icons").await?;
+
+    assert_eq!(
+        asked(&http),
+        [
+            "https://blog.example.org/",
+            "https://www.example.net/",
+            "https://www.example.net/icon.png",
+            "https://www.example.net/favicon.ico"
+        ]
+    );
+    assert_eq!(stored_icon(&feed).await, Some(reencoded(&favicon)));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_check_that_finds_no_64_px_icon_makes_six_fetches_the_site_page_among_them(
+    app: Application,
+) -> laravel::Result<()> {
+    icon_due_feed("blog.example.org", Some("https://cdn.example.org/icon.png")).await;
+    let _reader = icon_reader();
+    let http = client::fake()
+        .with("cdn.example.org/icon.png", image(&png(&opaque(32, 32))))
+        .with(
+            "blog.example.org/",
+            page(r#"<link rel="icon" href="/a.png"><link rel="icon" href="/b.png"><link rel="icon" href="/c.png">"#),
+        )
+        .with("*", not_found());
+
+    app.tick("refresh-due-icons").await?;
+
+    assert_eq!(
+        asked(&http),
+        [
+            "https://cdn.example.org/icon.png",
+            "https://blog.example.org/",
+            "https://blog.example.org/a.png",
+            "https://blog.example.org/b.png",
+            "https://blog.example.org/c.png",
+            "https://blog.example.org/favicon.ico"
+        ]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_recheck_that_couldnt_read_the_site_page_replaces_the_stored_icon_only_with_one_of_64_px(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let down = icon_due_feed("down.example.org", None).await;
+    let garbled = icon_due_feed("garbled.example.org", None).await;
+    let read = icon_due_feed("read.example.org", None).await;
+    let stored = reencoded(&png(&opaque(128, 128)));
+    for feed in [&down, &garbled, &read] {
+        store_icon(feed, &stored).await;
+    }
+    let (short, exact) = (png(&opaque(64, 48)), bmp_ico(&opaque(64, 64)));
+    let favicon = || client::sequence().push(image(&short)).push(image(&exact));
+    let _reader = crashing_icon_reader();
+    let _http = client::fake()
+        .with("down.example.org/", client::response().status(503))
+        .with("garbled.example.org/", "crash")
+        .with("read.example.org/", page(""))
+        .with("down.example.org/favicon.ico", favicon())
+        .with("garbled.example.org/favicon.ico", favicon())
+        .with("read.example.org/favicon.ico", favicon())
+        .prevent_stray_requests();
+
+    app.tick("refresh-due-icons").await?;
+
+    assert_eq!(
+        stored_icon(&down).await.as_ref(),
+        Some(&stored),
+        "the page didn't answer"
+    );
+    assert_eq!(
+        stored_icon(&garbled).await.as_ref(),
+        Some(&stored),
+        "the icon reader couldn't read the page"
+    );
+    assert_eq!(stored_icon(&read).await, Some(reencoded(&short)), "the page was read");
+    for feed in [&down, &garbled, &read] {
+        assert_eq!(
+            reload(feed).await.icon_due_at,
+            laravel::now().timestamp() + (30 * 24).hours()
+        );
+    }
+
+    app.travel(31.days());
+    app.tick("refresh-due-icons").await?;
+
+    for feed in [&down, &garbled, &read] {
+        assert_eq!(stored_icon(feed).await, Some(reencoded(&exact)));
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_check_whose_time_has_run_out_stops_waiting_for_the_icon_reader_to_read_its_site_page(
+    app: Application,
+) -> laravel::Result<()> {
+    let feed = icon_due_feed("blog.example.org", None).await;
+    let (_reader, release) = held_icon_reader(&app);
+    let clock = app.clone();
+    let http = client::fake()
+        .with("blog.example.org/", move |_: &Request| {
+            clock.travel(31.seconds());
+            page("")
+        })
+        .with("*", not_found());
+
+    let found = task::timeout(2.seconds(), discover(&feed, &[Rule::PageLinks])).await;
+
+    release();
+    assert_eq!(asked(&http), ["https://blog.example.org/"]);
+    assert!(!found?.every_rule_looked);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn without_the_page_rule_no_page_is_fetched_and_the_favicon_is_asked_at_the_site(
+    _app: Application,
+) -> laravel::Result<()> {
+    let feed = create!(Feed::factory() {
+        url: "https://feeds.example.net/blog.xml",
+        site_url: "https://www.example.org/blog/",
+    })
+    .await?;
+    let _reader = icon_reader();
+    let http = client::fake().with("*", not_found());
+
+    let found = discover(&feed, &[Rule::Declared, Rule::Favicon]).await;
+
+    assert_eq!(asked(&http), ["https://www.example.org/favicon.ico"]);
+    assert!(found.every_rule_looked);
 
     Ok(())
 }
