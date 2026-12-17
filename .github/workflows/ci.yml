@@ -38,23 +38,23 @@ jobs:
               with:
                   fetch-depth: 2
 
-            # A database runs each migration once, by its file name, so a deployed one never sees a change
-            # to it: the code then asks for a schema that database lacks. Removing one changes no database
-            # that ran it, so a migration every deployed database has run can go, and the image job fails a
-            # removal that takes schema from an empty database. A renamed one runs again, and shows as a
-            # removal beside an addition, so a pull request adds migrations or removes them, not both. It is
-            # checked out as its merge into the base branch, so HEAD^ is that branch.
-            - name: Refuse a change to a migration the base branch has
+            # A database runs each migration once, by its file name, so a deployed one never sees an edit to
+            # it: the code then asks for a schema that database lacks. It runs a renamed one again, and a
+            # rename shows as a removal beside an addition, so a pull request adds migrations or removes
+            # them, not both. A removal alone passes: a database that ran the migration keeps what it did,
+            # and one that hasn't never will. A pull request is checked out as its merge into the base
+            # branch, so HEAD^ is that branch.
+            - name: Refuse an edit or a rename of a migration the base branch has
               if: github.event_name == 'pull_request'
+              # Named, so the step runs with pipefail and a command that fails can't read as no change.
+              shell: bash
               run: |
                   changes=$(git diff --no-renames --name-status HEAD^ HEAD -- database/migrations)
-                  case $(cut -c1 <<< "$changes" | sort -u | tr -d '\n') in
-                      '' | A | D) ;;
-                      *)
-                          echo "::error::Add a new migration instead of changing one, and remove one in a pull request that adds none: ${changes//[$'\t\n']/ }"
-                          exit 1
-                          ;;
-                  esac
+                  kinds=$(cut -c1 <<< "$changes" | sort -u)
+                  [[ -z $kinds || $kinds == [AD] ]] || {
+                      echo "::error::Add a new migration instead of changing one, and remove one in a pull request that adds none: ${changes//[$'\t\n']/ }"
+                      exit 1
+                  }
 
             - uses: dtolnay/rust-toolchain@stable
               with:
