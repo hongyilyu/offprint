@@ -398,6 +398,7 @@ async fn a_200_replaces_the_icon_a_feed_declares_and_a_304_keeps_it(app: Applica
             .push(client::response().status(304))
             .push(rss(&[("a", "A")])),
     );
+
     refresh().await;
     assert_eq!(reload(&feed).await.declared_icon.as_deref(), Some(icon));
 

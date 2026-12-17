@@ -42,8 +42,7 @@ pub fn routes(route: &mut Router) {
         route.delete("/app/app-passwords/{app_password}", app_passwords::destroy);
     });
 
-    // An icon is not a page, so it skips Inertia, which would answer it with a reload when the build changes and
-    // render its errors as the reader's page.
+    // An icon is not a page, so it skips Inertia, which would render its errors as the reader's page.
     route
         .get("/feed-icons/{key}", feed_icons::show)
         .middleware(CacheHeaders::new().private().max_age(24.hours()).etag())

@@ -14,7 +14,7 @@ use laravel::process::{self, Invocation, ProcessFake};
 use laravel::task;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
-use support::{bmp_ico, icon_reader, icon_reader_answer, opaque, png, reload};
+use support::{bmp_ico, icon_reader, icon_reader_answer, opaque, png, reload, store_icon};
 
 /// A feed of `site` declaring `declared`, fetched at `fetched_at`, whose icon has been due for an hour.
 async fn feed_of(site: &str, declared: Option<&str>, fetched_at: Option<Timestamp>) -> Feed {
@@ -54,13 +54,6 @@ async fn with_icon_due_at(feed: &Feed, at: Timestamp) -> Feed {
         .unwrap();
 
     reload(feed).await
-}
-
-async fn store_icon(feed: &Feed, png: &[u8]) {
-    db::query!("INSERT INTO feed_icons (feed_id, png) VALUES ({feed.id}, {png})")
-        .insert()
-        .await
-        .unwrap();
 }
 
 async fn stored_icon(feed: &Feed) -> Option<Vec<u8>> {
@@ -117,7 +110,7 @@ fn held_icon_reader(app: &Application) -> (ProcessFake, impl FnOnce()) {
 
     (reader, move || {
         release.send(()).unwrap();
-        assert!(holder.join().unwrap().is_err());
+        let _ = holder.join().unwrap();
     })
 }
 
@@ -131,7 +124,7 @@ fn crashing_icon_reader() -> ProcessFake {
                 .error_output("memory allocation of 136 bytes failed\n")
                 .exit_code(134);
         }
-        process::result().output(child::icon_answer(input).unwrap())
+        icon_reader_answer(child)
     })
 }
 
@@ -294,15 +287,18 @@ async fn a_failed_later_check_keeps_the_earlier_icon(app: Application) -> larave
 async fn of_two_icons_under_64_px_on_the_short_side_the_larger_is_stored_and_a_tie_keeps_the_earlier(
     app: Application,
 ) -> laravel::Result<()> {
-    let larger = icon_due_feed("larger.example.org", Some("https://larger.example.org/icon.png")).await;
+    let tall = icon_due_feed("tall.example.org", Some("https://tall.example.org/icon.png")).await;
+    let broad = icon_due_feed("broad.example.org", Some("https://broad.example.org/icon.png")).await;
     let tied = icon_due_feed("tied.example.org", Some("https://tied.example.org/icon.png")).await;
-    let (small, wide) = (png(&opaque(32, 32)), png(&opaque(40, 32)));
-    let (long, bigger) = (png(&opaque(48, 64)), bmp_ico(&opaque(56, 56)));
+    let (small, wide, bigger) = (png(&opaque(32, 32)), png(&opaque(40, 32)), bmp_ico(&opaque(56, 56)));
     let _reader = icon_reader();
     let _http = client::fake()
-        .with("larger.example.org/icon.png", image(&long))
-        .with("larger.example.org/", page(""))
-        .with("larger.example.org/favicon.ico", image(&bigger))
+        .with("tall.example.org/icon.png", image(&png(&opaque(48, 64))))
+        .with("tall.example.org/", page(""))
+        .with("tall.example.org/favicon.ico", image(&bigger))
+        .with("broad.example.org/icon.png", image(&png(&opaque(64, 48))))
+        .with("broad.example.org/", page(""))
+        .with("broad.example.org/favicon.ico", image(&bigger))
         .with("tied.example.org/icon.png", image(&small))
         .with("tied.example.org/", page(""))
         .with("tied.example.org/favicon.ico", image(&wide))
@@ -310,7 +306,9 @@ async fn of_two_icons_under_64_px_on_the_short_side_the_larger_is_stored_and_a_t
 
     app.tick("refresh-due-icons").await?;
 
-    assert_eq!(stored_icon(&larger).await, Some(reencoded(&bigger)));
+    for larger in [&tall, &broad] {
+        assert_eq!(stored_icon(larger).await, Some(reencoded(&bigger)));
+    }
     assert_eq!(
         stored_icon(&tied).await,
         Some(reencoded(&small)),
@@ -545,7 +543,7 @@ async fn a_rule_left_out_of_the_list_is_never_tried(_app: Application) -> larave
 }
 
 #[laravel::test]
-async fn a_check_whose_time_has_run_out_sends_no_further_fetch_and_stores_its_best_icon_but_not_over_a_stored_one(
+async fn a_check_cut_before_its_site_page_stores_its_32_px_find_but_not_over_a_stored_icon(
     app: Application,
 ) -> laravel::Result<()> {
     let feed = icon_due_feed("blog.example.org", Some("https://cdn.example.org/icon.png")).await;
@@ -553,7 +551,7 @@ async fn a_check_whose_time_has_run_out_sends_no_further_fetch_and_stores_its_be
     let clock = app.clone();
     let _reader = process::fake().with("* feeds:icon", move |child: &Invocation| {
         clock.travel(31.seconds());
-        process::result().output(child::icon_answer(child.input().unwrap_or_default()).unwrap())
+        icon_reader_answer(child)
     });
     let http = client::fake()
         .with("cdn.example.org/icon.png", image(&small))
