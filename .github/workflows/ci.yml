@@ -170,6 +170,8 @@ jobs:
                   printf '%s\n' https://feeds.example/a 0 \
                       '<rss version="2.0"><channel><title>A</title><item><title>one</title><guid>1</guid></item></channel></rss>' \
                       | docker exec -i offprint /app/offprint feeds:parse | grep -q '"one"'
+                  # An operator's command as the quick start runs it: in the running container, as its user,
+                  # writing to the upgraded database.
                   docker exec offprint /app/offprint user:create carol@example.org > /dev/null
                   # alice, her feeds, her articles and her app password are what the commit before stored.
                   auth=$(curl -fsS --data-urlencode Email=alice@example.org --data-urlencode "Passwd=$secret" \
