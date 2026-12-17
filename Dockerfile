@@ -17,9 +17,10 @@ COPY build.rs ./
 COPY database ./database
 COPY src ./src
 COPY --from=reader /src/dist ./dist
-# `laravel::embed!` compiles dist/ into the binary.
+# `laravel::embed!` compiles dist/ into the binary. Security in the README says why it is left execute-only.
 RUN touch src/main.rs src/lib.rs \
-    && cargo build --release --locked
+    && cargo build --release --locked \
+    && chmod 0111 target/release/offprint
 
 FROM debian:trixie-slim
 RUN apt-get update \

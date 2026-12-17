@@ -100,13 +100,17 @@ jobs:
                       -e "DATABASE_URL=postgres://postgres:$password@offprint-db:5432/offprint")
 
                   docker run --rm --network offprint "${env[@]}" offprint /app/offprint migrate --force
-                  docker run -d --name offprint --network offprint "${env[@]}" -p 127.0.0.1:8000:8000 offprint
+                  docker run -d --name offprint --network offprint "${env[@]}" --cap-drop ALL -p 127.0.0.1:8000:8000 offprint
                   # Railway's health check asks under its own host, which only /up answers.
                   timeout 30 sh -c "until curl -fs -o /dev/null -H 'Host: healthcheck.railway.app' http://127.0.0.1:8000/up; do sleep 1; done"
                   [[ $(curl -fsS http://127.0.0.1:8000/app/login) == */vendor/reader/* ]]
                   test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: attacker.example' http://127.0.0.1:8000/app/login)" = 400
-                  # The image runs as an unprivileged user, and the parse child limits itself through /proc as it.
+                  # The image runs as an unprivileged user, and the binary is root's and execute-only under
+                  # directories only root can write, so that user can run it but not read it, make it readable
+                  # or replace it. The parse command still starts from it and limits itself through /proc as
+                  # that user.
                   test "$(docker exec offprint id -u)" = 10001
+                  test "$(docker exec offprint stat -c %u:%a / /app /app/offprint | xargs)" = "0:755 0:755 0:111"
                   printf '%s\n' https://feeds.example/a 0 \
                       '<rss version="2.0"><channel><title>A</title><item><title>one</title><guid>1</guid></item></channel></rss>' \
                       | docker exec -i offprint /app/offprint feeds:parse | grep -q '"one"'
