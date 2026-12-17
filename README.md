@@ -178,4 +178,4 @@ npm run types:check && npm run check && npm test
 docker build -t offprint .
 ```
 
-CI also deploys the built image against PostgreSQL, on a database that the release before built and filled: it migrates, serves, signs a native client in and lets the server poll. The upgraded database must end with the schema an empty one gets. A pull request that changes a migration the base branch already has is refused, because a deployed database never runs a migration twice.
+CI also deploys the built image against PostgreSQL, on a database that the commit before built and filled: it migrates, serves, signs a native client in and lets the server poll. The upgraded database must end with the columns, indexes, constraints and views an empty one gets. A pull request that changes a migration the base branch already has is refused, because a deployed database never runs a migration twice.

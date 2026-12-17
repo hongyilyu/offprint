@@ -85,7 +85,7 @@ jobs:
         steps:
             - uses: actions/checkout@v7
 
-            # The release this one replaces: a pull request's base, or the branch's tip before a push.
+            # What this commit replaces: a pull request's base, or the branch's tip before a push.
             - uses: actions/checkout@v7
               with:
                   ref: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -95,7 +95,7 @@ jobs:
 
             # Before this release's image, so it reads the cache the default branch's last run left and
             # not the one this run is about to write.
-            - name: Build that release's image
+            - name: Build that commit's image
               uses: docker/build-push-action@v7
               with:
                   context: previous
@@ -112,7 +112,7 @@ jobs:
                   cache-from: type=gha
                   cache-to: type=gha,mode=max
 
-            # The README's quick start, run against this release's image on a database the release before
+            # The README's quick start, run against this commit's image on a database the commit before
             # built and filled, because every deploy is an upgrade of one.
             - name: Deploy the image against PostgreSQL
               timeout-minutes: 10
@@ -144,12 +144,17 @@ jobs:
                   docker run --rm --network offprint "${env[@]}" \
                       -e "DATABASE_URL=postgres://postgres:$password@offprint-db:5432/fresh" offprint /app/offprint migrate --force
                   schema() {
-                      docker exec offprint-db psql -U postgres -d "$1" -X -A -t \
-                          -c "SELECT table_name, column_name, data_type, column_default, is_nullable
-                              FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1, 2" \
+                      docker exec offprint-db psql -U postgres -d "$1" -X -A -t -v ON_ERROR_STOP=1 \
+                          -c "SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull,
+                                  pg_get_expr(d.adbin, d.adrelid)
+                              FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+                              LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                              WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v')
+                                  AND a.attnum > 0 AND NOT a.attisdropped ORDER BY 1, 2" \
                           -c "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY 1" \
-                          -c "SELECT conrelid::regclass, conname, pg_get_constraintdef(oid) FROM pg_constraint
-                              WHERE connamespace = 'public'::regnamespace ORDER BY 1, 2"
+                          -c "SELECT conrelid::regclass::text, conname, pg_get_constraintdef(oid) FROM pg_constraint
+                              WHERE connamespace = 'public'::regnamespace ORDER BY 1, 2" \
+                          -c "SELECT viewname, definition FROM pg_views WHERE schemaname = 'public' ORDER BY 1"
                   }
                   fresh=$(schema fresh)
                   upgraded=$(schema offprint)
@@ -183,4 +188,5 @@ jobs:
                   # The server polls as it starts, and the poll loads every due feed whole, which the list
                   # doesn't. It logs this line once it has read them, and may log no error on the way.
                   timeout 90 sh -c 'until docker logs offprint 2>&1 | grep -q -e "Polled due feeds" -e "\"level\":\"error\""; do sleep 1; done'
-                  [[ $(docker logs offprint 2>&1) != *'"level":"error"'* ]]
+                  log=$(docker logs offprint 2>&1)
+                  [[ $log == *'Polled due feeds'* && $log != *'"level":"error"'* ]]
