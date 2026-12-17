@@ -2,7 +2,7 @@
 
 mod support;
 
-use app::models::{Feed, User};
+use app::models::{Feed, Subscription, User};
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::TestResponse;
@@ -16,17 +16,24 @@ const SECOND: &[u8] = b"\x89PNG\r\n\x1a\n\0the second feed's icon";
 
 const NOT_PUBLIC: &str = "Enter the address of a feed on the public web, starting with http:// or https://.";
 
-/// Alice, signed in on the browser's sign-in form: the response whose cookies carry her session.
-async fn alice_signs_in(app: &Application) -> TestResponse {
-    create!(User::factory() { email: "alice@example.org", password: "browser password" })
+/// Alice, signed in on the browser's sign-in form, and the response whose cookies carry her session.
+async fn alice_signs_in(app: &Application) -> (User, TestResponse) {
+    let alice = create!(User::factory() { email: "alice@example.org", password: "browser password" })
         .await
         .unwrap();
 
-    browser_sign_in(app, "alice@example.org", "browser password").await
+    let session = browser_sign_in(app, "alice@example.org", "browser password").await;
+    (alice, session)
 }
 
-async fn feed_with_icon(icon: &[u8]) -> Feed {
+async fn feed_with_icon(user: &User, icon: &[u8]) -> Feed {
     let feed = Feed::factory().create().await.unwrap();
+    create!(Subscription {
+        user: user,
+        feed: &feed
+    })
+    .await
+    .unwrap();
     store_icon(&feed, icon).await;
 
     feed
@@ -45,8 +52,11 @@ fn etag_of(body: &[u8]) -> String {
 
 #[laravel::test]
 async fn a_signed_in_reader_gets_each_feed_s_own_icon_and_may_keep_it_a_day(app: Application) {
-    let session = alice_signs_in(&app).await;
-    let feeds = [feed_with_icon(FIRST).await, feed_with_icon(SECOND).await];
+    let (alice, session) = alice_signs_in(&app).await;
+    let feeds = [
+        feed_with_icon(&alice, FIRST).await,
+        feed_with_icon(&alice, SECOND).await,
+    ];
 
     for (feed, stored) in feeds.iter().zip([FIRST, SECOND]) {
         let icon = app.get(icon_path(feed)).with_cookies_from(&session).await;
@@ -62,8 +72,8 @@ async fn a_signed_in_reader_gets_each_feed_s_own_icon_and_may_keep_it_a_day(app:
 
 #[laravel::test]
 async fn the_icon_carries_no_header_beyond_its_own_and_the_server_s(app: Application) {
-    let session = alice_signs_in(&app).await;
-    let feed = feed_with_icon(FIRST).await;
+    let (alice, session) = alice_signs_in(&app).await;
+    let feed = feed_with_icon(&alice, FIRST).await;
 
     let icon = app.get(icon_path(&feed)).with_cookies_from(&session).await;
 
@@ -88,8 +98,8 @@ async fn the_icon_carries_no_header_beyond_its_own_and_the_server_s(app: Applica
 
 #[laravel::test]
 async fn a_browser_that_kept_the_icon_is_told_it_is_unchanged(app: Application) {
-    let session = alice_signs_in(&app).await;
-    let feed = feed_with_icon(FIRST).await;
+    let (alice, session) = alice_signs_in(&app).await;
+    let feed = feed_with_icon(&alice, FIRST).await;
     let first = app.get(icon_path(&feed)).with_cookies_from(&session).await;
     let etag = first.header("etag").unwrap();
 
@@ -108,9 +118,17 @@ async fn a_browser_that_kept_the_icon_is_told_it_is_unchanged(app: Application) 
 
 #[laravel::test]
 async fn a_guest_an_unknown_key_and_a_feed_without_an_icon_get_the_same_empty_not_found(app: Application) {
-    let session = alice_signs_in(&app).await;
-    let feed = feed_with_icon(FIRST).await;
+    let (alice, session) = alice_signs_in(&app).await;
+    let bob = User::factory().create().await.unwrap();
+    let feed = feed_with_icon(&alice, FIRST).await;
+    let bobs_feed = feed_with_icon(&bob, SECOND).await;
     let without_icon = Feed::factory().create().await.unwrap();
+    create!(Subscription {
+        user: &alice,
+        feed: &without_icon
+    })
+    .await
+    .unwrap();
     let stored = app.get(icon_path(&feed)).with_cookies_from(&session).await;
     let etag = stored.header("etag").unwrap();
     let unknown = app
@@ -127,6 +145,10 @@ async fn a_guest_an_unknown_key_and_a_feed_without_an_icon_get_the_same_empty_no
             app.get(icon_path(&feed)).header("if-none-match", etag).await,
         ),
         (
+            "another account's feed",
+            app.get(icon_path(&bobs_feed)).with_cookies_from(&session).await,
+        ),
+        (
             "a feed without an icon",
             app.get(icon_path(&without_icon)).with_cookies_from(&session).await,
         ),
@@ -138,8 +160,8 @@ async fn a_guest_an_unknown_key_and_a_feed_without_an_icon_get_the_same_empty_no
 
 #[laravel::test]
 async fn a_feed_id_or_a_malformed_key_is_not_found(app: Application) {
-    let session = alice_signs_in(&app).await;
-    let feed = feed_with_icon(FIRST).await;
+    let (alice, session) = alice_signs_in(&app).await;
+    let feed = feed_with_icon(&alice, FIRST).await;
 
     for path in [
         format!("/feed-icons/{}", feed.id),
@@ -159,8 +181,8 @@ async fn a_feed_id_or_a_malformed_key_is_not_found(app: Application) {
 /// still say what was wrong.
 #[laravel::test]
 async fn a_refused_form_keeps_its_errors_through_an_icon_request(app: Application) {
-    let session = alice_signs_in(&app).await;
-    let feed = feed_with_icon(FIRST).await;
+    let (alice, session) = alice_signs_in(&app).await;
+    let feed = feed_with_icon(&alice, FIRST).await;
     let refused = inertia_form(
         app.post("/app/subscriptions"),
         json!({ "url": "http://10.0.0.8/feed.xml" }),
@@ -188,8 +210,8 @@ fn without_the_debug_page() -> Application {
 
 #[laravel::test(app = without_the_debug_page)]
 async fn an_icon_that_fails_to_load_is_not_the_reader_s_page(app: Application) {
-    let session = alice_signs_in(&app).await;
-    let feed = feed_with_icon(FIRST).await;
+    let (alice, session) = alice_signs_in(&app).await;
+    let feed = feed_with_icon(&alice, FIRST).await;
     db::query!("ALTER TABLE feed_icons RENAME TO feed_icons_unreadable")
         .statement()
         .await
