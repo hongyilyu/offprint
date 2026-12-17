@@ -154,7 +154,8 @@ pub async fn refresh_due_icons() -> laravel::Result<()> {
 
 /// Take up to `BATCH_SIZE` feeds whose icon is due, earliest first, and make each due again in 48 hours,
 /// so a check that crashes or never ends can't make its feed loop. A feed is due once it has a subscriber
-/// and has been fetched. Feeds another server is claiming are skipped, so no two servers check one feed.
+/// and has been fetched. Feeds another server is claiming are skipped, so no two servers claim one feed
+/// at once.
 async fn claim() -> laravel::Result<Vec<Feed>> {
     let now = laravel::now().timestamp();
     let retry_at = now + 48.hours();
@@ -175,9 +176,10 @@ async fn claim() -> laravel::Result<Vec<Feed>> {
     .await
 }
 
-async fn check(feed: &Feed) -> laravel::Result<bool> {
+/// Check a feed as `claim` returned it, with the due date the claim set.
+pub async fn check(feed: &Feed) -> laravel::Result<bool> {
     let found = discover(feed, RULES).await;
-    store(feed.id, &found).await?;
+    store(feed, &found).await?;
 
     Ok(found.icon.is_some())
 }
@@ -248,24 +250,46 @@ fn short_side(icon: &Icon) -> u32 {
 /// check or an earlier one. A feed with none keeps the 48 hours its claim gave it, and a check that found
 /// nothing leaves a stored icon as it is. A check where some rule couldn't look replaces a stored icon
 /// only with one of 64 px or more, since the stored one may be the better icon it missed.
-async fn store(feed_id: i64, found: &Found) -> laravel::Result<()> {
-    if let Some(icon) = &found.icon {
-        let replaces = found.every_rule_looked || short_side(icon) >= TARGET_PX;
-        db::query!(
-            "INSERT INTO feed_icons (feed_id, png) VALUES ({feed_id}, {icon.png})
-             ON CONFLICT (feed_id) DO UPDATE SET png = EXCLUDED.png WHERE {replaces}"
-        )
-        .insert()
-        .await?;
-    }
-
+///
+/// A check whose claim no longer stands, because the feed's due date changed since, replaces no stored
+/// icon and sets no due date. A poll that found the feed starting to declare an icon made it due, and
+/// this check looked without that icon. It still gives a feed with no icon its first.
+async fn store(feed: &Feed, found: &Found) -> laravel::Result<()> {
     let recheck_at = laravel::now().timestamp() + (30 * 24).hours();
-    db::query!(
-        "UPDATE feeds SET icon_due_at = {recheck_at}
-         WHERE id = {feed_id} AND EXISTS (SELECT 1 FROM feed_icons WHERE feed_id = {feed_id})"
-    )
-    .update()
-    .await?;
 
-    Ok(())
+    db::transaction(async |tx| {
+        // The feed's row first, as a poll's store takes it, so the claim can't end between the writes.
+        let claim_stands = db::query!(
+            tx,
+            "SELECT icon_due_at = {feed.icon_due_at} FROM feeds WHERE id = {feed.id} FOR UPDATE"
+        )
+        .scalar::<bool>()
+        .await?;
+        let Some(claim_stands) = claim_stands else {
+            return Ok(());
+        };
+
+        if let Some(icon) = &found.icon {
+            let replaces = claim_stands && (found.every_rule_looked || short_side(icon) >= TARGET_PX);
+            db::query!(
+                tx,
+                "INSERT INTO feed_icons (feed_id, png) VALUES ({feed.id}, {icon.png})
+                 ON CONFLICT (feed_id) DO UPDATE SET png = EXCLUDED.png WHERE {replaces}"
+            )
+            .insert()
+            .await?;
+        }
+        if claim_stands {
+            db::query!(
+                tx,
+                "UPDATE feeds SET icon_due_at = {recheck_at}
+                 WHERE id = {feed.id} AND EXISTS (SELECT 1 FROM feed_icons WHERE feed_id = {feed.id})"
+            )
+            .update()
+            .await?;
+        }
+
+        Ok(())
+    })
+    .await
 }

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use app::actions::feeds::child;
 use app::actions::feeds::icons::image::normalize;
-use app::actions::feeds::icons::{Rule, discover};
+use app::actions::feeds::icons::{Rule, check, discover};
 use app::models::{FailureKind, Feed, Subscription, User};
 use laravel::db;
 use laravel::http::client::{self, HttpFake, Request};
@@ -14,7 +14,7 @@ use laravel::process::{self, Invocation, ProcessFake};
 use laravel::task;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
-use support::{bmp_ico, icon_reader, icon_reader_answer, opaque, png, reload, store_icon};
+use support::{bmp_ico, icon_reader, icon_reader_answer, opaque, parser, png, refresh, reload, store_icon};
 
 /// A feed of `site` declaring `declared`, fetched at `fetched_at`, whose icon has been due for an hour.
 async fn feed_of(site: &str, declared: Option<&str>, fetched_at: Option<Timestamp>) -> Feed {
@@ -251,6 +251,70 @@ async fn a_feed_whose_candidates_are_all_missing_or_html_stores_nothing_and_is_d
     );
     app.assert_database_empty("feed_icons").await;
     assert_eq!(reload(&feed).await.icon_due_at, laravel::now().timestamp() + 48.hours());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_icon_a_feed_starts_declaring_is_stored_at_the_next_tick(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let now = laravel::now().timestamp();
+    let feed = create!(Feed::factory() {
+        url: "https://feeds.example.org/f/token.xml",
+        next_fetch_at: now - 1.hour(),
+        // What a check that found nothing leaves.
+        icon_due_at: now + 48.hours(),
+    })
+    .await?;
+    subscribe(&feed).await;
+    let icon = png(&opaque(64, 64));
+    let _children = parser().with("* feeds:icon", icon_reader_answer);
+    let _http = client::fake()
+        .with(
+            "feeds.example.org/f/token.xml",
+            r#"<rss version="2.0"><channel><title>Saved</title>
+            <image><url>https://feeds.example.org/media/icon.png</url></image>
+            <item><guid>a</guid></item></channel></rss>"#,
+        )
+        .with("feeds.example.org/media/icon.png", image(&icon))
+        .prevent_stray_requests();
+
+    refresh().await;
+    app.travel(1.minutes());
+    app.tick("refresh-due-icons").await?;
+
+    assert_eq!(stored_icon(&feed).await, Some(reencoded(&icon)));
+
+    Ok(())
+}
+
+/// A poll that finds a feed starting to declare an icon makes the icon due, and can do so while a check
+/// of that feed runs.
+#[laravel::test]
+async fn a_check_whose_feed_was_made_due_since_gives_a_first_icon_and_changes_nothing_else(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let now = laravel::now().timestamp();
+    let feed = icon_due_feed("blog.example.org", None).await;
+    let claimed = with_icon_due_at(&feed, now + 48.hours()).await;
+    let (first, larger) = (bmp_ico(&opaque(32, 32)), png(&opaque(64, 64)));
+    let _reader = icon_reader();
+    let _http = client::fake()
+        .with("blog.example.org/", page(""))
+        .with(
+            "blog.example.org/favicon.ico",
+            client::sequence().push(image(&first)).push(image(&larger)),
+        )
+        .prevent_stray_requests();
+    with_icon_due_at(&feed, now).await;
+
+    assert!(check(&claimed).await?);
+    assert_eq!(stored_icon(&feed).await, Some(reencoded(&first)));
+
+    assert!(check(&claimed).await?);
+    assert_eq!(stored_icon(&feed).await, Some(reencoded(&first)), "a stored icon stays");
+    assert_eq!(reload(&feed).await.icon_due_at, now);
 
     Ok(())
 }
