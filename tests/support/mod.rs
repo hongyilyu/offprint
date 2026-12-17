@@ -1,12 +1,23 @@
 #![allow(dead_code)]
 
+use std::ffi::OsStr;
+use std::io::{Read, Write};
+use std::os::unix::process::ExitStatusExt;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
 use app::actions::app_passwords;
+use app::actions::feeds::icons::image::Icon;
 use app::actions::feeds::parse::{ParsedFeed, parse};
 use app::actions::feeds::{self, child};
 use app::models::{Entry, Feed, Folder, Subscription, User};
+use image::codecs::jpeg::JpegEncoder;
+use image::codecs::png::PngEncoder;
+use image::{DynamicImage, ExtendedColorType, ImageEncoder, ImageFormat, Rgba, RgbaImage};
 use laravel::db;
 use laravel::model::create;
-use laravel::process::{self, Invocation, ProcessFake};
+use laravel::process::{self, FakeResult, Invocation, ProcessFake};
 use laravel::testing::prelude::*;
 use laravel::testing::{TestRequest, TestResponse};
 use laravel::time::Timestamp;
@@ -354,4 +365,295 @@ pub fn xsrf_token(response: &TestResponse) -> String {
         .decode_utf8()
         .unwrap()
         .into_owned()
+}
+
+/// A size `/proc/<pid>/status` lists in kB, such as `VmData`, in bytes.
+fn status_bytes(pid: u32, field: &str) -> Option<u64> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let kib = status
+        .lines()
+        .find_map(|line| line.strip_prefix(field)?.strip_prefix(':'))?;
+
+    Some(kib.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()? * 1024)
+}
+
+/// The highest `VmHWM` a process reports before its memory is gone, polled every half millisecond.
+pub fn peak_rss(pid: u32) -> u64 {
+    let mut peak = 0;
+    while let Some(rss) = status_bytes(pid, "VmHWM") {
+        peak = peak.max(rss);
+        std::thread::sleep(Duration::from_micros(500));
+    }
+
+    peak
+}
+
+/// A soft and hard limit as `/proc/<pid>/limits` lists them, such as `["10", "11"]` for `Max cpu time`.
+pub fn limit(limits: &str, name: &str) -> Vec<String> {
+    limits
+        .lines()
+        .find_map(|line| line.strip_prefix(name))
+        .map_or_else(Vec::new, |values| {
+            values.split_whitespace().take(2).map(str::to_owned).collect()
+        })
+}
+
+pub fn stop(mut child: Child) {
+    let _ = child.kill();
+    child.wait().unwrap();
+}
+
+/// The environment the server gives a child, and nothing else.
+pub const CHILD_ENV: [(&str, &str); 1] = [("LOG_LEVEL", "off")];
+/// How long a run of the real binary may go on before the test kills it and fails: far past either
+/// child's CPU limit, so only a child that waits without spending CPU gets there.
+const RUN_DEADLINE: Duration = Duration::from_secs(60);
+
+/// How one run of the real binary's hidden command went.
+#[derive(Debug)]
+pub struct ChildRun {
+    pub input: Vec<u8>,
+    pub status: ExitStatus,
+    pub output: Vec<u8>,
+    pub errors: Vec<u8>,
+    pub elapsed: Duration,
+    /// The child's own peak RSS, from its `VmHWM`. `wait4`'s maximum RSS can't stand in: a forked
+    /// child's starts at its parent's RSS.
+    pub peak_rss_bytes: u64,
+}
+
+/// Run `command` of `program`, a build of offprint, from `/` with only `CHILD_ENV`, writing `input` to
+/// it. A child still running after `RUN_DEADLINE` is killed and reaped, and the test fails.
+pub fn run_child(program: impl AsRef<OsStr>, command: &str, input: Vec<u8>) -> ChildRun {
+    let started = Instant::now();
+    let mut child = Command::new(program)
+        .arg(command)
+        .current_dir("/")
+        .env_clear()
+        .envs(CHILD_ENV)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let mut stdin = child.stdin.take().unwrap();
+    let written = input.clone();
+
+    let writer = std::thread::spawn(move || {
+        // A child that dies at its limit stops reading, which isn't the test's failure.
+        let _ = stdin.write_all(&written);
+    });
+    let sampler = std::thread::spawn(move || peak_rss(pid));
+    let output = read_all(child.stdout.take().unwrap());
+    let errors = read_all(child.stderr.take().unwrap());
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() > RUN_DEADLINE {
+            stop(child);
+            panic!("{command} ran for more than {RUN_DEADLINE:?}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let elapsed = started.elapsed();
+    writer.join().unwrap();
+
+    ChildRun {
+        input,
+        status,
+        output: output.join().unwrap(),
+        errors: errors.join().unwrap(),
+        elapsed,
+        peak_rss_bytes: sampler.join().unwrap(),
+    }
+}
+
+fn read_all(mut pipe: impl Read + Send + 'static) -> JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        pipe.read_to_end(&mut bytes).unwrap();
+        bytes
+    })
+}
+
+/// A run as the server would have seen it, with a signal as a shell reports it, 128 plus its number.
+pub fn faked(run: &ChildRun) -> FakeResult {
+    let code = run
+        .status
+        .code()
+        .unwrap_or_else(|| 128 + run.status.signal().expect("a run with no exit code ended by a signal"));
+
+    process::result()
+        .output(run.output.clone())
+        .error_output(run.errors.clone())
+        .exit_code(code)
+}
+
+/// The real binary's `command`, started as the server starts it, waiting for its input.
+pub fn waiting_child(command: &str) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_offprint"))
+        .arg(command)
+        .current_dir("/")
+        .env_clear()
+        .envs(CHILD_ENV)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+/// The `/proc/<pid>/limits` of the real binary's `command` waiting for its input, read once it lists
+/// every `expected` soft and hard value, or after 10 s, and how much more data than it maps then its
+/// data limit lets it map. What a child maps at its start grows with the host's CPUs, so only the
+/// difference says what budget it gave itself.
+pub fn limits_of(command: &str, expected: &[(&str, [&str; 2])]) -> (String, u64) {
+    let child = waiting_child(command);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut limits = String::new();
+    while Instant::now() < deadline && !expected.iter().all(|(name, values)| limit(&limits, name) == values) {
+        limits = std::fs::read_to_string(format!("/proc/{}/limits", child.id())).unwrap_or_default();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mapped = status_bytes(child.id(), "VmData").unwrap_or_default();
+    stop(child);
+    let data = limit(&limits, "Max data size");
+    assert_eq!(data[0], data[1], "{limits}");
+
+    (limits, data[0].parse::<u64>().unwrap().saturating_sub(mapped))
+}
+
+/// An opaque image whose every pixel differs from its neighbours, so a resampled copy can't pass for it.
+pub fn opaque(width: u32, height: u32) -> RgbaImage {
+    RgbaImage::from_fn(width, height, |x, y| {
+        Rgba([(x * 7) as u8, (y * 11) as u8, ((x + y) * 5) as u8, 255])
+    })
+}
+
+/// An image as an 8-bit RGBA PNG.
+pub fn png(image: &RgbaImage) -> Vec<u8> {
+    let mut png = Vec::new();
+    PngEncoder::new(&mut png)
+        .write_image(image.as_raw(), image.width(), image.height(), ExtendedColorType::Rgba8)
+        .unwrap();
+
+    png
+}
+
+/// An image as a JPEG, which drops its alpha.
+pub fn jpeg(image: &RgbaImage) -> Vec<u8> {
+    let mut jpeg = Vec::new();
+    JpegEncoder::new(&mut jpeg)
+        .encode_image(&DynamicImage::ImageRgba8(image.clone()).to_rgb8())
+        .unwrap();
+
+    jpeg
+}
+
+/// An icon's PNG, decoded, asserting it's 8-bit RGBA.
+pub fn pixels(icon: &Icon) -> RgbaImage {
+    match image::load_from_memory_with_format(&icon.png, ImageFormat::Png).unwrap() {
+        DynamicImage::ImageRgba8(pixels) => pixels,
+        other => panic!("the icon is {:?}, not 8-bit RGBA", other.color()),
+    }
+}
+
+/// An image as the classic `favicon.ico` holds one: a 32-bit bitmap, bottom row first, and an empty
+/// AND mask.
+pub fn bmp_ico(image: &RgbaImage) -> Vec<u8> {
+    let (width, height) = image.dimensions();
+    let mut bitmap = Vec::new();
+    for value in [40, width, 2 * height] {
+        bitmap.extend(value.to_le_bytes());
+    }
+    bitmap.extend([1, 0, 32, 0]);
+    bitmap.extend([0; 24]);
+    for y in (0..height).rev() {
+        for x in 0..width {
+            let [red, green, blue, alpha] = image.get_pixel(x, y).0;
+            bitmap.extend([blue, green, red, alpha]);
+        }
+    }
+    bitmap.resize(bitmap.len() + (width.div_ceil(32) * 4 * height) as usize, 0);
+
+    ico_of(width, height, &bitmap)
+}
+
+/// An ICO file of one `width` by `height` entry holding `image`, a bitmap or a PNG.
+pub fn ico_of(width: u32, height: u32, image: &[u8]) -> Vec<u8> {
+    let mut ico = vec![0, 0, 1, 0, 1, 0, width as u8, height as u8, 0, 0, 1, 0, 32, 0];
+    ico.extend((image.len() as u32).to_le_bytes());
+    ico.extend(22_u32.to_le_bytes());
+    ico.extend(image);
+
+    ico
+}
+
+/// A PNG chunk of type `kind` holding `data`.
+pub fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut chunk = (data.len() as u32).to_be_bytes().to_vec();
+    chunk.extend(kind);
+    chunk.extend(data);
+    let mut crc = !0_u32;
+    for &byte in &chunk[4..] {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg());
+        }
+    }
+    chunk.extend((!crc).to_be_bytes());
+
+    chunk
+}
+
+/// A PNG whose header declares an RGBA image `side` px square, with `idat` as its compressed pixels.
+pub fn png_declaring(side: u32, idat: &[u8]) -> Vec<u8> {
+    let mut header = [side.to_be_bytes(), side.to_be_bytes()].concat();
+    header.extend([8, 6, 0, 0, 0]);
+
+    [
+        b"\x89PNG\r\n\x1a\n".to_vec(),
+        png_chunk(b"IHDR", &header),
+        png_chunk(b"IDAT", idat),
+        png_chunk(b"IEND", &[]),
+    ]
+    .concat()
+}
+
+/// A zlib stream of `len` zero bytes, compressed about 160 to 1 with deflate's fixed codes: a zero,
+/// then copies of the 258 bytes before it, 13 bits each.
+pub fn zlib_zeros(len: usize) -> Vec<u8> {
+    let mut bytes = vec![0x78, 0x01];
+    let (mut bits, mut count) = (0_u64, 0);
+    // Huffman codes go most significant bit first, so each is reversed into deflate's low-bit-first stream.
+    let mut code = |value: u32, width: u32| {
+        bits |= u64::from(value.reverse_bits() >> (32 - width)) << count;
+        count += width;
+        while count >= 8 {
+            bytes.push(bits as u8);
+            bits >>= 8;
+            count -= 8;
+        }
+    };
+    // The last block, with fixed codes: BFINAL 1, then BTYPE 01 low bit first.
+    code(0b110, 3);
+    let (copies, zeros) = ((len - 1) / 258, (len - 1) % 258);
+    code(0b0011_0000, 8);
+    for _ in 0..copies {
+        code(0b1100_0101, 8); // length 258
+        code(0b00000, 5); // distance 1
+    }
+    for _ in 0..zeros {
+        code(0b0011_0000, 8);
+    }
+    code(0, 7); // the end of the block
+    if count > 0 {
+        bytes.push(bits as u8);
+    }
+    let adler = ((len % 65_521) as u32) << 16 | 1;
+    bytes.extend(adler.to_be_bytes());
+
+    bytes
 }

@@ -3,12 +3,11 @@
 use url::{Position, Url};
 
 use crate::actions::feeds::html::{attribute, decoded};
+use crate::actions::feeds::icons::TARGET_PX;
 use crate::actions::feeds::parse::web_url;
 
 /// The most icon links one page gives.
 const MOST_LINKS: usize = 3;
-/// The side, in pixels, of the icon offprint stores.
-const TARGET_PX: u32 = 64;
 
 /// The icon links a site page declares, best first and at most three, resolved against `base`, the URL
 /// that answered the page. A `<link>` anywhere in the page counts, and `<base href>` is ignored. Links
