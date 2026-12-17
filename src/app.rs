@@ -35,6 +35,10 @@ pub fn configure() -> ApplicationBuilder {
                 .name("refresh-due-feeds")
                 .when(|host| host.is_server())
                 .immediately();
+            ticks
+                .every(60.seconds(), feeds::icons::refresh_due_icons)
+                .name("refresh-due-icons")
+                .when(|host| host.is_server());
         })
         .with_middleware(|middleware, config| {
             // Nothing sends `_method`.

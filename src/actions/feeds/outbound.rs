@@ -169,7 +169,9 @@ async fn follow(mut url: Url, ask: Ask<'_>) -> Result<(client::StreamedResponse,
         }
         check(&url).map_err(Failure::of)?;
 
-        let request = feed_client().get(url.as_str());
+        // A feed, page or icon URL can hold a token in its path, which the client's log lines and errors
+        // would otherwise keep.
+        let request = feed_client().get(url.as_str()).redact_url();
         let request = match ask {
             Ask::Feed(validators) => {
                 let mut request = request.accept(FEED_ACCEPT);
