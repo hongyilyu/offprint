@@ -111,7 +111,7 @@ jobs:
                   tags: offprint
                   cache-from: type=gha
                   # Only a push to the default branch exports the cache. A pull request that exported its own
-                  # would read that one first on its next push, in place of the default branch's.
+                  # would read that one first on its next run, in place of the default branch's.
                   cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
 
             # This commit's image on a database the commit before built and filled, because every deploy
@@ -132,9 +132,9 @@ jobs:
                   docker run --rm --network offprint "${env[@]}" offprint-previous /app/offprint migrate --force
                   docker run --rm --network offprint "${env[@]}" offprint-previous /app/offprint db:seed demo --force
                   articles() {
-                      docker exec offprint-db psql -U postgres -d offprint -X -A -t -c "SELECT md5(json_agg(
-                          json_build_array(user_id, id, feed_id, is_read, is_starred, feed_title, folder)
-                          ORDER BY user_id, id)::text) FROM account_entries"
+                      docker exec offprint-db psql -U postgres -d offprint -X -A -t -c "SELECT json_build_array(
+                          user_id, id, feed_id, is_read, is_starred, feed_title, folder)
+                          FROM account_entries ORDER BY user_id, id"
                   }
                   before=$(articles)
                   [[ -n $before ]]
@@ -143,7 +143,8 @@ jobs:
                       /app/offprint app-password:create alice@example.org ci)
 
                   docker run --rm --network offprint "${env[@]}" offprint /app/offprint migrate --force
-                  test "$(articles)" = "$before"
+                  after=$(articles)
+                  diff <(echo "$before") <(echo "$after")
                   # The upgraded database must have the schema this commit gives an empty one, which is the
                   # schema the tests run on. A deployed database without it fails where no test looks. A dump
                   # lists a table's columns in the order they were added, so a migration that adds a column
