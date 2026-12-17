@@ -93,8 +93,8 @@ jobs:
 
             - uses: docker/setup-buildx-action@v4
 
-            # Before this commit's image, so a run on the default branch reads the cache that branch's last
-            # run left, which holds this build, and not the one it is about to write.
+            # Built before this commit's image exports its cache, so a run on the default branch reads the
+            # cache that branch's last run left and not the one it is about to write.
             - name: Build the previous commit's image
               uses: docker/build-push-action@v7
               with:
@@ -110,8 +110,8 @@ jobs:
                   load: true
                   tags: offprint
                   cache-from: type=gha
-                  # Only the default branch writes the cache. A pull request that wrote its own would read that
-                  # one first on its next push, and build the previous commit's image from nothing.
+                  # Only a push to the default branch exports the cache. A pull request that exported its own
+                  # would read that one first on its next push, in place of the default branch's.
                   cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
 
             # This commit's image on a database the commit before built and filled, because every deploy
@@ -132,9 +132,9 @@ jobs:
                   docker run --rm --network offprint "${env[@]}" offprint-previous /app/offprint migrate --force
                   docker run --rm --network offprint "${env[@]}" offprint-previous /app/offprint db:seed demo --force
                   articles() {
-                      docker exec offprint-db psql -U postgres -d offprint -X -A -t -c "SELECT count(*), md5(string_agg(
-                          concat_ws(':', user_id, id, feed_id, is_read, is_starred, feed_title, folder), ','
-                          ORDER BY user_id, id)) FROM account_entries HAVING count(*) > 0"
+                      docker exec offprint-db psql -U postgres -d offprint -X -A -t -c "SELECT count(*), md5(json_agg(
+                          json_build_array(user_id, id, feed_id, is_read, is_starred, feed_title, folder)
+                          ORDER BY user_id, id)::text) FROM account_entries HAVING count(*) > 0"
                   }
                   before=$(articles)
                   [[ -n $before ]]
@@ -146,8 +146,8 @@ jobs:
                   test "$(articles)" = "$before"
                   # The upgraded database must have the schema this commit gives an empty one, which is the
                   # schema the tests run on. A deployed database without it fails where no test looks. A dump
-                  # lists a table's columns in the order they were added, so a migration that adds one must
-                  # sort after those the base branch has.
+                  # lists a table's columns in the order they were added, so a migration that adds a column
+                  # must sort after every migration of the base branch that adds one to the same table.
                   docker exec offprint-db createdb -U postgres fresh
                   docker run --rm --network offprint "${env[@]}" \
                       -e "DATABASE_URL=postgres://postgres:$password@offprint-db:5432/fresh" offprint /app/offprint migrate --force
