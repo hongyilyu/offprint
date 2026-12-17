@@ -378,7 +378,10 @@ async fn a_304_moves_only_the_schedule(app: Application) -> laravel::Result<()> 
     let now = laravel::now().timestamp();
     assert_eq!(feed.last_fetched_at, Some(now));
     assert_eq!(feed.next_fetch_at, now + 30.minutes());
-    assert_eq!(feed.etag.as_deref(), Some("\"v1\""));
+    assert_eq!(
+        (feed.etag.as_deref(), feed.last_modified.as_deref()),
+        (Some("\"v1\""), Some("Tue, 10 Nov 2026 10:00:00 GMT"))
+    );
 
     Ok(())
 }
@@ -406,6 +409,7 @@ async fn a_200_replaces_the_icon_a_feed_declares_and_only_starting_to_declare_on
             .push(declaring(Some(a)))
             .push(declaring(Some(b)))
             .push(declaring(None))
+            .push(declaring(None))
             .push(declaring(Some(a))),
     );
     let due_at = async |at: Timestamp| {
@@ -415,16 +419,25 @@ async fn a_200_replaces_the_icon_a_feed_declares_and_only_starting_to_declare_on
             .unwrap();
     };
 
-    for (poll, declared, makes_due) in [
-        ("a 200 that starts declaring an icon", Some(a), true),
-        ("a 304, a poll that worked", Some(a), false),
-        ("a 200 declaring the same icon", Some(a), false),
-        ("a 200 declaring another icon", Some(b), false),
-        ("a 200 that drops the icon", None, false),
+    // Each poll, the hours until the icon is due before it, the icon declared after it, and whether it
+    // makes the icon due now.
+    for (poll, due_in_hours, declared, makes_due) in [
+        ("a 200 that starts declaring an icon", 480, Some(a), true),
+        ("a 304, a poll that worked", 480, Some(a), false),
+        ("a 200 declaring the same icon", 480, Some(a), false),
+        ("a 200 declaring another icon", 480, Some(b), false),
+        ("a 200 that drops the icon", 480, None, false),
+        ("a 200 that still declares none", 480, None, false),
+        (
+            "a 200 that declares one again, the icon already due",
+            -1,
+            Some(a),
+            false,
+        ),
     ] {
         app.travel(31.minutes());
-        let in_20_days = laravel::now().timestamp() + (20 * 24).hours();
-        due_at(in_20_days).await;
+        let due_before = laravel::now().timestamp() + due_in_hours.hours();
+        due_at(due_before).await;
 
         refresh().await;
 
@@ -432,7 +445,7 @@ async fn a_200_replaces_the_icon_a_feed_declares_and_only_starting_to_declare_on
         let due = if makes_due {
             laravel::now().timestamp()
         } else {
-            in_20_days
+            due_before
         };
         assert_eq!(
             (
@@ -445,21 +458,13 @@ async fn a_200_replaces_the_icon_a_feed_declares_and_only_starting_to_declare_on
         );
     }
 
-    // The feed declares an icon again. One that is already due keeps its place among the feeds that wait.
-    app.travel(31.minutes());
-    let an_hour_ago = laravel::now().timestamp() - 1.hour();
-    due_at(an_hour_ago).await;
-    refresh().await;
-    assert_eq!(reload(&feed).await.icon_due_at, an_hour_ago);
-
     Ok(())
 }
 
 /// A feed's validators can change between a poll's request and its answer, as when a migration drops
 /// them so the feed is next answered in full.
 #[laravel::test]
-async fn a_304_keeps_the_validators_the_feed_has_now(app: Application) -> laravel::Result<()> {
-    app.freeze_second();
+async fn a_304_keeps_the_validators_the_feed_has_now(_app: Application) -> laravel::Result<()> {
     let (feed, _) = due_feed("https://blog.example.org/feed.xml").await;
     db::query!(
         "UPDATE feeds SET etag = '\"v1\"', last_modified = 'Tue, 10 Nov 2026 10:00:00 GMT' WHERE id = {feed.id}"
@@ -477,11 +482,6 @@ async fn a_304_keeps_the_validators_the_feed_has_now(app: Application) -> larave
     http.assert_sent(|request: &Request| request.header("if-none-match") == Some("\"v1\""));
     let feed = reload(&feed).await;
     assert_eq!((feed.etag, feed.last_modified), (None, None));
-    assert_eq!(
-        feed.last_fetched_at,
-        Some(laravel::now().timestamp()),
-        "the 304 is a poll that worked"
-    );
 
     Ok(())
 }

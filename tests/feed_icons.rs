@@ -261,7 +261,6 @@ async fn an_icon_a_feed_starts_declaring_is_stored_at_the_next_tick(app: Applica
     let now = laravel::now().timestamp();
     let feed = create!(Feed::factory() {
         url: "https://feeds.example.org/f/token.xml",
-        last_fetched_at: now - 1.hour(),
         next_fetch_at: now - 1.hour(),
         // What a check that found nothing leaves.
         icon_due_at: now + 48.hours(),
