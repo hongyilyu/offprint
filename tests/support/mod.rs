@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -27,6 +28,51 @@ use url::Url;
 pub const READING_LIST: &str = "user/-/state/com.google/reading-list";
 pub const READ: &str = "user/-/state/com.google/read";
 pub const STARRED: &str = "user/-/state/com.google/starred";
+
+/// The log lines at `level` or above written on this thread while this lives.
+pub struct Logged {
+    written: Arc<Mutex<Vec<u8>>>,
+    _second: tracing::Dispatch,
+    _logging: tracing::subscriber::DefaultGuard,
+}
+
+impl Logged {
+    pub fn text(&self) -> String {
+        String::from_utf8(self.written.lock().unwrap().clone()).unwrap()
+    }
+}
+
+pub fn logged(level: tracing::Level) -> Logged {
+    let written = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&written);
+    let logger = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_max_level(level)
+        .with_writer(move || Sink(Arc::clone(&sink)))
+        .finish();
+
+    Logged {
+        written,
+        // While one subscriber exists, tracing caches a log line's interest from the subscriber of the
+        // thread that reaches it first, so a test beside this one would turn the line off here too. A
+        // second one makes tracing ask every subscriber.
+        _second: tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()),
+        _logging: tracing::subscriber::set_default(logger),
+    }
+}
+
+struct Sink(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Sink {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 
 /// A feed body from tests/fixtures/feeds.
 pub fn fixture(name: &str) -> String {
@@ -258,6 +304,20 @@ pub fn parser() -> ProcessFake {
             Err(reason) => process::result().error_output(reason).exit_code(1),
         }
     })
+}
+
+/// Fake the icon reader child with the answer it would give, worked out in this process from the
+/// input the icon tick sent it.
+pub fn icon_reader() -> ProcessFake {
+    process::fake().with("* feeds:icon", icon_reader_answer)
+}
+
+/// What the icon reader child would answer to the input `child` was sent.
+pub fn icon_reader_answer(child: &Invocation) -> FakeResult {
+    match child::icon_answer(child.input().unwrap_or_default()) {
+        Ok(answer) => process::result().output(answer),
+        Err(reason) => process::result().error_output(reason).exit_code(1),
+    }
 }
 
 /// An RSS 2.0 body with one item per `(guid, title)`.

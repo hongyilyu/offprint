@@ -11,7 +11,7 @@ use laravel::http::client::{self, Request};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use support::{
-    ReaderRequest, due_feed, entries_of, fixture, item_refs, parser, refresh, reload, rss, set_state, sign_in,
+    ReaderRequest, due_feed, entries_of, fixture, item_refs, logged, parser, refresh, reload, rss, set_state, sign_in,
 };
 
 #[laravel::test]
@@ -567,21 +567,11 @@ async fn each_failed_feed_of_a_poll_logs_one_warning_with_its_id_and_reason(_app
         .with("private.example.org/*", client::failed_connection())
         .with("broken.example.org/*", "<!doctype html><title>Not a feed</title>")
         .with("*", rss(&[("a", "A")]));
-    let written = Arc::new(Mutex::new(Vec::new()));
-    let sink = Arc::clone(&written);
-    let logger = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_writer(move || Sink(Arc::clone(&sink)))
-        .finish();
-    // While one subscriber exists, tracing caches a log line's interest from the subscriber of the
-    // thread that reaches it first, so a test failing a feed beside this one would turn the warning
-    // off here too. A second one makes tracing ask every subscriber...
-    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let logged = logged(tracing::Level::INFO);
 
-    let _logging = tracing::subscriber::set_default(logger);
     assert_eq!(refresh().await, Some(3));
 
-    let written = String::from_utf8(written.lock().unwrap().clone()).unwrap();
+    let written = logged.text();
     let warnings: Vec<&str> = written.lines().filter(|line| line.contains("WARN")).collect();
     assert_eq!(warnings.len(), 2, "{written}");
     for (feed, reason) in [
@@ -597,20 +587,6 @@ async fn each_failed_feed_of_a_poll_logs_one_warning_with_its_id_and_reason(_app
     assert!(!written.contains("secret"), "{written}");
 
     Ok(())
-}
-
-/// A log writer that keeps every line in memory.
-struct Sink(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Sink {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }
 
 #[test]

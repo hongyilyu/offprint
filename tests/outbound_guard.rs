@@ -11,7 +11,7 @@ use laravel::http::client::reqwest::dns::Resolve;
 use laravel::http::client::{self, Request};
 use laravel::testing::prelude::*;
 use laravel::time::SignedDuration;
-use support::{due_feed, entries_of, parser, refresh, reload, rss};
+use support::{due_feed, entries_of, logged, parser, refresh, reload, rss};
 use url::Url;
 
 #[test]
@@ -382,6 +382,36 @@ async fn icon_fetches_follow_redirects_only_to_public_addresses(_app: Applicatio
             .count(),
         6
     );
+}
+
+#[laravel::test]
+async fn fetches_log_the_hosts_they_ask_and_no_path_at_any_hop(_app: Application) {
+    let _http = client::fake()
+        .with(
+            "feeds.example.org/*",
+            client::response()
+                .status(302)
+                .header("location", "https://cdn.example.org/second-token/icon.png"),
+        )
+        .with("cdn.example.org/*", "an answer")
+        .with("down.example.org/*", client::failed_connection())
+        .prevent_stray_requests();
+    let validators = Validators {
+        etag: None,
+        last_modified: None,
+    };
+    let logged = logged(tracing::Level::DEBUG);
+
+    let feed = fetch(&url("https://feeds.example.org/first-token/feed.xml"), &validators).await;
+    let image = get_image(&url("https://feeds.example.org/first-token/icon.png"), TIME_LEFT).await;
+    let down = get_image(&url("https://down.example.org/third-token/icon.png"), TIME_LEFT).await;
+
+    assert!(feed.is_ok() && image.is_ok() && down.is_err());
+    let written = logged.text();
+    for host in ["feeds.example.org", "cdn.example.org", "down.example.org"] {
+        assert!(written.contains(host), "{host}: {written}");
+    }
+    assert!(!written.contains("token"), "{written}");
 }
 
 #[laravel::test]
