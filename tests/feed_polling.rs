@@ -461,8 +461,8 @@ async fn a_200_replaces_the_icon_a_feed_declares_and_only_starting_to_declare_on
     Ok(())
 }
 
-/// A feed's validators can change between a poll's request and its answer, as when a migration drops
-/// them so the feed is next answered in full.
+/// A feed's validators can change between a poll's request and its answer, as when a request's refresh
+/// stores a modified document while the tick's poll of the feed is under way.
 #[laravel::test]
 async fn a_304_keeps_the_validators_the_feed_has_now(_app: Application) -> laravel::Result<()> {
     let (feed, _) = due_feed("https://blog.example.org/feed.xml").await;
