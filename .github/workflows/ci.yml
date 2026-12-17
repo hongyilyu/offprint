@@ -93,9 +93,9 @@ jobs:
 
             - uses: docker/setup-buildx-action@v4
 
-            # Before this release's image, so it reads the cache the default branch's last run left and
-            # not the one this run is about to write.
-            - name: Build that commit's image
+            # Before this commit's image, so a run on the default branch reads the cache that branch's last
+            # run left, which holds this build, and not the one it is about to write.
+            - name: Build the previous commit's image
               uses: docker/build-push-action@v7
               with:
                   context: previous
@@ -110,10 +110,12 @@ jobs:
                   load: true
                   tags: offprint
                   cache-from: type=gha
-                  cache-to: type=gha,mode=max
+                  # Only the default branch writes the cache. A pull request that wrote its own would read that
+                  # one first on its next push, and build the previous commit's image from nothing.
+                  cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
 
-            # The README's quick start, run against this commit's image on a database the commit before
-            # built and filled, because every deploy is an upgrade of one.
+            # This commit's image on a database the commit before built and filled, because every deploy
+            # after the first is an upgrade of one.
             - name: Deploy the image against PostgreSQL
               timeout-minutes: 10
               run: |
@@ -131,34 +133,27 @@ jobs:
                   docker run --rm --network offprint "${env[@]}" offprint-previous /app/offprint db:seed demo --force
                   articles() {
                       docker exec offprint-db psql -U postgres -d offprint -X -A -t -c "SELECT count(*), md5(string_agg(
-                          concat_ws(':', user_id, id, feed_id, is_read, is_starred), ',' ORDER BY user_id, id)) FROM account_entries"
+                          concat_ws(':', user_id, id, feed_id, is_read, is_starred, feed_title, folder), ','
+                          ORDER BY user_id, id)) FROM account_entries HAVING count(*) > 0"
                   }
                   before=$(articles)
-                  [[ $before != 0\|* ]]
+                  [[ -n $before ]]
+                  # A native client's app password, issued before the upgrade and used after it.
+                  secret=$(docker run --rm --network offprint "${env[@]}" offprint-previous \
+                      /app/offprint app-password:create alice@example.org ci)
 
                   docker run --rm --network offprint "${env[@]}" offprint /app/offprint migrate --force
                   test "$(articles)" = "$before"
-                  # The upgraded database must have the schema this release gives an empty one, which is the
-                  # schema the tests run on. A deployed database without it fails where no test looks.
+                  # The upgraded database must have the schema this commit gives an empty one, which is the
+                  # schema the tests run on. A deployed database without it fails where no test looks. A dump
+                  # lists a table's columns in the order they were added, so a migration that adds one must
+                  # sort after those the base branch has.
                   docker exec offprint-db createdb -U postgres fresh
                   docker run --rm --network offprint "${env[@]}" \
                       -e "DATABASE_URL=postgres://postgres:$password@offprint-db:5432/fresh" offprint /app/offprint migrate --force
-                  schema() {
-                      docker exec offprint-db psql -U postgres -d "$1" -X -A -t -v ON_ERROR_STOP=1 \
-                          -c "SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull,
-                                  pg_get_expr(d.adbin, d.adrelid)
-                              FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
-                              LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-                              WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v')
-                                  AND a.attnum > 0 AND NOT a.attisdropped ORDER BY 1, 2" \
-                          -c "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY 1" \
-                          -c "SELECT conrelid::regclass::text, conname, pg_get_constraintdef(oid) FROM pg_constraint
-                              WHERE connamespace = 'public'::regnamespace ORDER BY 1, 2" \
-                          -c "SELECT viewname, definition FROM pg_views WHERE schemaname = 'public' ORDER BY 1"
-                  }
+                  schema() { docker exec offprint-db pg_dump -U postgres --schema-only --restrict-key=ci -d "$1"; }
                   fresh=$(schema fresh)
                   upgraded=$(schema offprint)
-                  [[ -n $fresh ]]
                   diff <(echo "$fresh") <(echo "$upgraded")
 
                   docker run -d --name offprint --network offprint "${env[@]}" --cap-drop ALL -p 127.0.0.1:8000:8000 offprint
@@ -176,8 +171,7 @@ jobs:
                       '<rss version="2.0"><channel><title>A</title><item><title>one</title><guid>1</guid></item></channel></rss>' \
                       | docker exec -i offprint /app/offprint feeds:parse | grep -q '"one"'
                   docker exec offprint /app/offprint user:create carol@example.org > /dev/null
-                  # alice is an account the release before stored, with feeds and articles.
-                  secret=$(docker exec offprint /app/offprint app-password:create alice@example.org ci)
+                  # alice, her feeds, her articles and her app password are what the commit before stored.
                   auth=$(curl -fsS --data-urlencode Email=alice@example.org --data-urlencode "Passwd=$secret" \
                       http://127.0.0.1:8000/accounts/ClientLogin | sed -n 's/^Auth=//p')
                   [[ -n $auth ]]
@@ -186,7 +180,8 @@ jobs:
                       'http://127.0.0.1:8000/reader/api/0/subscription/list?output=json')
                   jq -e '.subscriptions | arrays | length > 0' <<< "$list" > /dev/null
                   # The server polls as it starts, and the poll loads every due feed whole, which the list
-                  # doesn't. It logs this line once it has read them, and may log no error on the way.
-                  timeout 90 sh -c 'until docker logs offprint 2>&1 | grep -q -e "Polled due feeds" -e "\"level\":\"error\""; do sleep 1; done'
+                  # doesn't. It logs this line once it has read them, and must log no error on the way. Both
+                  # are matched as the JSON the server logs by default, so another format fails here too.
+                  timeout 90 sh -c 'until docker logs offprint 2>&1 | grep -q -e "\"message\":\"Polled due feeds\"" -e "\"level\":\"error\""; do sleep 1; done'
                   log=$(docker logs offprint 2>&1)
-                  [[ $log == *'Polled due feeds'* && $log != *'"level":"error"'* ]]
+                  [[ $log == *'"message":"Polled due feeds"'* && $log != *'"level":"error"'* ]]
