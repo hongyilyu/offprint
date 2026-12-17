@@ -1,6 +1,7 @@
 //! The Google Reader API used by NetNewsWire and Newsboat, with wire formats kept at this boundary.
 
 pub mod client_logins;
+pub mod feed_icons;
 pub mod item_contents;
 pub mod item_ids;
 pub mod item_tags;

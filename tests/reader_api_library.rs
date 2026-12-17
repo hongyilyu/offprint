@@ -1,5 +1,6 @@
 mod support;
 
+use app::http::handlers::reader_api::feed_icons;
 use app::models::{Feed, Folder, Subscription, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -86,7 +87,7 @@ async fn subscription_list_shows_the_accounts_own_titles_and_folders(app: Applic
         feed: &hidden
     })
     .await?;
-    // A stored icon adds nothing to the list: `iconUrl` isn't part of this API.
+    // Feeds with a stored icon include their authenticated Reader API icon URL; others omit `iconUrl`.
     store_icon(&blog, b"\x89PNG").await;
     let auth = sign_in(&app, &alice).await;
 
@@ -109,6 +110,7 @@ async fn subscription_list_shows_the_accounts_own_titles_and_folders(app: Applic
                 "categories": [{ "id": "user/-/label/Tech", "label": "Tech" }],
                 "url": "https://example.org/feed.xml?format=rss",
                 "htmlUrl": "https://example.org/",
+                "iconUrl": route!(feed_icons::show, blog.icon_key)?,
             },
         ]}));
 
