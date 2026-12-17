@@ -32,7 +32,7 @@ offprint is a Laravel for Rust application: a multi-user Google Reader API serve
 - Keep handlers lean and resource-oriented, using standard CRUD actions (`index`, `show`, `create`, `store`, `edit`, `update`, `destroy`). When an operation doesn't fit those verbs, create a focused sub-resource handler module rather than adding custom verb functions to an existing resource.
 - Write expressive, direct, idiomatic Rust. Favor clear domain names, short cohesive functions, and shallow structure over layers of indirection (no speculative repositories or abstract wrappers). Use comments sparingly—only for a non-obvious *why*, never to narrate what the code does.
 - Keep tests straightforward and focused on app behavior. Write HTTP feature tests (`app.get`, `app.post`, etc.) with subsystem fakes (`queue::fake`, `mail::fake`, etc.), and test jobs, listeners, and scheduled logic directly in their own test files. Verify changes with real tests rather than throwaway scripts, and do not test framework behavior itself.
-- Treat every merge to the default branch as a production deploy. Railway runs `migrate --force` against the live database, then starts the new build. A deployed database runs each migration once, so never edit or rename a merged migration. Add a new one, and make it work on a database the previous commit built and filled.
+- Treat every merge to the default branch as a production deploy. Railway runs `migrate --force` against the live database, then starts the new version. A deployed database runs each migration once, so never edit or rename a merged migration. Add a new one, and make it work on a database the default branch built and filled.
 
 ## Skills
 
