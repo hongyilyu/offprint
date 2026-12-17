@@ -31,28 +31,69 @@ const CHECK_TIME: SignedDuration = SignedDuration::from_secs(30);
 pub enum Rule {
     /// The icon the feed declares.
     Declared,
-    /// `/favicon.ico` at the origin of the feed's site, or else of the feed itself.
+    /// The icon links on the feed's site page.
+    PageLinks,
+    /// `/favicon.ico` at the origin of the site page that answered, or else of the feed's site.
     Favicon,
 }
 
 /// The rules a check follows, in the order it tries them. Leaving one out turns it off.
-const RULES: &[Rule] = &[Rule::Declared, Rule::Favicon];
+const RULES: &[Rule] = &[Rule::Declared, Rule::PageLinks, Rule::Favicon];
 
 impl Rule {
-    async fn candidates(&self, search: &mut Search<'_>) -> Vec<Url> {
+    /// The candidate URLs this rule names for the search's feed, or `None` when it couldn't look.
+    async fn candidates(&self, search: &mut Search<'_>) -> Option<Vec<Url>> {
         let feed = search.feed;
-        let named = match self {
-            Self::Declared => feed.declared_icon.as_deref().and_then(|icon| Url::parse(icon).ok()),
-            Self::Favicon => feed
-                .site_url
-                .as_deref()
-                .and_then(|site| Url::parse(site).ok())
-                .or_else(|| Url::parse(&feed.url).ok())
-                .and_then(|site| site.join("/favicon.ico").ok()),
-        };
-
-        named.into_iter().collect()
+        match self {
+            Self::Declared => Some(
+                feed.declared_icon
+                    .as_deref()
+                    .and_then(|icon| Url::parse(icon).ok())
+                    .into_iter()
+                    .collect(),
+            ),
+            Self::PageLinks => page_links(search).await,
+            Self::Favicon => Some(
+                search
+                    .page
+                    .clone()
+                    .or_else(|| site(feed))
+                    .and_then(|origin| origin.join("/favicon.ico").ok())
+                    .into_iter()
+                    .collect(),
+            ),
+        }
     }
+}
+
+/// The feed's site: its `site_url`, or else the origin of the feed itself.
+fn site(feed: &Feed) -> Option<Url> {
+    feed.site_url
+        .as_deref()
+        .and_then(|site| Url::parse(site).ok())
+        .or_else(|| Url::parse(&feed.url).ok()?.join("/").ok())
+}
+
+/// Fetch the feed's site page and have the icon reader read its icon links. `None` when it can't look:
+/// no fetch or time is left, the page doesn't answer 2xx, or the icon reader can't read it.
+async fn page_links(search: &mut Search<'_>) -> Option<Vec<Url>> {
+    let site = site(search.feed)?;
+    if !search.take_fetch() {
+        return None;
+    }
+    let page = outbound::get_page(&site, search.time_left()).await.ok()?;
+    search.page = Some(page.fetched_from.clone());
+
+    task::timeout(search.time_left(), child::page_icons(&page.body, &page.fetched_from))
+        .await
+        .ok()?
+}
+
+/// What a check found: its best icon, and whether every rule it followed could look. A rule that couldn't
+/// may have missed a better icon.
+pub struct Found {
+    pub icon: Option<Icon>,
+    pub every_rule_looked: bool,
 }
 
 struct Search<'a> {
@@ -60,6 +101,8 @@ struct Search<'a> {
     deadline: Timestamp,
     fetches_left: usize,
     tried: Vec<Url>,
+    /// The URL that answered the site page, once a rule fetched it and it answered 2xx.
+    page: Option<Url>,
 }
 
 impl Search<'_> {
@@ -133,32 +176,39 @@ async fn claim() -> laravel::Result<Vec<Feed>> {
 }
 
 async fn check(feed: &Feed) -> laravel::Result<bool> {
-    let icon = discover(feed, RULES).await;
-    store(feed.id, icon.as_ref()).await?;
+    let found = discover(feed, RULES).await;
+    store(feed.id, &found).await?;
 
-    Ok(icon.is_some())
+    Ok(found.icon.is_some())
 }
 
-/// Try the candidates each of `rules` names, in order, each URL once, and answer the first icon whose
-/// source is 64 px or more on its short side, or else the one with the longest short side. A candidate
-/// that can't be fetched or is refused is a miss. Once the check's fetches or time run out, it answers
-/// the best icon so far.
-pub async fn discover(feed: &Feed, rules: &[Rule]) -> Option<Icon> {
+/// Try the candidates each of `rules` names, in order, and answer the best icon with whether every rule
+/// could look. The best is the first icon whose source is 64 px or more on its short side, or else the
+/// one with the longest short side. A candidate that can't be fetched or is refused is a miss. Once the
+/// check's fetches or time run out, it answers the best icon so far. Each URL is tried once as an image,
+/// so a declared icon at the site page's own URL is asked once as an image and once as the page.
+pub async fn discover(feed: &Feed, rules: &[Rule]) -> Found {
     let mut search = Search {
         feed,
         deadline: laravel::now().timestamp() + CHECK_TIME,
         fetches_left: MAX_FETCHES,
         tried: Vec::new(),
+        page: None,
     };
-    let mut best: Option<Icon> = None;
+    let mut found = Found {
+        icon: None,
+        every_rule_looked: true,
+    };
 
     for rule in rules {
-        for candidate in rule.candidates(&mut search).await {
+        let named = rule.candidates(&mut search).await;
+        found.every_rule_looked &= named.is_some();
+        for candidate in named.into_iter().flatten() {
             if search.tried.contains(&candidate) {
                 continue;
             }
             if !search.take_fetch() {
-                return best;
+                return found;
             }
             search.tried.push(candidate.clone());
             let Some(icon) = attempt(&candidate, &search).await else {
@@ -166,15 +216,22 @@ pub async fn discover(feed: &Feed, rules: &[Rule]) -> Option<Icon> {
             };
 
             if short_side(&icon) >= TARGET_PX {
-                return Some(icon);
+                return Found {
+                    icon: Some(icon),
+                    ..found
+                };
             }
-            if best.as_ref().is_none_or(|kept| short_side(&icon) > short_side(kept)) {
-                best = Some(icon);
+            if found
+                .icon
+                .as_ref()
+                .is_none_or(|kept| short_side(&icon) > short_side(kept))
+            {
+                found.icon = Some(icon);
             }
         }
     }
 
-    best
+    found
 }
 
 async fn attempt(url: &Url, search: &Search<'_>) -> Option<Icon> {
@@ -189,12 +246,14 @@ fn short_side(icon: &Icon) -> u32 {
 
 /// Store the icon a check found, and make the feed due again in 30 days when it has an icon, from this
 /// check or an earlier one. A feed with none keeps the 48 hours its claim gave it, and a check that found
-/// nothing leaves a stored icon as it is.
-async fn store(feed_id: i64, icon: Option<&Icon>) -> laravel::Result<()> {
-    if let Some(icon) = icon {
+/// nothing leaves a stored icon as it is. A check where some rule couldn't look replaces a stored icon
+/// only with one of 64 px or more, since the stored one may be the better icon it missed.
+async fn store(feed_id: i64, found: &Found) -> laravel::Result<()> {
+    if let Some(icon) = &found.icon {
+        let replaces = found.every_rule_looked || short_side(icon) >= TARGET_PX;
         db::query!(
             "INSERT INTO feed_icons (feed_id, png) VALUES ({feed_id}, {icon.png})
-             ON CONFLICT (feed_id) DO UPDATE SET png = EXCLUDED.png"
+             ON CONFLICT (feed_id) DO UPDATE SET png = EXCLUDED.png WHERE {replaces}"
         )
         .insert()
         .await?;

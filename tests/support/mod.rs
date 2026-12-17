@@ -457,7 +457,7 @@ pub fn peak_rss(pid: u32) -> u64 {
 }
 
 /// A soft and hard limit as `/proc/<pid>/limits` lists them, such as `["10", "11"]` for `Max cpu time`.
-pub fn limit(limits: &str, name: &str) -> Vec<String> {
+fn limit(limits: &str, name: &str) -> Vec<String> {
     limits
         .lines()
         .find_map(|line| line.strip_prefix(name))
@@ -705,9 +705,7 @@ pub fn png_declaring(side: u32, idat: &[u8]) -> Vec<u8> {
 
 /// A PNG of a fully transparent RGBA image `side` px square, as runs of zeros.
 pub fn blank_png(side: u32) -> Vec<u8> {
-    let side_bytes = side as usize;
-
-    png_declaring(side, &zlib_zeros((1 + side_bytes * 4) * side_bytes))
+    png_declaring(side, &zlib_zeros((1 + side as usize * 4) * side as usize))
 }
 
 /// A zlib stream of `len` zero bytes, compressed about 160 to 1 with deflate's fixed codes: a zero,

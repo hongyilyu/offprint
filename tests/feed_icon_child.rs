@@ -391,8 +391,8 @@ async fn an_icon_reader_answer_to_a_page_that_isnt_a_list_of_at_most_three_web_u
     Ok(())
 }
 
-/// A site's home page cut where a fetch cuts it, at 512 KiB, mid-markup: a head with
-/// a windows-1252 byte and its icon links, one relative to the page's directory, then articles.
+/// A site's home page cut where a fetch cuts it, at 512 KiB, mid-markup: a head with a windows-1252 byte
+/// and its icon links, one relative to the page's directory, then articles.
 fn ordinary_page() -> Vec<u8> {
     let mut page = [
         r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>"#.as_bytes(),
