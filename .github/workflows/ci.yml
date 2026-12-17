@@ -181,7 +181,8 @@ jobs:
                   jq -e '.subscriptions | arrays | length > 0' <<< "$list" > /dev/null
                   # The server polls as it starts, and the poll loads every due feed whole, which the list
                   # doesn't. It logs this line once it has read them, and must log no error on the way. Both
-                  # are matched as the JSON the server logs by default, so another format fails here too.
-                  timeout 90 sh -c 'until docker logs offprint 2>&1 | grep -q -e "\"message\":\"Polled due feeds\"" -e "\"level\":\"error\""; do sleep 1; done'
+                  # are matched as the JSON the server logs by default, with its spelling of the levels, so
+                  # another format fails here too.
+                  timeout 90 sh -c 'until docker logs offprint 2>&1 | grep -q -e "\"level\":\"info\",\"message\":\"Polled due feeds\"" -e "\"level\":\"error\""; do sleep 1; done'
                   log=$(docker logs offprint 2>&1)
-                  [[ $log == *'"message":"Polled due feeds"'* && $log != *'"level":"error"'* ]]
+                  [[ $log == *'"level":"info","message":"Polled due feeds"'* && $log != *'"level":"error"'* ]]
