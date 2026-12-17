@@ -175,9 +175,11 @@ async fn claim() -> laravel::Result<Vec<Feed>> {
     .await
 }
 
-async fn check(feed: &Feed) -> laravel::Result<bool> {
+/// Check a feed as `claim` returned it: look for its icon, store what's found, and answer whether an
+/// icon was found.
+pub async fn check(feed: &Feed) -> laravel::Result<bool> {
     let found = discover(feed, RULES).await;
-    store(feed.id, &found).await?;
+    store(feed, &found).await?;
 
     Ok(found.icon.is_some())
 }
@@ -248,12 +250,18 @@ fn short_side(icon: &Icon) -> u32 {
 /// check or an earlier one. A feed with none keeps the 48 hours its claim gave it, and a check that found
 /// nothing leaves a stored icon as it is. A check where some rule couldn't look replaces a stored icon
 /// only with one of 64 px or more, since the stored one may be the better icon it missed.
-async fn store(feed_id: i64, found: &Found) -> laravel::Result<()> {
+///
+/// A check whose claim no longer stands, because the feed's due date changed since, replaces no stored
+/// icon and sets no due date. A poll that found the feed starting to declare an icon made it due, and
+/// this check looked without that icon. It still gives a feed with no icon its first.
+async fn store(feed: &Feed, found: &Found) -> laravel::Result<()> {
     if let Some(icon) = &found.icon {
         let replaces = found.every_rule_looked || short_side(icon) >= TARGET_PX;
         db::query!(
-            "INSERT INTO feed_icons (feed_id, png) VALUES ({feed_id}, {icon.png})
-             ON CONFLICT (feed_id) DO UPDATE SET png = EXCLUDED.png WHERE {replaces}"
+            "INSERT INTO feed_icons (feed_id, png) VALUES ({feed.id}, {icon.png})
+             ON CONFLICT (feed_id) DO UPDATE SET png = EXCLUDED.png
+             WHERE {replaces}
+                   AND EXISTS (SELECT 1 FROM feeds WHERE id = {feed.id} AND icon_due_at = {feed.icon_due_at})"
         )
         .insert()
         .await?;
@@ -262,7 +270,8 @@ async fn store(feed_id: i64, found: &Found) -> laravel::Result<()> {
     let recheck_at = laravel::now().timestamp() + (30 * 24).hours();
     db::query!(
         "UPDATE feeds SET icon_due_at = {recheck_at}
-         WHERE id = {feed_id} AND EXISTS (SELECT 1 FROM feed_icons WHERE feed_id = {feed_id})"
+         WHERE id = {feed.id} AND icon_due_at = {feed.icon_due_at}
+               AND EXISTS (SELECT 1 FROM feed_icons WHERE feed_id = {feed.id})"
     )
     .update()
     .await?;

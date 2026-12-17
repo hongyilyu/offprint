@@ -303,12 +303,18 @@ struct EntryRow<'a> {
 
 /// Insert new entries oldest first and update replayed ones only where they changed, so an entry
 /// keeps its id, its arrival time and every account's state for it. A `304` (`modified` is false)
-/// stores no entries and keeps the declared icon. Unlike its title and site URL, the icon a feed
-/// declares is replaced by every modified document, even with none, so an icon the feed dropped isn't
-/// kept.
+/// stores no entries and keeps the declared icon and the validators the feed has now, which need not
+/// be the ones it was asked with. Unlike its title and site URL, the icon a feed declares is replaced
+/// by every modified document, even with none, so an icon the feed dropped isn't kept.
+///
+/// A document in which the feed starts declaring an icon makes the feed's icon due, so the icon tick
+/// looks at it at the feed's turn and not at its next re-check, which can be 30 days away. One that
+/// declares another icon, or none any more, waits for that re-check: a publisher whose icon URL
+/// differs in every document would otherwise set how often offprint checks.
 async fn store(feed_id: i64, parsed: &ParsedFeed, modified: bool, validators: &Validators) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
     let next_fetch_at = now + refresh_interval();
+    let declares_icon = parsed.icon.is_some();
 
     db::transaction(async |tx| {
         // The feed's row first, so two stores of one feed take turns at it. A tick and a request can fetch
@@ -317,8 +323,11 @@ async fn store(feed_id: i64, parsed: &ParsedFeed, modified: bool, validators: &V
         db::query!(
             tx,
             "UPDATE feeds SET title = COALESCE({parsed.title}, title), site_url = COALESCE({parsed.site_url}, site_url),
+                 icon_due_at = CASE WHEN declared_icon IS NULL AND {declares_icon} THEN LEAST(icon_due_at, {now})
+                                    ELSE icon_due_at END,
                  declared_icon = CASE WHEN {modified} THEN {parsed.icon} ELSE declared_icon END,
-                 etag = {validators.etag}, last_modified = {validators.last_modified},
+                 etag = CASE WHEN {modified} THEN {validators.etag} ELSE etag END,
+                 last_modified = CASE WHEN {modified} THEN {validators.last_modified} ELSE last_modified END,
                  last_fetched_at = {now}, next_fetch_at = {next_fetch_at}, failure_count = 0, last_error = NULL,
                  failure_kind = NULL
              WHERE id = {feed_id}"

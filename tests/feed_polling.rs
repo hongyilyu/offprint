@@ -10,6 +10,7 @@ use laravel::db;
 use laravel::http::client::{self, Request};
 use laravel::model::create;
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use support::{
     ReaderRequest, due_feed, entries_of, fixture, item_refs, logged, parser, refresh, reload, rss, set_state, sign_in,
     store_icon,
@@ -383,37 +384,104 @@ async fn a_304_moves_only_the_schedule(app: Application) -> laravel::Result<()> 
 }
 
 #[laravel::test]
-async fn a_200_replaces_the_icon_a_feed_declares_and_a_304_keeps_it(app: Application) -> laravel::Result<()> {
+async fn a_200_replaces_the_icon_a_feed_declares_and_only_starting_to_declare_one_makes_the_icon_due(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
     let (feed, _) = due_feed("https://blog.example.org/feed.xml").await;
     let _parser = parser();
-    let icon = "https://blog.example.org/icon.png";
-    let declaring = format!(
-        r#"<rss version="2.0"><channel><title>Blog</title><link>https://blog.example.org/</link>
-        <image><url>{icon}</url></image><item><guid>a</guid></item></channel></rss>"#
-    );
+    let declaring = |icon: Option<&str>| {
+        let image = icon.map_or(String::new(), |url| format!("<image><url>{url}</url></image>"));
+        client::response().body(format!(
+            r#"<rss version="2.0"><channel><title>Blog</title><link>https://blog.example.org/</link>{image}
+            <item><guid>a</guid></item></channel></rss>"#
+        ))
+    };
+    let (a, b) = ("https://blog.example.org/a.png", "https://blog.example.org/b.png");
     let _http = client::fake().with(
         "blog.example.org/*",
         client::sequence()
-            .push(client::response().body(declaring))
+            .push(declaring(Some(a)))
             .push(client::response().status(304))
-            .push(rss(&[("a", "A")])),
+            .push(declaring(Some(a)))
+            .push(declaring(Some(b)))
+            .push(declaring(None))
+            .push(declaring(Some(a))),
     );
+    let due_at = async |at: Timestamp| {
+        db::query!("UPDATE feeds SET icon_due_at = {at} WHERE id = {feed.id}")
+            .update()
+            .await
+            .unwrap();
+    };
 
-    refresh().await;
-    assert_eq!(reload(&feed).await.declared_icon.as_deref(), Some(icon));
+    for (poll, declared, makes_due) in [
+        ("a 200 that starts declaring an icon", Some(a), true),
+        ("a 304, a poll that worked", Some(a), false),
+        ("a 200 declaring the same icon", Some(a), false),
+        ("a 200 declaring another icon", Some(b), false),
+        ("a 200 that drops the icon", None, false),
+    ] {
+        app.travel(31.minutes());
+        let in_20_days = laravel::now().timestamp() + (20 * 24).hours();
+        due_at(in_20_days).await;
 
+        refresh().await;
+
+        let polled = reload(&feed).await;
+        let due = if makes_due {
+            laravel::now().timestamp()
+        } else {
+            in_20_days
+        };
+        assert_eq!(
+            (
+                polled.declared_icon.as_deref(),
+                polled.icon_due_at,
+                polled.failure_count
+            ),
+            (declared, due, 0),
+            "{poll}"
+        );
+    }
+
+    // The feed declares an icon again. One that is already due keeps its place among the feeds that wait.
     app.travel(31.minutes());
+    let an_hour_ago = laravel::now().timestamp() - 1.hour();
+    due_at(an_hour_ago).await;
     refresh().await;
-    let kept = reload(&feed).await;
+    assert_eq!(reload(&feed).await.icon_due_at, an_hour_ago);
+
+    Ok(())
+}
+
+/// A feed's validators can change between a poll's request and its answer, as when a migration drops
+/// them so the feed is next answered in full.
+#[laravel::test]
+async fn a_304_keeps_the_validators_the_feed_has_now(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let (feed, _) = due_feed("https://blog.example.org/feed.xml").await;
+    db::query!(
+        "UPDATE feeds SET etag = '\"v1\"', last_modified = 'Tue, 10 Nov 2026 10:00:00 GMT' WHERE id = {feed.id}"
+    )
+    .update()
+    .await?;
+    let asked_with = reload(&feed).await;
+    db::query!("UPDATE feeds SET etag = NULL, last_modified = NULL WHERE id = {feed.id}")
+        .update()
+        .await?;
+    let http = client::fake().with("blog.example.org/*", client::response().status(304));
+
+    feeds::refresh(asked_with).await.unwrap();
+
+    http.assert_sent(|request: &Request| request.header("if-none-match") == Some("\"v1\""));
+    let feed = reload(&feed).await;
+    assert_eq!((feed.etag, feed.last_modified), (None, None));
     assert_eq!(
-        (kept.declared_icon.as_deref(), kept.failure_count),
-        (Some(icon), 0),
+        feed.last_fetched_at,
+        Some(laravel::now().timestamp()),
         "the 304 is a poll that worked"
     );
-
-    app.travel(31.minutes());
-    refresh().await;
-    assert_eq!(reload(&feed).await.declared_icon, None);
 
     Ok(())
 }
