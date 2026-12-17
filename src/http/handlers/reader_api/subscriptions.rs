@@ -1,6 +1,7 @@
 use laravel::prelude::*;
 use serde::Serialize;
 
+use super::feed_icons;
 use super::wire::{feed_stream, label_stream};
 use crate::actions::subscriptions::{self, FeedUrl};
 use crate::http::reader_api::Form;
@@ -19,6 +20,8 @@ pub struct Subscription {
     categories: Vec<Category>,
     url: String,
     html_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -40,21 +43,24 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     let subscriptions = subscriptions::list(user.id)
         .await?
         .into_iter()
-        .map(|listing| Subscription {
-            id: feed_stream(listing.feed_id),
-            title: listing.title,
-            categories: listing
-                .folder
-                .into_iter()
-                .map(|name| Category {
-                    id: label_stream(&name),
-                    label: name,
-                })
-                .collect(),
-            url: listing.url,
-            html_url: listing.site_url.unwrap_or_default(),
+        .map(|listing| {
+            Ok(Subscription {
+                id: feed_stream(listing.feed_id),
+                title: listing.title,
+                categories: listing
+                    .folder
+                    .into_iter()
+                    .map(|name| Category {
+                        id: label_stream(&name),
+                        label: name,
+                    })
+                    .collect(),
+                url: listing.url,
+                html_url: listing.site_url.unwrap_or_default(),
+                icon_url: listing.icon_key.map(|key| route!(feed_icons::show, key)).transpose()?,
+            })
         })
-        .collect();
+        .collect::<laravel::Result<Vec<_>>>()?;
 
     Ok(Json(Subscriptions { subscriptions }))
 }

@@ -1,10 +1,11 @@
 use laravel::auth::Authenticate;
 use laravel::http::Method;
+use laravel::http::middleware::CacheHeaders;
 use laravel::prelude::*;
 
 use crate::http::guards::GoogleLogin;
 use crate::http::handlers::reader_api::{
-    client_logins, item_contents, item_ids, item_tags, stream_contents, stream_reads, subscription_edits,
+    client_logins, feed_icons, item_contents, item_ids, item_tags, stream_contents, stream_reads, subscription_edits,
     subscription_imports, subscriptions, tags, tokens,
 };
 
@@ -22,6 +23,9 @@ pub fn routes(route: &mut Router) {
             route.on(GET_OR_POST, "/token", tokens::show);
             route.on(GET_OR_POST, "/tag/list", tags::index);
             route.on(GET_OR_POST, "/subscription/list", subscriptions::index);
+            route
+                .get("/feed-icons/{key}", feed_icons::show)
+                .middleware(CacheHeaders::new().private().max_age(24.hours()).etag());
             route.post("/subscription/import", subscription_imports::store);
             route.on(GET_OR_POST, "/stream/items/ids", item_ids::index);
             route.post("/stream/items/contents", item_contents::index);
