@@ -132,9 +132,9 @@ jobs:
                   docker run --rm --network offprint "${env[@]}" offprint-previous /app/offprint migrate --force
                   docker run --rm --network offprint "${env[@]}" offprint-previous /app/offprint db:seed demo --force
                   articles() {
-                      docker exec offprint-db psql -U postgres -d offprint -X -A -t -c "SELECT count(*), md5(json_agg(
+                      docker exec offprint-db psql -U postgres -d offprint -X -A -t -c "SELECT md5(json_agg(
                           json_build_array(user_id, id, feed_id, is_read, is_starred, feed_title, folder)
-                          ORDER BY user_id, id)::text) FROM account_entries HAVING count(*) > 0"
+                          ORDER BY user_id, id)::text) FROM account_entries"
                   }
                   before=$(articles)
                   [[ -n $before ]]
