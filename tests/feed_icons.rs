@@ -14,7 +14,7 @@ use laravel::process::{self, Invocation, ProcessFake};
 use laravel::task;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
-use support::{bmp_ico, icon_reader, icon_reader_answer, opaque, png, reload, store_icon};
+use support::{bmp_ico, icon_reader, icon_reader_answer, opaque, parser, png, refresh, reload, store_icon};
 
 /// A feed of `site` declaring `declared`, fetched at `fetched_at`, whose icon has been due for an hour.
 async fn feed_of(site: &str, declared: Option<&str>, fetched_at: Option<Timestamp>) -> Feed {
@@ -251,6 +251,40 @@ async fn a_feed_whose_candidates_are_all_missing_or_html_stores_nothing_and_is_d
     );
     app.assert_database_empty("feed_icons").await;
     assert_eq!(reload(&feed).await.icon_due_at, laravel::now().timestamp() + 48.hours());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_icon_a_feed_starts_declaring_is_stored_at_the_next_tick(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let now = laravel::now().timestamp();
+    let feed = create!(Feed::factory() {
+        url: "https://feeds.example.org/f/token.xml",
+        last_fetched_at: now - 1.hour(),
+        next_fetch_at: now - 1.hour(),
+        // What a check that found nothing leaves.
+        icon_due_at: now + 48.hours(),
+    })
+    .await?;
+    subscribe(&feed).await;
+    let icon = png(&opaque(64, 64));
+    let _children = parser().with("* feeds:icon", icon_reader_answer);
+    let _http = client::fake()
+        .with(
+            "feeds.example.org/f/token.xml",
+            r#"<rss version="2.0"><channel><title>Saved</title>
+            <image><url>https://feeds.example.org/media/icon.png</url></image>
+            <item><guid>a</guid></item></channel></rss>"#,
+        )
+        .with("feeds.example.org/media/icon.png", image(&icon))
+        .prevent_stray_requests();
+
+    refresh().await;
+    app.travel(1.minutes());
+    app.tick("refresh-due-icons").await?;
+
+    assert_eq!(stored_icon(&feed).await, Some(reencoded(&icon)));
 
     Ok(())
 }
