@@ -1,12 +1,6 @@
 use laravel::db::{self, Transaction};
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    // #63 added these by editing the feeds migration, which never runs again on a database that has
-    // run it. A database first built in the hours that edit stood already has them.
-    if tx.schema().has_table("feed_icons").await? {
-        return Ok(());
-    }
-
     tx.schema()
         .alter("feeds", |table| {
             table.uuid("icon_key").default(db::raw!("gen_random_uuid()")).unique();
