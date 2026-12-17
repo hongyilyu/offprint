@@ -120,7 +120,7 @@ Railway builds the repository's Dockerfile, and the rest is set on the service: 
 
 1. Create a project with a PostgreSQL service (version 15 or later) and a service deployed from this repository.
 2. Generate a public domain for the offprint service (leaving the target port on its default, or `8000`). offprint listens on the `PORT` Railway injects.
-3. In the offprint service's settings, set the pre-deploy command to `/app/offprint migrate --force` and the healthcheck path to `/up`. Keep one replica and leave Serverless off, as they are by default: the server polls feeds every minute, and a sleeping service stops polling.
+3. In the offprint service's settings, set the pre-deploy command to `/app/offprint migrate --force` and the healthcheck path to `/up`, and turn on Wait for CI, so a commit whose checks fail is never deployed. Keep one replica and leave Serverless off, as they are by default: the server polls feeds every minute, and a sleeping service stops polling.
 4. Set these variables on the offprint service:
     - `DATABASE_URL` to `${{Postgres.DATABASE_URL}}`, the database's private URL.
     - `APP_KEY` to the output of `echo "base64:$(openssl rand -base64 32)"`, or of `docker run --rm offprint /app/offprint key:generate --show`.
@@ -178,4 +178,4 @@ npm run types:check && npm run check && npm test
 docker build -t offprint .
 ```
 
-CI also deploys the built image against PostgreSQL: it migrates, serves, and signs a native client in.
+CI also deploys the built image against PostgreSQL, on a database that the release before built and filled: it migrates, serves, signs a native client in and lets the server poll. The upgraded database must end with the schema an empty one gets. A pull request that changes a migration the base branch already has is refused, because a deployed database never runs a migration twice.

@@ -35,6 +35,17 @@ jobs:
             DATABASE_URL: postgres://postgres@127.0.0.1:5432/laravel
         steps:
             - uses: actions/checkout@v7
+              with:
+                  fetch-depth: 2
+
+            # A database runs each migration once, by its file name, so a deployed one never sees a change
+            # to it: the code then asks for a schema that database lacks. A pull request is checked out as
+            # its merge into the base branch, so HEAD^ is that branch.
+            - name: Refuse a change to a migration the base branch has
+              if: github.event_name == 'pull_request'
+              run: |
+                  changed=$(git diff --no-renames --diff-filter=a --name-only HEAD^ HEAD -- database/migrations)
+                  [[ -z $changed ]] || { echo "::error::Add a new migration instead of changing: ${changed//$'\n'/ }"; exit 1; }
 
             - uses: dtolnay/rust-toolchain@stable
               with:
@@ -74,7 +85,23 @@ jobs:
         steps:
             - uses: actions/checkout@v7
 
+            # The release this one replaces: a pull request's base, or the branch's tip before a push.
+            - uses: actions/checkout@v7
+              with:
+                  ref: ${{ github.event.pull_request.base.sha || github.event.before }}
+                  path: previous
+
             - uses: docker/setup-buildx-action@v4
+
+            # Before this release's image, so it reads the cache the default branch's last run left and
+            # not the one this run is about to write.
+            - name: Build that release's image
+              uses: docker/build-push-action@v7
+              with:
+                  context: previous
+                  load: true
+                  tags: offprint-previous
+                  cache-from: type=gha
 
             - name: Build the image
               uses: docker/build-push-action@v7
@@ -85,7 +112,8 @@ jobs:
                   cache-from: type=gha
                   cache-to: type=gha,mode=max
 
-            # The README's quick start, run against the image built above.
+            # The README's quick start, run against this release's image on a database the release before
+            # built and filled, because every deploy is an upgrade of one.
             - name: Deploy the image against PostgreSQL
               timeout-minutes: 10
               run: |
@@ -99,7 +127,35 @@ jobs:
                   env=(-e "APP_KEY=$key" -e APP_URL=http://127.0.0.1:8000
                       -e "DATABASE_URL=postgres://postgres:$password@offprint-db:5432/offprint")
 
+                  docker run --rm --network offprint "${env[@]}" offprint-previous /app/offprint migrate --force
+                  docker run --rm --network offprint "${env[@]}" offprint-previous /app/offprint db:seed demo --force
+                  articles() {
+                      docker exec offprint-db psql -U postgres -d offprint -X -A -t -c "SELECT count(*), md5(string_agg(
+                          concat_ws(':', user_id, id, feed_id, is_read, is_starred), ',' ORDER BY user_id, id)) FROM account_entries"
+                  }
+                  before=$(articles)
+                  [[ $before != 0\|* ]]
+
                   docker run --rm --network offprint "${env[@]}" offprint /app/offprint migrate --force
+                  test "$(articles)" = "$before"
+                  # The upgraded database must have the schema this release gives an empty one, which is the
+                  # schema the tests run on. A deployed database without it fails where no test looks.
+                  docker exec offprint-db createdb -U postgres fresh
+                  docker run --rm --network offprint "${env[@]}" \
+                      -e "DATABASE_URL=postgres://postgres:$password@offprint-db:5432/fresh" offprint /app/offprint migrate --force
+                  schema() {
+                      docker exec offprint-db psql -U postgres -d "$1" -X -A -t \
+                          -c "SELECT table_name, column_name, data_type, column_default, is_nullable
+                              FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1, 2" \
+                          -c "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY 1" \
+                          -c "SELECT conrelid::regclass, conname, pg_get_constraintdef(oid) FROM pg_constraint
+                              WHERE connamespace = 'public'::regnamespace ORDER BY 1, 2"
+                  }
+                  fresh=$(schema fresh)
+                  upgraded=$(schema offprint)
+                  [[ -n $fresh ]]
+                  diff <(echo "$fresh") <(echo "$upgraded")
+
                   docker run -d --name offprint --network offprint "${env[@]}" --cap-drop ALL -p 127.0.0.1:8000:8000 offprint
                   # Railway's health check asks under its own host, which only /up answers.
                   timeout 30 sh -c "until curl -fs -o /dev/null -H 'Host: healthcheck.railway.app' http://127.0.0.1:8000/up; do sleep 1; done"
@@ -114,9 +170,17 @@ jobs:
                   printf '%s\n' https://feeds.example/a 0 \
                       '<rss version="2.0"><channel><title>A</title><item><title>one</title><guid>1</guid></item></channel></rss>' \
                       | docker exec -i offprint /app/offprint feeds:parse | grep -q '"one"'
-                  docker exec offprint /app/offprint user:create alice@example.org > /dev/null
+                  docker exec offprint /app/offprint user:create carol@example.org > /dev/null
+                  # alice is an account the release before stored, with feeds and articles.
                   secret=$(docker exec offprint /app/offprint app-password:create alice@example.org ci)
                   auth=$(curl -fsS --data-urlencode Email=alice@example.org --data-urlencode "Passwd=$secret" \
                       http://127.0.0.1:8000/accounts/ClientLogin | sed -n 's/^Auth=//p')
                   [[ -n $auth ]]
                   curl -fsS -H "Authorization: GoogleLogin auth=$auth" http://127.0.0.1:8000/reader/api/0/token > /dev/null
+                  list=$(curl -fsS -H "Authorization: GoogleLogin auth=$auth" \
+                      'http://127.0.0.1:8000/reader/api/0/subscription/list?output=json')
+                  jq -e '.subscriptions | arrays | length > 0' <<< "$list" > /dev/null
+                  # The server polls as it starts, and the poll loads every due feed whole, which the list
+                  # doesn't. It logs this line once it has read them, and may log no error on the way.
+                  timeout 90 sh -c 'until docker logs offprint 2>&1 | grep -q -e "Polled due feeds" -e "\"level\":\"error\""; do sleep 1; done'
+                  [[ $(docker logs offprint 2>&1) != *'"level":"error"'* ]]
