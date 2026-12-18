@@ -12,7 +12,7 @@ pub struct GoogleLogin;
 impl RequestGuard for GoogleLogin {
     type User = User;
 
-    async fn user(&self, request: &Request) -> laravel::Result<Option<User>> {
+    async fn user(&self, request: &mut Request) -> laravel::Result<Option<User>> {
         match request
             .header("authorization")
             .and_then(|header| header.strip_prefix("GoogleLogin auth="))
