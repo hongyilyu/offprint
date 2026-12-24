@@ -26,13 +26,13 @@ pub async fn create() -> Page {
     inertia::render("login", ())
 }
 
-/// Sign the browser in, allowing five attempts a minute for each email and address, starting the count over on a
-/// sign-in, and saying so on the form. A browser signed in as another account signs that one out first, which ends
-/// its remember cookie too, so the browser can't fall back to it once this session ends. A failed attempt keeps
-/// whoever is signed in.
+/// Sign the browser in, allowing five attempts a minute for each email and network (an IPv4 address or an IPv6
+/// `/64`), starting the count over on a sign-in, and saying so on the form. A browser signed in as another account
+/// signs that one out first, which ends its remember cookie too, so the browser can't fall back to it once this
+/// session ends. A failed attempt keeps whoever is signed in.
 pub async fn store(auth: Auth<User>, inertia: Inertia, login: ValidRequest<Login>) -> laravel::Result<Redirect> {
     // Counted before the password is tested, so attempts sent at once can't all get past the limit.
-    let key = format!("browser-login:{}|{}", login.email, login.request().ip());
+    let key = format!("browser-login:{}|{}", login.email, login.request().ip_network());
     if let Err(limited) = rate_limit::attempt(&key, Limit::per_minute(5)).await? {
         invalid!(email => limited.to_string());
     }
