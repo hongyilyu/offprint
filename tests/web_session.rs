@@ -139,6 +139,25 @@ async fn sign_in_allows_an_email_five_failures_a_minute_then_says_so_on_the_form
 }
 
 #[laravel::test]
+async fn sign_in_counts_every_address_in_an_ipv6_64_together(app: Application) -> laravel::Result<()> {
+    create!(User::factory() { email: "alice@example.org", password: "browser password" }).await?;
+    let attempt = async |password: &str, network: u16, host: u16| {
+        sign_in_on_the_form(&app, "alice@example.org", password)
+            .with_ip([0x2001, 0xdb8, 0, network, 0, 0, 0, host])
+            .await
+    };
+
+    for host in 1..=5 {
+        assert_refused(&attempt("wrong", 1, host).await, "email", NO_MATCH);
+    }
+
+    assert_refused(&attempt("browser password", 1, 6).await, "email", "Too Many Attempts.");
+    attempt("browser password", 2, 1).await.assert_redirect_to("/app");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn sign_ins_sent_at_once_are_limited_like_ones_sent_in_a_row(app: Application) {
     let attempts: Vec<_> = (0..20)
         .map(|_| {

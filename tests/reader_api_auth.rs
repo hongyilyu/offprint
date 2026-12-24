@@ -109,6 +109,26 @@ async fn client_login_allows_ten_failures_a_minute_for_an_email_and_address(app:
 }
 
 #[laravel::test]
+async fn client_login_counts_every_address_in_an_ipv6_64_together(app: Application) -> laravel::Result<()> {
+    let alice = create!(User::factory() { email: "alice@example.org" }).await?;
+    let secret = app_passwords::issue(&alice, "phone").await?;
+    let attempt = |passwd: &str, network: u16, host: u16| {
+        app.post("/accounts/ClientLogin")
+            .form_body(format!("Email=alice%40example.org&Passwd={passwd}"))
+            .with_ip([0x2001, 0xdb8, 0, network, 0, 0, 0, host])
+    };
+
+    for host in 1..=10 {
+        assert_unauthorized(&attempt("wrong", 1, host).await, "a wrong Passwd");
+    }
+
+    assert_eq!(attempt(&secret, 1, 11).await.status(), StatusCode::TOO_MANY_REQUESTS);
+    attempt(&secret, 2, 1).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn client_logins_sent_at_once_are_limited_like_ones_sent_in_a_row(app: Application) {
     let attempts: Vec<_> = (0..30)
         .map(|_| {
